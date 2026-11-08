@@ -998,6 +998,31 @@ public partial class MainWindow
         AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
         AddRow("settings.addons_open_folder", () => "…", null, OpenAddonsFolder);
         AddHeader("settings.video_header");
+        AddRow("settings.video_button", () => OnOff(config.NowPlayingVideoButton), d =>
+        {
+            config.NowPlayingVideoButton = !config.NowPlayingVideoButton;
+            ApplyTheme();
+            RefreshAll();
+        });
+        AddRow("settings.video_short_titles", () => loc[config.PluginShortTitles ? "value.titles_short" : "value.titles_original"], d =>
+        {
+            config.PluginShortTitles = !config.PluginShortTitles;
+            ApplyPluginOptions();
+        });
+        AddRow("settings.video_search",
+            () => string.IsNullOrWhiteSpace(config.VideoSearchQuery) ? loc["value.theme_default"] + ": " + PluginService.DefaultVideoQuery : config.VideoSearchQuery!,
+            null,
+            () =>
+            {
+                ActiveEntry.Show(loc["settings.video_search_title"], config.VideoSearchQuery ?? PluginService.DefaultVideoQuery, text =>
+                {
+                    text = text.Trim();
+                    config.VideoSearchQuery = text.Length == 0 || text == PluginService.DefaultVideoQuery ? null : text;
+                    ApplyPluginOptions();
+                    RefreshSettings();
+                }, null, null);
+                RefreshHints();
+            });
         AddRow("settings.video_pause_music", () => OnOff(config.VideoPausesMusic), d => config.VideoPausesMusic = !config.VideoPausesMusic);
         AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
 

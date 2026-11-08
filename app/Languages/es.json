@@ -908,5 +908,14 @@
   "video.no_runtime": "No se puede reproducir aquí (falta Microsoft WebView2) — abierto en el navegador",
   "hint.video_seek": "Saltar ±10 s",
   "hint.video_other": "Otro vídeo",
-  "hint.video_page": "Página completa"
+  "hint.video_page": "Página completa",
+  "settings.video_button": "Botón de vídeo en Reproduciendo",
+  "settings.video_short_titles": "Texto de los elementos de plugin",
+  "value.titles_original": "Texto original",
+  "value.titles_short": "Corto («Ver videoclip»)",
+  "settings.video_search": "Texto de búsqueda del vídeo",
+  "settings.video_search_title": "Texto de búsqueda — campos: {artist} {title} {album} {year} (vacío = predeterminado)",
+  "addons.menu_items": "Elementos de los menús",
+  "video.embed_blocked": "Este vídeo no se puede insertar — mostrando la página completa de YouTube",
+  "video.no_action": "No hay acción de vídeo disponible para esta pista"
 }

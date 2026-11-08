@@ -234,6 +234,8 @@ public partial class MainWindow
                             Activate = () => AddonManager.SetRunAllowed(p.Manifest.Id, !p.CanRun),
                         });
                     }
+                    if (p.Manifest.Actions.Count > 0)
+                        items.Add(new PopupItem { Label = loc["addons.menu_items"], Value = () => "›", IsGroup = true, Activate = () => ShowPluginActions(p, entry, listIndex) });
                     items.Add(new PopupItem { Label = loc["addons.details"], Value = () => "›", IsGroup = true, Activate = () => ShowPluginDetails(p, entry, listIndex) });
                 }
                 break;
@@ -256,6 +258,27 @@ public partial class MainWindow
         ApplyTheme();
         RefreshAll();
         OpenAddonList(AddonKind.Theme);
+    }
+
+    /// <summary>Liga e desliga cada item que o plugin coloca nos menus.</summary>
+    private void ShowPluginActions(PluginInfo plugin, AddonEntry entry, int listIndex)
+    {
+        List<PopupItem> items = new();
+        foreach (PluginAction action in plugin.Manifest.Actions)
+        {
+            PluginAction a = action;
+            string id = plugin.Manifest.Id;
+            items.Add(new PopupItem
+            {
+                Label = PluginService.TitleOf(a, loc.Language),
+                Value = () => OnOff(AddonManager.IsActionEnabled(id, a.Id)),
+                KeepOpen = true,
+                Change = _ => { AddonManager.SetActionEnabled(id, a.Id, !AddonManager.IsActionEnabled(id, a.Id)); },
+                Activate = () => { AddonManager.SetActionEnabled(id, a.Id, !AddonManager.IsActionEnabled(id, a.Id)); },
+            });
+        }
+        items.Add(new PopupItem { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => { ApplyTheme(); RefreshAll(); OpenAddonMenu(entry, listIndex); } });
+        menuPopup.Show(plugin.Manifest.Name, items);
     }
 
     private void ShowPluginDetails(PluginInfo plugin, AddonEntry entry, int listIndex)

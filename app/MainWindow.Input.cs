@@ -653,6 +653,9 @@ public partial class MainWindow
             case 6:
                 ToggleFavorite();
                 break;
+            case 7:
+                RunQuickVideo();   // botão de vídeo (opção em Complementos)
+                break;
         }
     }
 

@@ -44,6 +44,7 @@ Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it ont
 |---|---|
 | `id` | unique inside the plugin |
 | `title` | a text, or an object per language (`en`, `pt-BR`, `es`); falls back to `en` |
+| `shortTitle` | optional shorter title (same format as `title`), used when the user picks *Short* menu text |
 | `places` | where it appears: `track` (track options, queue), `nowplaying` (options of the playing track), `album`, `artist`. `track` actions also appear on Now Playing |
 | `type` | `openUrl`, `copy`, `toast`, `run`, `video` or `webview` |
 | `requires` | fields that must not be empty for the action to show, e.g. `["artist","title"]` |
@@ -61,7 +62,7 @@ Types:
 
 Use `{field}` in `url`, `text` and `args`:
 
-`{title}` `{artist}` `{albumArtist}` `{album}` `{year}` `{genre}` `{path}` (full file path) `{file}` (file name) `{query}` (artist and title together).
+`{title}` `{artist}` `{albumArtist}` `{album}` `{year}` `{genre}` `{path}` (full file path) `{file}` (file name) `{query}` (artist and title together), `{search}` (the video search text, including the user's custom one — see below).
 
 In `openUrl` the value is URL-encoded; add `:raw` (`{title:raw}`) to avoid that. For an album the title/path are empty; for an artist only the artist fields are filled — use `requires` so an action shows only where it makes sense.
 
@@ -70,6 +71,10 @@ In `openUrl` the value is URL-encoded; add `:raw` (`{title:raw}`) to avoid that.
 `video` and `webview` use the **Microsoft WebView2 runtime** (included in Windows 11 and in current Windows 10; otherwise install the "Evergreen" runtime from Microsoft). If it is missing, or the mini player is in use, the action quietly opens the same search in your **default browser** instead.
 
 While a video is open: **A / Enter** play-pause, **← →** seek 10 s, **↑ ↓** volume of the video, **LB / RB** (Page Up / Down) other search result, **Options** switch between the embedded player and the full YouTube page (some label-owned videos refuse to be embedded), **B / Esc** close. With the mouse, use the buttons in the top bar. The music in MusicBee is paused while the video plays and resumes when you close it (Settings → Add-ons → *Pause the music while a video plays*).
+
+## User settings that affect plugins
+
+Settings → Add-ons → *Videos*: **Video button on Now Playing** (a button in the control row that plays the first video action), **Plugin menu text** (original / short), **Video search text** (default `{artist} {title} official music video`; fields `{artist} {title} {album} {year}`), and pausing the music while a video plays. Each action of a plugin can be switched off in Plugins → the plugin → *Menu items*.
 
 ## Tips
 

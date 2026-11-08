@@ -908,5 +908,14 @@
   "video.no_runtime": "Não dá para tocar no player (falta o Microsoft WebView2) — abri no navegador",
   "hint.video_seek": "Pular ±10 s",
   "hint.video_other": "Outro vídeo",
-  "hint.video_page": "Página completa"
+  "hint.video_page": "Página completa",
+  "settings.video_button": "Botão de vídeo no Tocando agora",
+  "settings.video_short_titles": "Texto dos itens de plugin",
+  "value.titles_original": "Texto original",
+  "value.titles_short": "Curto (“Assistir ao clipe”)",
+  "settings.video_search": "Texto da busca do vídeo",
+  "settings.video_search_title": "Texto da busca — campos: {artist} {title} {album} {year} (vazio = padrão)",
+  "addons.menu_items": "Itens dos menus",
+  "video.embed_blocked": "Este vídeo não pode ser embutido — mostrando a página completa do YouTube",
+  "video.no_action": "Nenhuma ação de vídeo disponível para esta faixa"
 }

@@ -1,7 +1,7 @@
 {
   "id": "youtube-mv",
   "name": "YouTube music video",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Built-in",
   "description": "Watch the music video of the playing / selected track: inside the player (needs the Microsoft WebView2 runtime, which Windows 11 includes) or in your browser.",
   "minAppVersion": "1.0.0",
@@ -13,11 +13,21 @@
         "pt-BR": "Assistir ao clipe (no player)",
         "es": "Ver el videoclip (en el reproductor)"
       },
-      "places": ["track", "nowplaying"],
+      "places": [
+        "track",
+        "nowplaying"
+      ],
       "type": "video",
       "source": "youtube",
       "query": "{artist} {title} official music video",
-      "requires": ["title"]
+      "requires": [
+        "title"
+      ],
+      "shortTitle": {
+        "en": "Watch Music Video",
+        "pt-BR": "Assistir ao clipe",
+        "es": "Ver videoclip"
+      }
     },
     {
       "id": "watch-browser",
@@ -26,10 +36,20 @@
         "pt-BR": "Procurar no YouTube (navegador)",
         "es": "Buscar en YouTube (navegador)"
       },
-      "places": ["track", "nowplaying"],
+      "places": [
+        "track",
+        "nowplaying"
+      ],
       "type": "openUrl",
-      "url": "https://www.youtube.com/results?search_query={artist}+{title}+official+music+video",
-      "requires": ["title"]
+      "url": "https://www.youtube.com/results?search_query={search}",
+      "requires": [
+        "title"
+      ],
+      "shortTitle": {
+        "en": "Search on YouTube",
+        "pt-BR": "Procurar no YouTube",
+        "es": "Buscar en YouTube"
+      }
     }
   ]
 }

@@ -34,6 +34,29 @@ public partial class MainWindow
         if (e.key === 'Escape' || e.key === 'Backspace') { window.chrome.webview.postMessage('back'); e.preventDefault(); }
     }, true);";
 
+    // Página que hospeda o player do YouTube. O erro 153 acontece quando o player embutido é aberto direto, sem uma página
+    // "de verdade" (sem origem/referência): servimos esta página por um endereço https virtual e usamos a API do player.
+    private const string VideoHostName = "htpc-player.local";
+    private const string PlayerPage = @"<!doctype html><html><head><meta charset='utf-8'>
+<meta name='referrer' content='strict-origin-when-cross-origin'>
+<style>html,body,#p{margin:0;width:100%;height:100%;background:#000;overflow:hidden}</style></head><body><div id='p'></div>
+<script src='https://www.youtube.com/iframe_api'></script>
+<script>
+var pl, id = new URLSearchParams(location.search).get('v');
+function onYouTubeIframeAPIReady() {
+  pl = new YT.Player('p', { width: '100%', height: '100%', videoId: id,
+    playerVars: { autoplay: 1, rel: 0, modestbranding: 1, fs: 0, playsinline: 1, origin: location.origin },
+    events: { onReady: function (e) { e.target.playVideo(); },
+              onError: function (e) { window.chrome.webview.postMessage('error:' + e.data); } } });
+}
+window.htpc = {
+  toggle: function () { if (pl) pl.getPlayerState() == 1 ? pl.pauseVideo() : pl.playVideo(); },
+  seek: function (d) { if (pl) pl.seekTo(Math.max(0, pl.getCurrentTime() + d), true); },
+  vol: function (d) { if (pl) { pl.unMute(); pl.setVolume(Math.max(0, Math.min(100, pl.getVolume() + d))); } },
+  mute: function () { if (pl) pl.isMuted() ? pl.unMute() : pl.mute(); }
+};
+</script></body></html>";
+
     private sealed record VideoResult(string Id, string Title);
 
     private WebView2? videoView;
@@ -49,12 +72,46 @@ public partial class MainWindow
     private void InitVideo()
     {
         PluginService.InAppHandler = OpenInApp;
+        ApplyPluginOptions();
 
         VideoCloseButton.MouseLeftButtonUp += (_, _) => CloseVideo();
         VideoPrevButton.MouseLeftButtonUp += (_, _) => StepVideo(-1);
         VideoNextButton.MouseLeftButtonUp += (_, _) => StepVideo(1);
         VideoPageButton.MouseLeftButtonUp += (_, _) => ToggleVideoPage();
         VideoLayer.IsVisibleChanged += (_, _) => UpdateNavButton();
+    }
+
+    private void ApplyPluginOptions()
+    {
+        PluginService.UseShortTitles = config.PluginShortTitles;
+        PluginService.VideoQueryOverride = config.VideoSearchQuery;
+    }
+
+    /// <summary>A ação de vídeo que o botão do Tocando agora usa (a primeira ativa que vale para a faixa), ou null.</summary>
+    private (PluginInfo Plugin, PluginAction Action, PluginContext Context)? QuickVideoAction()
+    {
+        if (state.Track is not TrackInfo t) return null;
+        PluginContext context = new()
+        {
+            Place = "nowplaying", Title = t.Title, Artist = t.Artist, AlbumArtist = t.AlbumArtist,
+            Album = t.Album, Year = t.Year, Genre = t.Genre, Path = t.Url,
+        };
+        foreach ((PluginInfo plugin, PluginAction action) in PluginService.ActionsFor(context))
+            if (action.Type.Equals("video", StringComparison.OrdinalIgnoreCase)) return (plugin, action, context);
+        return null;
+    }
+
+    private bool AnyVideoAction() => PluginService.All.Any(p => p.Enabled
+        && p.Manifest.Actions.Any(a => a.Type.Equals("video", StringComparison.OrdinalIgnoreCase) && AddonManager.IsActionEnabled(p.Manifest.Id, a.Id)));
+
+    private void RunQuickVideo()
+    {
+        if (QuickVideoAction() is not { } quick)
+        {
+            ShowToast(loc["video.no_action"]);
+            return;
+        }
+        RunPlugin(quick.Plugin, quick.Action, quick.Context);
     }
 
     /// <summary>Chamado pelos plugins. Falso = não dá para abrir aqui (o plugin abre no navegador).</summary>
@@ -72,7 +129,7 @@ public partial class MainWindow
         }
 
         if (!action.Source.Equals("youtube", StringComparison.OrdinalIgnoreCase)) return false;
-        _ = StartYoutubeAsync(PluginService.Expand(action.Query, context, encode: false).Trim());
+        _ = StartYoutubeAsync(PluginService.SearchText(context));
         return true;
     }
 
@@ -126,7 +183,12 @@ public partial class MainWindow
             CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, data);
             await videoView.EnsureCoreWebView2Async(env);
 
+            string web = Path.Combine(data, "web");
+            Directory.CreateDirectory(web);
+            File.WriteAllText(Path.Combine(web, "player.html"), PlayerPage);
+
             CoreWebView2 core = videoView.CoreWebView2;
+            core.SetVirtualHostNameToFolderMapping(VideoHostName, web, CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsSwipeNavigationEnabled = false;
@@ -138,7 +200,9 @@ public partial class MainWindow
             };
             core.WebMessageReceived += (_, e) =>
             {
-                if (e.TryGetWebMessageAsString() == "back") Dispatcher.InvokeAsync(CloseVideo);
+                string? message = e.TryGetWebMessageAsString();
+                if (message == "back") Dispatcher.InvokeAsync(CloseVideo);
+                else if (message != null && message.StartsWith("error:", StringComparison.Ordinal)) Dispatcher.InvokeAsync(OnEmbedError);
             };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(KeyScript);
             videoReady = true;
@@ -220,7 +284,7 @@ public partial class MainWindow
 
         videoCurrentUrl = videoWatchPage
             ? "https://www.youtube.com/watch?v=" + result.Id
-            : "https://www.youtube.com/embed/" + result.Id + "?autoplay=1&rel=0&modestbranding=1&fs=0&playsinline=1";
+            : "https://" + VideoHostName + "/player.html?v=" + result.Id;
         videoView.CoreWebView2.Navigate(videoCurrentUrl);
         videoView.Focus();
 
@@ -230,6 +294,15 @@ public partial class MainWindow
         VideoPageButton.Visibility = Visibility.Visible;
         VideoPageText.Text = loc[videoWatchPage ? "video.embedded" : "video.page"];
         RefreshVideoHints();
+    }
+
+    /// <summary>O vídeo não aceita o player embutido (erros 101/150/153...): tenta a página completa do YouTube.</summary>
+    private void OnEmbedError()
+    {
+        if (!videoOpen || videoWatchPage || videoResults.Count == 0) return;
+        ShowToast(loc["video.embed_blocked"]);
+        videoWatchPage = true;
+        PlayVideoResult(videoIndex);
     }
 
     private void StepVideo(int delta)
@@ -296,26 +369,26 @@ public partial class MainWindow
                 break;
             case InputAction.Accept:
             case InputAction.PlayPause:
-                VideoScript($"(() => {{ {element} v.paused ? v.play() : v.pause(); }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.toggle(); {element} v.paused ? v.play() : v.pause(); }})()");
                 break;
             case InputAction.Left:
             case InputAction.SeekBack:
-                VideoScript($"(() => {{ {element} v.currentTime = Math.max(0, v.currentTime - 10); }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.seek(-10); {element} v.currentTime = Math.max(0, v.currentTime - 10); }})()");
                 break;
             case InputAction.Right:
             case InputAction.SeekForward:
-                VideoScript($"(() => {{ {element} v.currentTime = v.currentTime + 10; }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.seek(10); {element} v.currentTime = v.currentTime + 10; }})()");
                 break;
             case InputAction.Up:
             case InputAction.VolumeUp:
-                VideoScript($"(() => {{ {element} v.muted = false; v.volume = Math.min(1, v.volume + 0.1); }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.vol(10); {element} v.muted = false; v.volume = Math.min(1, v.volume + 0.1); }})()");
                 break;
             case InputAction.Down:
             case InputAction.VolumeDown:
-                VideoScript($"(() => {{ {element} v.volume = Math.max(0, v.volume - 0.1); }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.vol(-10); {element} v.volume = Math.max(0, v.volume - 0.1); }})()");
                 break;
             case InputAction.ToggleMute:
-                VideoScript($"(() => {{ {element} v.muted = !v.muted; }})()");
+                VideoScript($"(() => {{ if (window.htpc) return htpc.mute(); {element} v.muted = !v.muted; }})()");
                 break;
             case InputAction.PrevTrack:
                 StepVideo(-1);

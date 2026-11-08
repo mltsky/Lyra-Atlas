@@ -32,6 +32,10 @@ public sealed class PluginAction
     [JsonConverter(typeof(LocalizedTextConverter))]
     public Dictionary<string, string> Title { get; set; } = new();
 
+    /// <summary>Título curto opcional (ex.: "Watch Music Video"), usado quando o usuário prefere os títulos curtos.</summary>
+    [JsonConverter(typeof(LocalizedTextConverter))]
+    public Dictionary<string, string> ShortTitle { get; set; } = new();
+
     /// <summary>Onde aparece: "track" (opções de faixa e da fila), "nowplaying" (opções da faixa tocando), "album", "artist".</summary>
     public List<string> Places { get; set; } = new() { "track" };
 
@@ -181,8 +185,27 @@ public static class PluginService
         plugins = found.Values.OrderBy(p => p.Manifest.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>Usa o título curto (<c>shortTitle</c>) das ações que têm um.</summary>
+    public static bool UseShortTitles { get; set; }
+
+    /// <summary>Texto de busca do usuário para vídeos (vazio = o padrão da ação).</summary>
+    public static string? VideoQueryOverride { get; set; }
+
+    public const string DefaultVideoQuery = "{artist} {title} official music video";
+
+    /// <summary>O texto procurado no YouTube: o do usuário, ou o padrão, com os campos preenchidos.</summary>
+    public static string SearchText(PluginContext context) =>
+        Expand(string.IsNullOrWhiteSpace(VideoQueryOverride) ? DefaultVideoQuery : VideoQueryOverride, context, encode: false).Trim();
+
     public static string TitleOf(PluginAction action, string language)
     {
+        if (UseShortTitles && action.ShortTitle.Count > 0) return Pick(action.ShortTitle, language, action.Id);
+        return Pick(action.Title, language, action.Id);
+    }
+
+    private static string Pick(Dictionary<string, string> titles, string language, string fallback)
+    {
+        PluginAction action = new() { Title = titles, Id = fallback };
         if (action.Title.TryGetValue(language, out string? exact) && exact.Length > 0) return exact;
         string neutral = language.Split('-')[0];
         foreach (KeyValuePair<string, string> pair in action.Title)
@@ -200,6 +223,7 @@ public static class PluginService
             if (!plugin.Enabled) continue;
             foreach (PluginAction action in plugin.Manifest.Actions)
             {
+                if (!AddonManager.IsActionEnabled(plugin.Manifest.Id, action.Id)) continue;
                 bool here = action.Places.Any(p => p.Equals(context.Place, StringComparison.OrdinalIgnoreCase))
                             || (context.Place == "nowplaying" && action.Places.Any(p => p.Equals("track", StringComparison.OrdinalIgnoreCase)));
                 if (!here) continue;
@@ -232,6 +256,7 @@ public static class PluginService
                     }
                     string value = name.Equals("query", StringComparison.OrdinalIgnoreCase)
                         ? (context.Field("artist") + " " + context.Field("title")).Trim()
+                        : name.Equals("search", StringComparison.OrdinalIgnoreCase) ? SearchText(context)
                         : context.Field(name);
                     result.Append(encode && !raw ? Uri.EscapeDataString(value) : value);
                     i = end;
@@ -264,7 +289,7 @@ public static class PluginService
             case "video":
             {
                 if (InAppHandler?.Invoke(plugin, action, context) == true) return "";
-                string query = Expand(action.Query, context, encode: false);
+                string query = action.Source.Equals("youtube", StringComparison.OrdinalIgnoreCase) ? SearchText(context) : Expand(action.Query, context, encode: false);
                 OpenInBrowser("https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(query));
                 return "";
             }

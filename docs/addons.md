@@ -26,6 +26,7 @@ Safety: zip files are unpacked into a temporary folder with path checks (no `..`
 **Settings → Add-ons → Themes / Sound packs / Icon packs / Plugins** lists everything with a status (in use, built-in, on/off). Pick one to:
 
 - **Use** it (themes, sound packs, icon packs) or **switch it on/off** (plugins);
+- switch individual **menu items** of a plugin on or off (Plugins → the plugin → *Menu items*);
 - see **Details** (plugins: version, author, actions, permissions);
 - **Delete** it, if you installed it — the folder is removed. If you also have a built-in one with the same name, the built-in comes back;
 - **Hide** it, if it comes with the program (the install folder can be read-only, so built-in items are hidden instead of deleted). **Hidden (n)…** at the bottom of the list brings them back.

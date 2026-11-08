@@ -598,8 +598,9 @@ public partial class MainWindow : Window
         ControlsGrid.Children.Clear();
         buttonHosts.Clear();
 
-        string[] kinds = { "lyrics", "shuffle", "prev", "play", "next", "repeat", "favorite_off" };
-        for (int i = 0; i < kinds.Length; i++)
+        List<string> kinds = new() { "lyrics", "shuffle", "prev", "play", "next", "repeat", "favorite_off" };
+        if (config.NowPlayingVideoButton && AnyVideoAction()) kinds.Add("video");
+        for (int i = 0; i < kinds.Count; i++)
         {
             int index = i;
             bool main = i == 3;

@@ -45,6 +45,7 @@ public static class AddonManager
     {
         public List<string> Hidden { get; set; } = new();            // "theme:id", "sound:id", "icons:id"
         public List<string> DisabledPlugins { get; set; } = new();
+        public List<string> DisabledActions { get; set; } = new();   // "plugin:acao"
         public List<string> RunAllowed { get; set; } = new();        // plugins com permissão de executar programas
     }
 
@@ -118,6 +119,17 @@ public static class AddonManager
     {
         state.DisabledPlugins.RemoveAll(p => p == id.ToLowerInvariant());
         if (!enabled) state.DisabledPlugins.Add(id.ToLowerInvariant());
+        Save();
+    }
+
+    public static bool IsActionEnabled(string pluginId, string actionId) =>
+        !state.DisabledActions.Contains((pluginId + ":" + actionId).ToLowerInvariant());
+
+    public static void SetActionEnabled(string pluginId, string actionId, bool enabled)
+    {
+        string key = (pluginId + ":" + actionId).ToLowerInvariant();
+        state.DisabledActions.RemoveAll(a => a == key);
+        if (!enabled) state.DisabledActions.Add(key);
         Save();
     }
 

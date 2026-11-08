@@ -908,5 +908,14 @@
   "video.no_runtime": "Can't play inside the player (Microsoft WebView2 is missing) — opened in your browser",
   "hint.video_seek": "Seek ±10 s",
   "hint.video_other": "Other video",
-  "hint.video_page": "Full page"
+  "hint.video_page": "Full page",
+  "settings.video_button": "Video button on Now Playing",
+  "settings.video_short_titles": "Plugin menu text",
+  "value.titles_original": "Original text",
+  "value.titles_short": "Short (“Watch Music Video”)",
+  "settings.video_search": "Video search text",
+  "settings.video_search_title": "Search text — fields: {artist} {title} {album} {year} (empty = default)",
+  "addons.menu_items": "Menu items",
+  "video.embed_blocked": "This video can't be embedded — showing the full YouTube page",
+  "video.no_action": "No video plugin action available for this track"
 }

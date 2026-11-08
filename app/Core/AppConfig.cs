@@ -131,6 +131,9 @@ public sealed class AppConfig
     public string TrackPlayMode { get; set; } = "from_here";  // from_here | only_track: o que A faz numa faixa da lista
     public string? HighlightStyle { get; set; }               // estilo da marca de seleção (null = o do tema)
     public string? SparkleStyle { get; set; }                 // sparkle | bokeh | stars | dust (null = o do tema)
+    public bool PluginShortTitles { get; set; }               // usa o título curto dos itens de plugin ("Watch Music Video")
+    public string? VideoSearchQuery { get; set; }             // texto de busca do vídeo (null = o padrão). Campos: {artist} {title} {album} {year}
+    public bool NowPlayingVideoButton { get; set; }           // botão de vídeo na fileira de controles do Tocando agora
     public bool VideoPausesMusic { get; set; } = true;        // pausa a música enquanto um vídeo (plugin) toca dentro do player
     public bool MouseHoverSelect { get; set; } = true;        // passar o mouse seleciona o item
     public bool MouseHideIdle { get; set; } = true;           // esconde o ponteiro depois de alguns segundos parado
