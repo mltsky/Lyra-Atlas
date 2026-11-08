@@ -831,5 +831,11 @@
   "sync.skip_forward": "Adelantar 5 s",
   "settings.queue_keep_previous": "Elegir una pista de la cola conserva las anteriores",
   "hint.text_start": "Inicio del texto",
-  "hint.text_end": "Final del texto"
+  "hint.text_end": "Final del texto",
+  "settings.sparkle_style": "Estilo de los destellos",
+  "value.sparkle_style_sparkle": "Destello",
+  "value.sparkle_style_bokeh": "Bokeh",
+  "value.sparkle_style_stars": "Estrellitas",
+  "value.sparkle_style_dust": "Polvo de hadas",
+  "value.spec_style_thinline": "Línea fina"
 }

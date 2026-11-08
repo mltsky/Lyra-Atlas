@@ -34,6 +34,7 @@ public sealed class UiDef
 public sealed class EffectsDef
 {
     public bool Sparkles { get; set; }                  // brilhos cintilantes
+    public string SparkleStyle { get; set; } = "sparkle"; // sparkle | bokeh | stars | dust (poeira de fada)
     public int SparkleCount { get; set; } = 36;
     public string SparkleColor { get; set; } = "accent"; // accent | white | #RRGGBB
     public double SparkleSize { get; set; } = 1.0;       // multiplicador

@@ -25,6 +25,11 @@
         <Viewbox Stretch="Uniform">
             <Grid x:Name="Stage" Width="1280" Height="720">
 
+                <!-- Visualizador de espectro: fica ATRÁS da capa e de toda a interface -->
+                <Grid x:Name="SpectrumBottom" VerticalAlignment="Bottom" Height="180" IsHitTestVisible="False" />
+                <Grid x:Name="SpectrumTop" VerticalAlignment="Top" Height="180" IsHitTestVisible="False" />
+                <Grid x:Name="SpectrumMiddle" VerticalAlignment="Center" Height="180" IsHitTestVisible="False" />
+
                 <!-- ============ TOCANDO AGORA ============ -->
                 <Grid x:Name="NowPlayingPage" Margin="56,40,56,72">
                     <Grid.RenderTransform>
@@ -251,10 +256,6 @@
                     </Grid>
                 </Grid>
 
-                <!-- Visualizador de espectro na base e no topo da tela -->
-                <Grid x:Name="SpectrumBottom" VerticalAlignment="Bottom" Height="180" IsHitTestVisible="False" />
-                <Grid x:Name="SpectrumTop" VerticalAlignment="Top" Height="180" IsHitTestVisible="False" />
-                <Grid x:Name="SpectrumMiddle" VerticalAlignment="Center" Height="180" IsHitTestVisible="False" />
 
                 <!-- Menu de contexto modal (opções da letra, ordenação, adicionar à fila, pular, fila) -->
                 <Grid x:Name="PopupHost" />

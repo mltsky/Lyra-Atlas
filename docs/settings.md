@@ -12,7 +12,7 @@ Sub-menu **Splash & goodbye screens**: splash on/off, goodbye screen, titles, ba
 - **Theme and Fonts** — theme (Float, Lumière, Metro Colors, Metro Dark, Soft Glass, plus any you add), icon pack, menu and lyrics fonts, UPPERCASE menus/tabs, highlight colour from the album.
 - **Background** — cover blur, colours or rotating **artist photos**; blur strength, dimming, rotation interval, screen dimming behind menus.
 - **Lists & selection** — selection highlight style, tab style, edge fade.
-- **Animation & effects** — sparkles, screen transition and duration.
+- **Animation & effects** — sparkles and their style (sparkle, bokeh, tiny stars, fairy dust), screen transition and duration.
 - **Now Playing** — cover corners, rounded bars, rating style, volume bar, smooth volume, open Now Playing when choosing music.
 - **Main Menu** — alignment, title, which entries show, hold-Back-for-mini, background.
 - **Library** — Artists / Albums / Tracks: view (grid/list) and size, favorites tab, heart colour (theme, album colour or white), album filter, album captions (position, background, alignment, artist, year/type), cover corner radius, pages' backgrounds, remember the open artist/album between tabs.

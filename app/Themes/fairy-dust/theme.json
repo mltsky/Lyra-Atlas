@@ -1,0 +1,93 @@
+{
+  "name": "Fairy Dust",
+  "author": "Built-in",
+  "iconPack": "line",
+  "background": {
+    "mode": "colors",
+    "blurRadius": 90,
+    "dimMin": 0.45,
+    "dimMax": 0.74,
+    "scale": 1.2,
+    "solidColor": "#140F24",
+    "colorsDim": 0.3,
+    "colorsDarken": 0.62
+  },
+  "glass": {
+    "opacity": 0.06,
+    "borderOpacity": 0.12,
+    "cornerRadius": 18,
+    "coverBorder": false
+  },
+  "colors": {
+    "text": "#FBF3FF",
+    "textSecondary": "#D6F3E6FF",
+    "textDim": "#80EBDCFF",
+    "accent": "#F2B8FF",
+    "fallbackAccent": "#F2B8FF",
+    "favorite": "#FF8FC7"
+  },
+  "fonts": {
+    "family": "Segoe UI Light",
+    "titleFamily": "Segoe UI Light",
+    "titleSize": 34,
+    "artistSize": 12,
+    "albumSize": 12,
+    "artistUppercase": false,
+    "lyricsSize": 22,
+    "lyricsAlign": "center"
+  },
+  "layout": {
+    "coverSide": "left",
+    "coverSize": 380,
+    "controlSize": 18,
+    "controlButtonSize": 36,
+    "playButtonSize": 50,
+    "controlSpacing": 22,
+    "roundBars": true
+  },
+  "screens": {
+    "dim": 0.5,
+    "highlight": "fill",
+    "highlightOpacity": 0.2,
+    "rowRadius": 12,
+    "panelColor": "#E6201638",
+    "panelBorder": "#40F2B8FF",
+    "panelRadius": 18,
+    "menuAlign": "left",
+    "menuItemSize": 28,
+    "menuItemHeight": 58,
+    "menuCard": false,
+    "titleSize": 20,
+    "settingsTitleSize": 28,
+    "settingsCategorySize": 17,
+    "settingsRowSize": 14,
+    "pageMarginX": 120,
+    "library": {
+      "albumsView": "grid",
+      "albumCaption": "below",
+      "albumCaptionBackground": "dark",
+      "albumCaptionAlign": "center",
+      "tracksView": "list",
+      "coverRadius": 14
+    }
+  },
+  "effects": {
+    "sparkles": true,
+    "sparkleCount": 70,
+    "sparkleColor": "#F6C9FF",
+    "sparkleSize": 1.1,
+    "sparkleSpeed": 0.9,
+    "sparkleOpacity": 0.9,
+    "sparkleLayer": "front",
+    "shimmerTitle": true,
+    "sparkleStyle": "dust"
+  },
+  "ui": {
+    "transition": "rise",
+    "transitionMs": 380,
+    "tabStyle": "pill",
+    "hintPosition": "center",
+    "soundPack": "crystal",
+    "titleFontOnScreens": true
+  }
+}

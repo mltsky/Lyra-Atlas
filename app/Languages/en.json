@@ -831,5 +831,11 @@
   "sync.skip_forward": "Skip forward 5 s",
   "settings.queue_keep_previous": "Choosing a queue track keeps the earlier ones",
   "hint.text_start": "Start of text",
-  "hint.text_end": "End of text"
+  "hint.text_end": "End of text",
+  "settings.sparkle_style": "Sparkle style",
+  "value.sparkle_style_sparkle": "Sparkle",
+  "value.sparkle_style_bokeh": "Bokeh",
+  "value.sparkle_style_stars": "Tiny stars",
+  "value.sparkle_style_dust": "Fairy dust",
+  "value.spec_style_thinline": "Thin line"
 }

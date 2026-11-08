@@ -455,6 +455,11 @@ public partial class MainWindow
             config.Sparkles = config.Sparkles == null ? true : config.Sparkles == true ? false : null;
             ApplyEffects();
         });
+        AddRow("settings.sparkle_style", () => config.SparkleStyle == null ? loc["value.theme_default"] : loc["value.sparkle_style_" + config.SparkleStyle], d =>
+        {
+            config.SparkleStyle = CycleChoice(new string?[] { null, "sparkle", "bokeh", "stars", "dust" }, config.SparkleStyle, d);
+            ApplyEffects();
+        });
         AddRow("settings.transition", () => ChoiceLabel("value.transition_", config.Transition), d =>
             config.Transition = CycleChoice(new string?[] { null, "slide", "rise", "fade", "none" }, config.Transition, d));
         AddRow("settings.transition_ms",
@@ -754,7 +759,7 @@ public partial class MainWindow
         });
         AddRow("settings.spectrum_style", () => loc["value.spec_style_" + config.SpectrumStyle], d =>
         {
-            config.SpectrumStyle = CycleOption(new[] { "bars", "mirror", "circle", "line", "dots", "blocks" }, config.SpectrumStyle, d);
+            config.SpectrumStyle = CycleOption(new[] { "bars", "mirror", "circle", "line", "thinline", "dots", "blocks" }, config.SpectrumStyle, d);
             ApplySpectrum();
         });
         AddRow("settings.spectrum_colors", () => loc["value.spec_color_" + config.SpectrumColors], d =>

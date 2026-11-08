@@ -130,6 +130,7 @@ public sealed class AppConfig
     public int? LibraryCoverRadius { get; set; }           // canto das capas na biblioteca (null = tema)
     public string TrackPlayMode { get; set; } = "from_here";  // from_here | only_track: o que A faz numa faixa da lista
     public string? HighlightStyle { get; set; }               // estilo da marca de seleção (null = o do tema)
+    public string? SparkleStyle { get; set; }                 // sparkle | bokeh | stars | dust (null = o do tema)
     public bool? Sparkles { get; set; }                       // brilhos cintilantes (null = o do tema)
     // Busca, edição de tags, som e interface (null = o padrão do tema)
     public bool SearchLive { get; set; } = true;               // a lista filtra enquanto você digita

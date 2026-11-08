@@ -96,6 +96,10 @@ public sealed class SpectrumView : FrameworkElement
                 DrawLine(dc, w, h, n);
                 return;
 
+            case "thinline":
+                DrawThinLine(dc, w, h, n);
+                return;
+
             case "circle":
                 DrawCircle(dc, w, h, n);
                 return;
@@ -162,6 +166,34 @@ public sealed class SpectrumView : FrameworkElement
                 dc.Pop();
             }
         }
+    }
+
+    /// <summary>Linha fina e suave, aberta: sem preenchimento e sem base, só o traço acompanhando o som.</summary>
+    private void DrawThinLine(DrawingContext dc, double w, double h, int n)
+    {
+        if (n < 2) return;
+        Point[] pts = new Point[n];
+        for (int i = 0; i < n; i++)
+            pts[i] = new Point((i + 0.5) * w / n, h - 1 - Math.Max(0, shown[i]) * (h - 2));
+
+        StreamGeometry line = new();
+        using (StreamGeometryContext ctx = line.Open())
+        {
+            ctx.BeginFigure(pts[0], false, false);
+            for (int i = 0; i < n - 1; i++)
+            {
+                // Catmull-Rom convertida em Bézier: curva suave passando por todos os pontos
+                Point p0 = pts[Math.Max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.Min(n - 1, i + 2)];
+                Point c1 = new(p1.X + (p2.X - p0.X) / 6, p1.Y + (p2.Y - p0.Y) / 6);
+                Point c2 = new(p2.X - (p3.X - p1.X) / 6, p2.Y - (p3.Y - p1.Y) / 6);
+                ctx.BezierTo(c1, c2, p2, true, true);
+            }
+        }
+        line.Freeze();
+
+        Pen pen = new(BrushFor(n / 2, n, 1), 1.4) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        pen.Freeze();
+        dc.DrawGeometry(null, pen, line);
     }
 
     private void DrawLine(DrawingContext dc, double w, double h, int n)

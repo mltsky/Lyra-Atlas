@@ -1,0 +1,93 @@
+{
+  "name": "Starfield",
+  "author": "Built-in",
+  "iconPack": "line",
+  "background": {
+    "mode": "colors",
+    "blurRadius": 90,
+    "dimMin": 0.45,
+    "dimMax": 0.74,
+    "scale": 1.2,
+    "solidColor": "#02030A",
+    "colorsDim": 0.18,
+    "colorsDarken": 0.82
+  },
+  "glass": {
+    "opacity": 0,
+    "borderOpacity": 0,
+    "cornerRadius": 0,
+    "coverBorder": false
+  },
+  "colors": {
+    "text": "#EAF2FF",
+    "textSecondary": "#C4EAF2FF",
+    "textDim": "#70EAF2FF",
+    "accent": "#9CC4FF",
+    "fallbackAccent": "#9CC4FF",
+    "favorite": "#FF7A9A"
+  },
+  "fonts": {
+    "family": "Segoe UI Light",
+    "titleFamily": "Segoe UI Light",
+    "titleSize": 36,
+    "artistSize": 12,
+    "albumSize": 12,
+    "artistUppercase": true,
+    "lyricsSize": 22,
+    "lyricsAlign": "center"
+  },
+  "layout": {
+    "coverSide": "left",
+    "coverSize": 380,
+    "controlSize": 18,
+    "controlButtonSize": 36,
+    "playButtonSize": 50,
+    "controlSpacing": 22,
+    "roundBars": true
+  },
+  "screens": {
+    "dim": 0.5,
+    "highlight": "bar",
+    "highlightOpacity": 0.16,
+    "rowRadius": 0,
+    "panelColor": "#F004060F",
+    "panelBorder": "#339CC4FF",
+    "panelRadius": 4,
+    "menuAlign": "left",
+    "menuItemSize": 28,
+    "menuItemHeight": 58,
+    "menuCard": false,
+    "titleSize": 20,
+    "settingsTitleSize": 28,
+    "settingsCategorySize": 17,
+    "settingsRowSize": 14,
+    "pageMarginX": 120,
+    "library": {
+      "albumsView": "grid",
+      "albumCaption": "below",
+      "albumCaptionBackground": "none",
+      "albumCaptionAlign": "center",
+      "tracksView": "list",
+      "coverRadius": 0
+    }
+  },
+  "effects": {
+    "sparkles": true,
+    "sparkleCount": 220,
+    "sparkleColor": "white",
+    "sparkleSize": 1.0,
+    "sparkleSpeed": 1.0,
+    "sparkleOpacity": 0.95,
+    "sparkleLayer": "back",
+    "shimmerTitle": false,
+    "sparkleStyle": "stars"
+  },
+  "ui": {
+    "transition": "fade",
+    "transitionMs": 320,
+    "tabStyle": "plain",
+    "hintPosition": "center",
+    "soundPack": "crystal",
+    "titleFontOnScreens": true
+  }
+}

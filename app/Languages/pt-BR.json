@@ -831,5 +831,11 @@
   "sync.skip_forward": "Avançar 5 s",
   "settings.queue_keep_previous": "Escolher uma faixa da fila mantém as anteriores",
   "hint.text_start": "Início do texto",
-  "hint.text_end": "Fim do texto"
+  "hint.text_end": "Fim do texto",
+  "settings.sparkle_style": "Estilo dos brilhos",
+  "value.sparkle_style_sparkle": "Brilho",
+  "value.sparkle_style_bokeh": "Bokeh",
+  "value.sparkle_style_stars": "Estrelinhas",
+  "value.sparkle_style_dust": "Poeira de fada",
+  "value.spec_style_thinline": "Linha fina"
 }

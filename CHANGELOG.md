@@ -2,6 +2,8 @@
 
 ## 1.0.0
 
+Late additions: sparkle styles **bokeh**, **tiny stars** and **fairy dust** (theme `effects.sparkleStyle`, overridable in Settings → Animation & effects); a **thin line** visualizer shape (open stroke, no fill or base); the visualizer now draws *behind* the cover art and all UI; new themes *Fairy Dust*, *Bokeh Night*, *Starfield* and *Aurora Glow*.
+
 First release. Everything below was developed as the `screens-v1` … `screens-v46` series; the full (Portuguese) history is in
 [docs/legacy/app-history.pt-BR.md](docs/legacy/app-history.pt-BR.md) and [docs/legacy/plugin-history.pt-BR.md](docs/legacy/plugin-history.pt-BR.md).
 

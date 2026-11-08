@@ -501,7 +501,7 @@ public partial class MainWindow : Window
         if (config.Sparkles ?? fx.Sparkles)
         {
             SparkleView view = fx.SparkleLayer.Equals("back", StringComparison.OrdinalIgnoreCase) ? SparkleBack : SparkleFront;
-            view.Configure(fx.SparkleCount, SparkleColor(fx), fx.SparkleSize, fx.SparkleSpeed, fx.SparkleOpacity);
+            view.Configure(fx.SparkleCount, SparkleColor(fx), fx.SparkleSize, fx.SparkleSpeed, fx.SparkleOpacity, config.SparkleStyle ?? fx.SparkleStyle);
             view.Visibility = Visibility.Visible;
             view.Start();
             sparkleShown = view;
