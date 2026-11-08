@@ -88,7 +88,7 @@ public partial class MainWindow
     {
         videoSession++;
         resumeAfterVideo = false;
-        if (config.VideoPausesMusic && IsPlaying)
+        if (config.VideoPausesMusic && state.IsPlaying)
         {
             resumeAfterVideo = true;
             TogglePlayPause();
@@ -259,7 +259,7 @@ public partial class MainWindow
         VideoLayer.BeginAnimation(OpacityProperty, fade);
         Keyboard.Focus(this);
 
-        if (resumeAfterVideo && !IsPlaying) TogglePlayPause();
+        if (resumeAfterVideo && !state.IsPlaying) TogglePlayPause();
         resumeAfterVideo = false;
         RefreshHints();
         UpdateNavButton();
