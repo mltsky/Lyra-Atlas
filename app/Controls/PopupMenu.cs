@@ -174,6 +174,12 @@ public sealed class PopupMenu : Grid
                 selected = index;
                 Activate();
             };
+            row.MouseMove += (_, e) =>
+            {
+                if (selected == index || !MouseNav.Hover(e)) return;
+                selected = index;
+                Restyle();
+            };
 
             list.Children.Add(row);
             rows.Add((row, label, value));

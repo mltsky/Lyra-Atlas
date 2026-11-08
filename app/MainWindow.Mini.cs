@@ -311,6 +311,7 @@ public partial class MainWindow
         MiniWindow window = new(this);
         window.PreviewKeyDown += OnKeyDown;
         window.PreviewKeyUp += OnKeyUp;
+        HookMiniMouse(window);
         window.Activated += (_, _) =>
         {
             UpdatePadActive();

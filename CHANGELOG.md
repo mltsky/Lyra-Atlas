@@ -2,6 +2,8 @@
 
 ## 1.0.0
 
+Mouse support everywhere (hover select, right-click, back button, on-screen Back/Menu button, draggable bars, click-to-seek lyrics, hiding pointer) — see docs/controls.md.
+
 Late additions: sparkle styles **bokeh**, **tiny stars** and **fairy dust** (theme `effects.sparkleStyle`, overridable in Settings → Animation & effects); a **thin line** visualizer shape (open stroke, no fill or base); the visualizer now draws *behind* the cover art and all UI; new themes *Fairy Dust*, *Bokeh Night*, *Starfield* and *Aurora Glow*.
 
 First release. Everything below was developed as the `screens-v1` … `screens-v46` series; the full (Portuguese) history is in

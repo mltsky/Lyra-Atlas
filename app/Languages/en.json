@@ -837,5 +837,11 @@
   "value.sparkle_style_bokeh": "Bokeh",
   "value.sparkle_style_stars": "Tiny stars",
   "value.sparkle_style_dust": "Fairy dust",
-  "value.spec_style_thinline": "Thin line"
+  "value.spec_style_thinline": "Thin line",
+  "settings.mouse_header": "Mouse",
+  "settings.mouse_hover": "Select on hover",
+  "settings.mouse_nav_button": "On-screen back / menu button",
+  "settings.mouse_hide_idle": "Hide pointer when idle",
+  "mouse.back": "Back",
+  "mouse.menu": "Menu"
 }

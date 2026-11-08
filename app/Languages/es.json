@@ -837,5 +837,11 @@
   "value.sparkle_style_bokeh": "Bokeh",
   "value.sparkle_style_stars": "Estrellitas",
   "value.sparkle_style_dust": "Polvo de hadas",
-  "value.spec_style_thinline": "Línea fina"
+  "value.spec_style_thinline": "Línea fina",
+  "settings.mouse_header": "Ratón",
+  "settings.mouse_hover": "Seleccionar al pasar el ratón",
+  "settings.mouse_nav_button": "Botón de volver / menú en pantalla",
+  "settings.mouse_hide_idle": "Ocultar el puntero cuando está quieto",
+  "mouse.back": "Volver",
+  "mouse.menu": "Menú"
 }

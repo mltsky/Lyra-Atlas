@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -312,6 +313,21 @@ public partial class MainWindow
                 Width = cell, Height = cell, Margin = new Thickness(4),
                 BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(14),
                 Child = new Border { CornerRadius = new CornerRadius(11), Background = new ImageBrush(galleryThumbs[i]) { Stretch = Stretch.UniformToFill } },
+            };
+            int tile = galleryItems.Count;
+            frame.Cursor = Cursors.Hand;
+            frame.MouseMove += (_, e) =>
+            {
+                if (galleryPreview || galleryCursor == tile || !MouseNav.Hover(e)) return;
+                galleryCursor = tile;
+                StyleGallery();
+            };
+            frame.MouseLeftButtonUp += (_, _) =>
+            {
+                if (galleryPreview) return;
+                galleryCursor = tile;
+                StyleGallery();
+                ShowGalleryPreview();
             };
             galleryItems.Add(candidate);
             galleryIndexes.Add(i);

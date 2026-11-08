@@ -59,6 +59,7 @@ public sealed class QueueScreen : ScreenPage
     {
         received = false;
         grabbing = false;
+        grid.HoverEnabled = true;
         Host.RequestQueue();
         Restyle();
         Populate(CursorOnPlaying());
@@ -193,6 +194,7 @@ public sealed class QueueScreen : ScreenPage
     {
         if (!HasSelection) return;
         grabbing = true;
+        grid.HoverEnabled = false;   // reordenando: só as setas movem
         grabOrigin = AbsoluteIndex;
         grabSnapshot = new List<LibTrack>(tracks);
         grabSnapshotCurrent = currentIndex;
@@ -205,6 +207,7 @@ public sealed class QueueScreen : ScreenPage
     {
         if (!grabbing) return;
         grabbing = false;
+        grid.HoverEnabled = true;
 
         if (commit)
         {

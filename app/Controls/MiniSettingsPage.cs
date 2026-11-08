@@ -99,6 +99,12 @@ public sealed class MiniSettingsPage : MiniPage
                 selected = index;
                 Activate();
             };
+            row.MouseMove += (_, e) =>
+            {
+                if (selected == index || !MouseNav.Hover(e)) return;
+                selected = index;
+                Refresh();
+            };
             list.Children.Add(row);
             rows.Add((row, label, value));
         }

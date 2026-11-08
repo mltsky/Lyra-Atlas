@@ -170,7 +170,17 @@ public sealed class VirtualGrid : Grid
         FrameworkElement cell = CreateCell();
         cell.Cursor = Cursors.Hand;
         cell.MouseLeftButtonUp += OnCellClick;
+        cell.MouseMove += OnCellMove;
         return cell;
+    }
+
+    /// <summary>Desliga a seleção por passar o mouse (ex.: enquanto se reordena uma fila, quando só as setas movem).</summary>
+    public bool HoverEnabled { get; set; } = true;
+
+    private void OnCellMove(object sender, MouseEventArgs e)
+    {
+        if (!HoverEnabled || sender is not FrameworkElement { Tag: int index } || index == CursorIndex) return;
+        if (MouseNav.Hover(e)) SetCursor(index, scroll: false);
     }
 
     private void OnCellClick(object sender, MouseButtonEventArgs e)

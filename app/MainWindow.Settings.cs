@@ -112,6 +112,13 @@ public partial class MainWindow
             OpenSub(child);
             RefreshSettings();
         };
+        entry.Host.MouseMove += (_, e) =>
+        {
+            if ((inOptions && parent.Selected == rowIdx) || !MouseNav.Hover(e)) return;
+            parent.Selected = rowIdx;
+            inOptions = true;
+            RefreshSettings();
+        };
         parent.Rows.Add(entry);
         building = child;
     }
@@ -181,6 +188,13 @@ public partial class MainWindow
             inOptions = true;
             if (row.Activate != null) row.Activate();
             else row.Change?.Invoke(1);
+            RefreshSettings();
+        };
+        row.Host.MouseMove += (_, e) =>
+        {
+            if (row.IsHeader || (inOptions && category.Selected == rowIdx) || !MouseNav.Hover(e)) return;
+            category.Selected = rowIdx;
+            inOptions = true;
             RefreshSettings();
         };
 
@@ -935,6 +949,11 @@ public partial class MainWindow
             config.ControllerMode = modes[Wrap(Math.Max(0, Array.IndexOf(modes, config.ControllerMode)), modes.Length, d)];
             gamepad.Mode = config.ControllerMode;
         });
+
+        AddHeader("settings.mouse_header");
+        AddRow("settings.mouse_hover", () => OnOff(config.MouseHoverSelect), d => { config.MouseHoverSelect = !config.MouseHoverSelect; ApplyMouseOptions(); });
+        AddRow("settings.mouse_nav_button", () => OnOff(config.MouseNavButton), d => { config.MouseNavButton = !config.MouseNavButton; ApplyMouseOptions(); });
+        AddRow("settings.mouse_hide_idle", () => OnOff(config.MouseHideIdle), d => { config.MouseHideIdle = !config.MouseHideIdle; ApplyMouseOptions(); });
 
         BeginCategory("settings.cat.mini");
         AddRow("settings.mini_open", () => "…", null, () => ShowMini());

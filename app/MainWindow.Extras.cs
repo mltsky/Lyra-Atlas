@@ -75,7 +75,7 @@ public partial class MainWindow
         RefreshHints();
     }
 
-    private void RenderQueuePanel()
+    private void RenderQueuePanel(bool reveal = true)
     {
         QueuePanelList.Children.Clear();
         sideRows.Clear();
@@ -91,11 +91,17 @@ public partial class MainWindow
                 sideCursor = index;
                 QueuePanelAccept();
             };
+            row.MouseMove += (_, e) =>
+            {
+                if (sideGrabbing || sideCursor == index || !MouseNav.Hover(e)) return;
+                sideCursor = index;
+                RenderQueuePanel(reveal: false);
+            };
             QueuePanelList.Children.Add(row);
             sideRows.Add(row);
         }
 
-        if (sideRows.Count == 0) return;
+        if (sideRows.Count == 0 || !reveal) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             if (sideCursor < sideRows.Count) SmoothScroll.Reveal(QueuePanelScroll, sideRows[sideCursor], QueuePanelList);

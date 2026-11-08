@@ -150,6 +150,7 @@ public partial class MainWindow : Window
         InitScreens();
         AttachEdgeFades();
         InitRomanization();
+        InitMouse();
 
         // Com o mouse: clicar no nome do artista abre/fecha a biografia; clicar na tela "Tocando agora" com ela aberta fecha.
         ArtistText.Cursor = Cursors.Hand;
@@ -1424,14 +1425,14 @@ public partial class MainWindow : Window
         client.Send(new { cmd = "set_volume", value = Math.Round(state.Volume, 3) });
     }
 
-    private void OnProgressClick(object sender, MouseButtonEventArgs e)
+    private void OnProgressClick(object sender, MouseEventArgs e)
     {
         double width = ProgressHost.ActualWidth;
         if (width <= 0) return;
-        SeekTo(e.GetPosition(ProgressHost).X / width * state.DurationMs);
+        SeekTo(Math.Clamp(e.GetPosition(ProgressHost).X / width, 0, 1) * state.DurationMs);
     }
 
-    private void OnVolumeClick(object sender, MouseButtonEventArgs e)
+    private void OnVolumeClick(object sender, MouseEventArgs e)
     {
         double width = VolumeTrackHost.ActualWidth;
         if (width <= 0) return;
@@ -1442,7 +1443,7 @@ public partial class MainWindow : Window
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen) return;
+        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen || textEntry.IsOpen || imagePicker.IsOpen) return;
 
         if (InfoOpen)
         {

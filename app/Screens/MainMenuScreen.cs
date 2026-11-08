@@ -113,6 +113,12 @@ public sealed class MainMenuScreen : ScreenPage
                 UpdateSelection();
                 Activate();
             };
+            row.MouseMove += (_, e) =>
+            {
+                if (selected == index || !MouseNav.Hover(e)) return;
+                selected = index;
+                UpdateSelection();
+            };
 
             list.Children.Add(row);
             rowGrids.Add(grid);

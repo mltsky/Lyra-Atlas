@@ -58,7 +58,16 @@ PlayStation naming: Cross = A, Circle = B, Square = X, Triangle = Y, Share/Creat
 
 ## Mouse
 
-Click to select and open; the wheel scrolls lists and the biography; clicking the artist name on Now Playing opens or closes the artist panel.
+Everything in the main player and the mini player can be used with the mouse.
+
+- **Hover** moves the selection (lists, grids, menus, settings, queue panel, gallery). **Click** opens or activates. The wheel scrolls lists, the biography and the gallery; on Now Playing it changes the volume.
+- **Right-click** on a track / album / artist opens its options; on a setting it goes back to the previous value; on a gallery picture it bans / unbans it; anywhere else it goes **back**. With a menu or the keyboard open it closes it.
+- The **mouse back button** (the side button) goes back.
+- A small **Back / Menu** button appears at the top-left whenever the mouse moves (Menu on Now Playing, Back everywhere else).
+- Drag the **progress bar** and the **volume bar**; click a line of synced lyrics to jump to it (main player); click the artist name to open the artist panel; click a picture in the gallery to open it, click again to close.
+- The pointer hides after a few seconds without moving.
+
+All of this can be switched off in Settings → Controls and Guides → Mouse (select on hover, on-screen button, hide pointer).
 
 ## On-screen keyboard
 

@@ -346,6 +346,16 @@
         <!-- Brilhos cintilantes: por cima da interface, sem receber cliques -->
         <ctl:SparkleView x:Name="SparkleFront" Visibility="Collapsed" />
 
+        <!-- Botão para o mouse: voltar (ou abrir o menu no Tocando agora). Aparece quando o mouse se mexe -->
+        <Border x:Name="MouseNavButton" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,14,0,0"
+                Padding="16,8,18,9" CornerRadius="22" Background="#99000000" BorderBrush="#33FFFFFF" BorderThickness="1"
+                Cursor="Hand" Opacity="0" IsHitTestVisible="False" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="MouseNavIcon" Text="‹" FontSize="24" Foreground="White" VerticalAlignment="Center" Margin="0,-4,8,0" FontFamily="Segoe UI Symbol" />
+                <TextBlock x:Name="MouseNavText" FontSize="15" Foreground="White" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
         <!-- Cobertura usada nas transições entre o player principal e o mini player -->
         <Rectangle x:Name="FadeCover" Fill="#FF0A0A0E" Opacity="0" IsHitTestVisible="False" />
 

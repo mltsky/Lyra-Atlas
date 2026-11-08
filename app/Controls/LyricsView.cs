@@ -83,6 +83,9 @@ public sealed class LyricsView : Grid
     }
 
     /// <summary>True quando a letra atual não tem tempos (pode rolar manualmente).</summary>
+    /// <summary>Clique numa linha de uma letra com tempos (índice da linha): o player pula para ela.</summary>
+    public event Action<int>? LineClicked;
+
     public bool IsUnsynced => doc != null && doc.Lines.Count > 0 && !doc.IsSynced;
 
     public LyricsView()
@@ -93,6 +96,18 @@ public sealed class LyricsView : Grid
         focusHost.Children.Add(prevBlock);
         focusHost.Children.Add(curBlock);
         focusHost.Children.Add(nextBlock);
+
+        // estilo "foco": clicar na linha de cima ou de baixo pula para ela
+        prevBlock.Cursor = System.Windows.Input.Cursors.Hand;
+        nextBlock.Cursor = System.Windows.Input.Cursors.Hand;
+        prevBlock.MouseLeftButtonUp += (_, _) =>
+        {
+            if (doc is { IsSynced: true } && currentIndex - 1 >= 0) LineClicked?.Invoke(currentIndex - 1);
+        };
+        nextBlock.MouseLeftButtonUp += (_, _) =>
+        {
+            if (doc is { IsSynced: true } && currentIndex + 1 < doc.Lines.Count) LineClicked?.Invoke(currentIndex + 1);
+        };
 
         Children.Add(scrollHost);
         Children.Add(focusHost);
@@ -253,6 +268,12 @@ public sealed class LyricsView : Grid
                 Opacity = 0,                       // aparece quando a lista é colocada (evita um piscar na posição errada)
             };
             FillInlines(tb.Inlines, line, noteForBlank: !unsynced);
+            if (!unsynced)
+            {
+                int lineIndex = blocks.Count;
+                tb.Cursor = System.Windows.Input.Cursors.Hand;
+                tb.MouseLeftButtonUp += (_, _) => LineClicked?.Invoke(lineIndex);
+            }
             linePanel.Children.Add(tb);
             blocks.Add(tb);
         }
