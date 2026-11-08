@@ -238,8 +238,10 @@ public sealed class LyricsSyncScreen : ScreenPage
         {
             (InputAction.Accept, "hint.mark_line"),
             (InputAction.NextTrack, "hint.blank_line"),
+            (InputAction.ToggleFavorite, "hint.delete_line"),
             (InputAction.Back, "hint.undo"),
             (InputAction.TrackOptions, "hint.rewind"),
+            (InputAction.SeekForward, "hint.forward"),
             (InputAction.RemoveItem, "hint.pause_play"),
             (InputAction.Options, "hint.finish"),
         };
@@ -279,11 +281,20 @@ public sealed class LyricsSyncScreen : ScreenPage
                 InsertBlank();
                 return true;
             case InputAction.Back:
-                if (index == 0 && times.All(t => t < 0)) return false;   // nada marcado: sai
+                if (index == 0 && times.All(t => t < 0) && lastDeleted == null) return false;   // nada marcado: sai
                 Undo();
                 return true;
             case InputAction.TrackOptions:
+            case InputAction.SeekBack:
+            case InputAction.Left:
                 Host.SeekTo(Math.Max(0, Host.PositionMs - 5000));
+                return true;
+            case InputAction.SeekForward:   // avançar na música sem marcar nada
+            case InputAction.Right:
+                Host.SeekTo(Math.Min(Host.DurationMs > 0 ? Host.DurationMs : double.MaxValue, Host.PositionMs + 5000));
+                return true;
+            case InputAction.ToggleFavorite:
+                DeleteCurrentLine();
                 return true;
             case InputAction.RemoveItem:
                 Host.TogglePlayPause();
@@ -322,6 +333,7 @@ public sealed class LyricsSyncScreen : ScreenPage
         }
         times[index] = NowStamp();
         index++;
+        lastDeleted = null;
         Refresh();
     }
 
@@ -336,8 +348,37 @@ public sealed class LyricsSyncScreen : ScreenPage
         SoundService.Instance?.Play(UiSound.Toggle);
     }
 
+    private (int At, string Text, double Time)? lastDeleted;
+
+    /// <summary>Apaga, no meio da sincronização, a linha que está esperando ser marcada (ex.: "[Refrão]" ou lixo na letra). "Voltar" a traz de volta.</summary>
+    private void DeleteCurrentLine()
+    {
+        if (index >= lines.Count)
+        {
+            Host.ShowToast(L("sync.all_marked"));
+            return;
+        }
+        lastDeleted = (index, lines[index], times[index]);
+        lines.RemoveAt(index);
+        times.RemoveAt(index);
+        BuildViews();
+        Refresh();
+        Host.ShowToast(L("sync.line_deleted"));
+        SoundService.Instance?.Play(UiSound.Toggle);
+    }
+
     private void Undo()
     {
+        if (lastDeleted is (int at, string text, double time) && at == index)
+        {
+            lines.Insert(at, text);
+            times.Insert(at, time);
+            lastDeleted = null;
+            BuildViews();
+            Refresh();
+            return;
+        }
+
         if (index > 0) index--;
 
         if (lines[index].Length == 0)
@@ -524,6 +565,8 @@ public sealed class LyricsSyncScreen : ScreenPage
         {
             new PopupItem { Label = L("sync.save"), Activate = Save },
             new PopupItem { Label = L("sync.keep"), Activate = () => { } },
+            new PopupItem { Label = L("sync.delete_current"), Activate = DeleteCurrentLine },
+            new PopupItem { Label = L("sync.skip_forward"), Activate = () => Host.SeekTo(Math.Min(Host.DurationMs > 0 ? Host.DurationMs : double.MaxValue, Host.PositionMs + 5000)) },
             new PopupItem { Label = L("sync.redo"), Activate = Redo },
             new PopupItem { Label = L("sync.discard"), Activate = () => Host.GoBack() },
         });

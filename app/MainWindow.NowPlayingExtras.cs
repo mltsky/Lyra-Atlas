@@ -46,55 +46,84 @@ public partial class MainWindow
     private string galleryArtist = "";
     private int galleryCursor;
 
+    private Panel? hintBarParent;
+    private int hintBarIndex;
+    private bool galleryHooked;
+
     /// <summary>
     /// Abre o painel. Informações técnicas: entram pela esquerda e a fila e a capa deslizam para a direita.
-    /// Galeria: ocupa a tela toda e entra pela direita.
+    /// Galeria: cobre a janela toda (segue a proporção real da tela) e entra pela direita.
     /// </summary>
     private void OpenInfoPanel(InfoMode mode, string title)
     {
         if (InfoOpen) return;
         infoMode = mode;
-        ApplyBioPanel();
-        InfoTitle.Text = MenuCase(title);
-        InfoTitle.Foreground = Solid(T.Colors.Text);
-        InfoFooter.Text = "";
-        InfoBody.Children.Clear();
         GalleryPreview.Visibility = Visibility.Collapsed;
         galleryPreview = false;
 
-        bool gallery = mode == InfoMode.Gallery;
-        if (gallery)
-        {
-            SidePanel.HorizontalAlignment = HorizontalAlignment.Stretch;
-            SidePanel.Width = double.NaN;
-            SidePanel.Margin = new Thickness(0);   // tela toda, inclusive a parte de baixo
-            SidePanel.Padding = new Thickness(56, 36, 56, 56);
-            SidePanel.CornerRadius = new CornerRadius(0);
-            SidePanel.Background = new SolidColorBrush(Color.FromArgb(0xB4, 0, 0, 0));   // preto transparente, sem borrão
-        }
-        else
-        {
-            SidePanel.HorizontalAlignment = HorizontalAlignment.Left;
-            SidePanel.Width = 520;
-            SidePanel.Margin = new Thickness(56, 40, 0, 72);
-            SidePanel.Padding = new Thickness(22);
-        }
-        SidePanel.Visibility = Visibility.Visible;
-
         CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
         TimeSpan time = TimeSpan.FromMilliseconds(420);
-        if (gallery)
+
+        if (mode == InfoMode.Gallery)
         {
-            InfoShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(Math.Max(Stage.ActualWidth, 1200), 0, time) { EasingFunction = ease });
+            if (!galleryHooked)
+            {
+                galleryHooked = true;
+                GalleryLayer.SizeChanged += (_, _) =>
+                {
+                    if (infoMode != InfoMode.Gallery) return;
+                    UpdateGalleryScale();
+                    BuildGallery();
+                };
+            }
+
+            GalleryTitle.Text = MenuCase(title);
+            GalleryTitle.Foreground = Solid(T.Colors.Text);
+            GalleryBody.Children.Clear();
+            GalleryLayer.Visibility = Visibility.Visible;
+            GalleryLayer.UpdateLayout();
+            UpdateGalleryScale();
+
+            // o guia de botões vai para dentro da galeria (ela cobre o palco)
+            if (HintBar.Parent is Panel parent)
+            {
+                hintBarParent = parent;
+                hintBarIndex = parent.Children.IndexOf(HintBar);
+                parent.Children.Remove(HintBar);
+                GalleryHintHost.Children.Add(HintBar);
+            }
+
+            double width = Math.Max(GalleryLayer.ActualWidth, 800);
+            GalleryShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(width, 0, time) { EasingFunction = ease });
             BioShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-Math.Max(Stage.ActualWidth, 1200), time) { EasingFunction = ease });
         }
         else
         {
+            ApplyBioPanel();
+            InfoTitle.Text = MenuCase(title);
+            InfoTitle.Foreground = Solid(T.Colors.Text);
+            InfoFooter.Text = "";
+            InfoBody.Children.Clear();
+            SidePanel.HorizontalAlignment = HorizontalAlignment.Left;
+            SidePanel.Width = 520;
+            SidePanel.Margin = new Thickness(56, 40, 0, 72);
+            SidePanel.Padding = new Thickness(22);
+            SidePanel.Visibility = Visibility.Visible;
+
             InfoShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-900, 0, time) { EasingFunction = ease });
             QueueShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(560, time) { EasingFunction = ease });   // a fila vai para a direita do painel
             NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(1080, time) { EasingFunction = ease });
         }
         RefreshHints();
+    }
+
+    /// <summary>A galeria escala o texto pela proporção da janela, mas o espaço da grade acompanha a forma real da tela.</summary>
+    private void UpdateGalleryScale()
+    {
+        double w = GalleryLayer.ActualWidth, h = GalleryLayer.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+        double s = Math.Max(0.5, Math.Min(w / 1280.0, h / 720.0));
+        GalleryScale.ScaleX = GalleryScale.ScaleY = s;
     }
 
     private void CloseInfoPanel(bool immediate = false)
@@ -105,19 +134,33 @@ public partial class MainWindow
         techUrl = null;
         galleryPreview = false;
         GalleryPreview.Visibility = Visibility.Collapsed;
-        InfoFooter.Visibility = Visibility.Visible;
 
         CubicEase ease = new() { EasingMode = EasingMode.EaseInOut };
         TimeSpan time = TimeSpan.FromMilliseconds(immediate ? 1 : 380);
 
-        double outX = was == InfoMode.Tech ? -900 : Math.Max(Stage.ActualWidth, 1200);
-        DoubleAnimation slideOut = new(outX, time) { EasingFunction = ease };
-        slideOut.Completed += (_, _) => { if (!InfoOpen) SidePanel.Visibility = Visibility.Collapsed; };
-        InfoShift.BeginAnimation(TranslateTransform.XProperty, slideOut);
+        if (was == InfoMode.Gallery)
+        {
+            // devolve o guia de botões ao palco
+            if (hintBarParent != null && HintBar.Parent == GalleryHintHost)
+            {
+                GalleryHintHost.Children.Remove(HintBar);
+                hintBarParent.Children.Insert(Math.Clamp(hintBarIndex, 0, hintBarParent.Children.Count), HintBar);
+            }
 
-        if (was == InfoMode.Tech) QueueShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, time) { EasingFunction = ease });
-        else BioShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, time) { EasingFunction = ease });
-        NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(was == InfoMode.Tech ? 520 : -500, time) { EasingFunction = ease });
+            DoubleAnimation slideOut = new(Math.Max(GalleryLayer.ActualWidth, 800), time) { EasingFunction = ease };
+            slideOut.Completed += (_, _) => { if (!InfoOpen) GalleryLayer.Visibility = Visibility.Collapsed; };
+            GalleryShift.BeginAnimation(TranslateTransform.XProperty, slideOut);
+            BioShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, time) { EasingFunction = ease });
+            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-500, time) { EasingFunction = ease });
+        }
+        else
+        {
+            DoubleAnimation slideOut = new(-900, time) { EasingFunction = ease };
+            slideOut.Completed += (_, _) => { if (!InfoOpen) SidePanel.Visibility = Visibility.Collapsed; };
+            InfoShift.BeginAnimation(TranslateTransform.XProperty, slideOut);
+            QueueShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, time) { EasingFunction = ease });
+            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(520, time) { EasingFunction = ease });
+        }
         RefreshHints();
     }
 
@@ -238,21 +281,22 @@ public partial class MainWindow
         galleryCursor = 0;
         galleryBannedView = false;
         OpenInfoPanel(InfoMode.Gallery, loc["gallery.title"]);
-        InfoFooter.Visibility = Visibility.Collapsed;   // a origem da imagem não aparece
         BuildGallery();
     }
 
     /// <summary>Monta a grade: só as imagens liberadas (ou só as banidas, com o triângulo).</summary>
     private void BuildGallery()
     {
-        InfoTitle.Text = MenuCase(loc[galleryBannedView ? "gallery.title_banned" : "gallery.title"]);
-        InfoBody.Children.Clear();
+        GalleryTitle.Text = MenuCase(loc[galleryBannedView ? "gallery.title_banned" : "gallery.title"]);
+        GalleryTitle.Foreground = Solid(T.Colors.Text);
+        GalleryBody.Children.Clear();
         galleryFrames.Clear();
         galleryItems = new List<ArtistService.PictureCandidate>();
         galleryIndexes.Clear();
 
-        double avail = Math.Max(600, Stage.ActualWidth - 112);
-        galleryCols = Math.Clamp((int)Math.Round(avail / 200), 3, 8);
+        double scale = Math.Max(0.1, GalleryScale.ScaleX);
+        double avail = Math.Max(600, GalleryLayer.ActualWidth / scale - 104);   // largura real da tela, em unidades da galeria
+        galleryCols = Math.Clamp((int)Math.Round(avail / 200), 3, 10);
         double cell = Math.Floor(avail / galleryCols) - 8;
 
         WrapPanel wrap = new();
@@ -278,7 +322,7 @@ public partial class MainWindow
         galleryCursor = Math.Clamp(galleryCursor, 0, Math.Max(0, galleryItems.Count - 1));
         if (galleryItems.Count == 0)
         {
-            InfoBody.Children.Add(new TextBlock
+            GalleryBody.Children.Add(new TextBlock
             {
                 Text = loc[galleryBannedView ? "gallery.no_banned" : "picture.none"],
                 FontSize = 18, Foreground = Solid(T.Colors.Text), Margin = new Thickness(6),
@@ -286,7 +330,7 @@ public partial class MainWindow
         }
         else
         {
-            InfoBody.Children.Add(wrap);
+            GalleryBody.Children.Add(wrap);
             StyleGallery();
         }
         RefreshHints();
@@ -310,7 +354,7 @@ public partial class MainWindow
             return;
         }
 
-        double maxW = Math.Max(300, Stage.ActualWidth * 0.92), maxH = Math.Max(300, Stage.ActualHeight * 0.88);
+        double maxW = Math.Max(300, GalleryLayer.ActualWidth * 0.94), maxH = Math.Max(300, GalleryLayer.ActualHeight * 0.92);
         double scale = Math.Min(maxW / Math.Max(1, bmp.PixelWidth), maxH / Math.Max(1, bmp.PixelHeight));
         PreviewImage.Width = Math.Max(50, bmp.PixelWidth * scale);
         PreviewImage.Height = Math.Max(50, bmp.PixelHeight * scale);
@@ -368,7 +412,7 @@ public partial class MainWindow
         if (galleryCursor < galleryFrames.Count)
         {
             Border frame = galleryFrames[galleryCursor];
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => SmoothScroll.Reveal(InfoScroll, frame, InfoBody)));
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => SmoothScroll.Reveal(GalleryScroll, frame, GalleryBody)));
         }
     }
 

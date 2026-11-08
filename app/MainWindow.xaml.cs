@@ -1443,7 +1443,7 @@ public partial class MainWindow : Window
 
         if (InfoOpen)
         {
-            SmoothScroll.By(InfoScroll, -e.Delta);
+            SmoothScroll.By(infoMode == InfoMode.Gallery ? GalleryScroll : InfoScroll, -e.Delta);
             e.Handled = true;
             return;
         }

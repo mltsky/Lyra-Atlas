@@ -823,5 +823,10 @@
   "hint.gallery_next": "Imagen siguiente",
   "hint.gallery_allow": "Permitir imagen",
   "hint.gallery_show_banned": "Ver vetadas",
-  "hint.gallery_show_allowed": "Ver permitidas"
+  "hint.gallery_show_allowed": "Ver permitidas",
+  "hint.forward": "Adelantar 5 s",
+  "hint.delete_line": "Borrar línea",
+  "sync.line_deleted": "Línea borrada (Atrás la recupera)",
+  "sync.delete_current": "Borrar la línea actual",
+  "sync.skip_forward": "Adelantar 5 s"
 }

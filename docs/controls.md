@@ -53,6 +53,7 @@ PlayStation naming: Cross = A, Circle = B, Square = X, Triangle = Y, Share/Creat
 
 - **Hold the lyrics button** — quick lyrics options.
 - **Hold the favorite button** — bans the track instead of favoriting it. (Settings → General: *Hold the favorite button to ban*.) A quick tap still favorites; because the app has to tell a tap from a hold, the favorite is applied when you release the button.
+- **One press, one action:** after a press of Back changes the screen or the mode (including the hold that switches between the main and the mini player), that same press is ignored until you release and press again, so you never bounce back or start the next hold by accident.
 - **Hold Back in the main menu** — opens the mini player (Settings → Behavior: *Hold Back in the menu to open the mini player*). In the mini player, holding Back opens the main player.
 
 ## Mouse

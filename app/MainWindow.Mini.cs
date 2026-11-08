@@ -230,6 +230,7 @@ public partial class MainWindow
         {
             miniHoldTimer.Stop();
             miniHoldFired = true;
+            if (miniHoldSource != null) LatchInput(miniHoldSource);   // o botão ainda está apertado: não vale na tela nova
             if (miniHoldToMain)
             {
                 miniWindow?.Panel.EndHoldVisual();

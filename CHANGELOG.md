@@ -15,3 +15,4 @@ Highlights of the 1.0 feature set:
 - Mini player with its own library, queue, settings and on-screen keyboard.
 - Tag and cover editing with backups and undo (through the plugin).
 - Installer for the app and the MusicBee plugin.
+- Lyrics sync: skip forward and delete a line while syncing. Mode/screen changes no longer re-register the held Back button. The artist gallery fills the whole window at its real aspect ratio.

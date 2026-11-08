@@ -38,7 +38,7 @@ Press **←** again to show the **technical info** of the playing file (format, 
 
 ### Image gallery
 
-A full-screen panel with the artist's images. The first time it downloads them and **saves them on your computer**; after that it opens from the saved copy without going online.
+A panel that covers the **whole window**, following the real shape of your screen (not a 16:9 box), with the artist's images. The first time it downloads them and **saves them on your computer**; after that it opens from the saved copy without going online.
 
 - Arrows move, `A` opens the image almost full screen with rounded corners (it fades in and out). **LB/RB** (or ←/→) switch to the previous/next image with a slide.
 - `X` / `T` (square on PlayStation) **bans** the image: it disappears from the gallery and is no longer used in the rotating artist background.
@@ -59,6 +59,10 @@ Favorites and ratings:
 ## Queue
 
 `A` plays that entry (the queue is rebuilt from there). `Y/Delete` removes. Items can be reordered by grabbing them in the queue options.
+
+## Lyrics sync
+
+When syncing unsynced lyrics (lyrics options → *Sync*): `A` / `Enter` / `Space` marks the line that is being sung, `RB` inserts a blank line, **`R3` / `F` deletes the line that is waiting to be marked** (junk like "[Chorus]"; `B` brings it back), **`RT` / `→` skips 5 s forward**, `LT` / `←` / `X` goes 5 s back, `Y` pauses, `B` undoes, Select finishes. The finish menu also has *Delete the current line* and *Skip forward 5 s*.
 
 ## Tags and covers
 

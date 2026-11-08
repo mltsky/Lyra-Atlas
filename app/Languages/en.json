@@ -823,5 +823,10 @@
   "hint.gallery_next": "Next image",
   "hint.gallery_allow": "Allow image",
   "hint.gallery_show_banned": "Show banned",
-  "hint.gallery_show_allowed": "Show allowed"
+  "hint.gallery_show_allowed": "Show allowed",
+  "hint.forward": "Forward 5 s",
+  "hint.delete_line": "Delete line",
+  "sync.line_deleted": "Line deleted (Back brings it back)",
+  "sync.delete_current": "Delete the current line",
+  "sync.skip_forward": "Skip forward 5 s"
 }

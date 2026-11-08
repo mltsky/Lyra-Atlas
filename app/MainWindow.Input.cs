@@ -125,6 +125,7 @@ public partial class MainWindow
         List<InputAction> actions = input.ForKey(InputMap.KeyString(key, modifiers));
         if (actions.Count == 0) return;
         e.Handled = true;
+        if (IsInputLatched("key:" + key)) return;   // ainda é o mesmo aperto que trocou de modo/tela
 
         // A tecla da letra: toque rápido liga/desliga; segurar abre as opções da letra
         if (!MiniFocused && CanHoldLyrics() && actions.Contains(InputAction.ToggleLyrics))
@@ -152,6 +153,7 @@ public partial class MainWindow
         {
             if (backHeld && action == InputAction.Back) continue;
             Dispatch(action);
+            if (action == InputAction.Back) LatchInput("key:" + key);   // segurar não repete o "voltar" nem começa o gesto de segurar na tela nova
         }
     }
 
@@ -187,6 +189,7 @@ public partial class MainWindow
         }
 
         List<InputAction> actions = input.ForPad(name);
+        if (actions.Count > 0 && IsInputLatched("pad:" + name)) return;   // ainda é o mesmo aperto que trocou de modo/tela
 
         // O botão da letra (triângulo/Y): toque rápido liga/desliga a letra; segurar abre as opções dela
         if (!MiniFocused && CanHoldLyrics() && actions.Contains(InputAction.ToggleLyrics))
@@ -210,6 +213,7 @@ public partial class MainWindow
         {
             if (backHeld && action == InputAction.Back) continue;
             Dispatch(action);
+            if (action == InputAction.Back) LatchInput("pad:" + name);
         }
     }
 
@@ -269,8 +273,28 @@ public partial class MainWindow
         holdTimer.Start();
     }
 
+    // ---- "trava" de entrada: depois que um aperto de voltar trocou de tela/modo, o MESMO aperto não vale de novo
+    //      (é preciso soltar e apertar outra vez para começar o gesto de segurar)
+    private readonly Dictionary<string, long> inputLatch = new();
+
+    private void LatchInput(string source) => inputLatch[source] = Environment.TickCount64;
+
+    private bool IsInputLatched(string source)
+    {
+        if (!inputLatch.TryGetValue(source, out long last)) return false;
+        long now = Environment.TickCount64;
+        if (now - last > 700)
+        {
+            inputLatch.Remove(source);   // sem eventos há um tempo: o botão foi solto (talvez em outra janela)
+            return false;
+        }
+        inputLatch[source] = now;   // tecla repetindo: continua travada
+        return true;
+    }
+
     private void EndHold(string source)
     {
+        inputLatch.Remove(source);
         EndMiniBackHold(source);   // o gesto de segurar "voltar" no menu do mini player
         EndFavHold(source);
         if (holdSource != source) return;
