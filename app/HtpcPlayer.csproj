@@ -32,6 +32,7 @@
   <!-- NAudio: captura do áudio do sistema (WASAPI) e FFT para o visualizador de espectro. -->
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2592.51" />
   </ItemGroup>
 
   <!-- ImageSharp: decodificador de imagens GERENCIADO. Só as fotos de artistas (que vêm da internet) passam por ele antes do WPF,

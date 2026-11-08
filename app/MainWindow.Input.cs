@@ -225,7 +225,7 @@ public partial class MainWindow
     private string? holdSource;
     private bool holdFired;
 
-    private bool CanHoldLyrics() => page == ScreenId.NowPlaying && !ratePopupOpen && !menuPopup.IsOpen && !imagePicker.IsOpen && !queuePanelOpen && !InfoOpen && capture == null;
+    private bool CanHoldLyrics() => page == ScreenId.NowPlaying && !videoOpen && !ratePopupOpen && !menuPopup.IsOpen && !imagePicker.IsOpen && !queuePanelOpen && !InfoOpen && capture == null;
 
     // ---- segurar o botão de favoritar: bane a faixa selecionada (ou a que toca)
     private readonly DispatcherTimer favHoldTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
@@ -234,7 +234,7 @@ public partial class MainWindow
 
     private bool CanHoldFavorite()
     {
-        if (!config.FavoriteHoldBans || capture != null || textEntry.IsOpen || menuPopup.IsOpen || imagePicker.IsOpen || ratePopupOpen || bioOpen || InfoOpen) return false;
+        if (!config.FavoriteHoldBans || capture != null || videoOpen || textEntry.IsOpen || menuPopup.IsOpen || imagePicker.IsOpen || ratePopupOpen || bioOpen || InfoOpen) return false;
         if (MiniFocused) return miniWindow != null && !miniWindow.Panel.Entry.IsOpen && !miniWindow.Panel.Popup.IsOpen;
         return true;
     }
@@ -439,6 +439,13 @@ public partial class MainWindow
         if (action == InputAction.ToggleWindowMode)
         {
             SetFullscreen(!isFullscreen);
+            return;
+        }
+
+        // Vídeo aberto (plugin): é modal
+        if (videoOpen)
+        {
+            HandleVideoAction(action);
             return;
         }
 

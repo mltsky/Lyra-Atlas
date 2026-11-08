@@ -898,5 +898,15 @@
   "addons.pick_folder": "Elija la carpeta de un complemento",
   "addons.no_plugins": "Ningún plugin instalado",
   "addons.plugin_error": "Error del plugin: {0}",
-  "addons.reloaded": "{0} plugin(s) cargado(s)"
+  "addons.reloaded": "{0} plugin(s) cargado(s)",
+  "settings.video_header": "Vídeos",
+  "settings.video_pause_music": "Pausar la música mientras suena un vídeo",
+  "video.searching": "Buscando en YouTube…",
+  "video.none": "No se encontró ningún vídeo — elija en la página (ratón) o vuelva",
+  "video.page": "Página completa de YouTube",
+  "video.embedded": "Reproductor integrado",
+  "video.no_runtime": "No se puede reproducir aquí (falta Microsoft WebView2) — abierto en el navegador",
+  "hint.video_seek": "Saltar ±10 s",
+  "hint.video_other": "Otro vídeo",
+  "hint.video_page": "Página completa"
 }

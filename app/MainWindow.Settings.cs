@@ -997,6 +997,8 @@ public partial class MainWindow
         AddRow("settings.addons_install_file", () => "…", null, InstallFromFile);
         AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
         AddRow("settings.addons_open_folder", () => "…", null, OpenAddonsFolder);
+        AddHeader("settings.video_header");
+        AddRow("settings.video_pause_music", () => OnOff(config.VideoPausesMusic), d => config.VideoPausesMusic = !config.VideoPausesMusic);
         AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
 
         BeginCategory("settings.cat.advanced");

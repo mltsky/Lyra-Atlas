@@ -346,6 +346,40 @@
         <!-- Brilhos cintilantes: por cima da interface, sem receber cliques -->
         <ctl:SparkleView x:Name="SparkleFront" Visibility="Collapsed" />
 
+        <!-- Vídeo (plugins): navegador embutido por cima de tudo. A barra de cima é do WPF; o vídeo (WebView2) fica abaixo dela -->
+        <Grid x:Name="VideoLayer" Visibility="Collapsed" Background="#FF050507">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="20,10,20,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="VideoCloseButton" Grid.Column="0" Padding="14,6,16,7" CornerRadius="18" Background="#33FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                    <TextBlock x:Name="VideoCloseText" FontSize="15" Foreground="White" />
+                </Border>
+                <Border x:Name="VideoPrevButton" Grid.Column="1" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                    <TextBlock Text="‹" FontSize="18" Foreground="White" />
+                </Border>
+                <TextBlock x:Name="VideoTitle" Grid.Column="2" FontSize="16" Foreground="#E6FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <StackPanel x:Name="VideoHints" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,12,0" />
+                <StackPanel Grid.Column="4" Orientation="Horizontal">
+                    <Border x:Name="VideoNextButton" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                        <TextBlock Text="›" FontSize="18" Foreground="White" />
+                    </Border>
+                    <Border x:Name="VideoPageButton" Padding="14,6,14,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand">
+                        <TextBlock x:Name="VideoPageText" FontSize="15" Foreground="White" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="VideoHost" Grid.Row="1" Background="Black" />
+        </Grid>
+
         <!-- Botão para o mouse: voltar (ou abrir o menu no Tocando agora). Aparece quando o mouse se mexe -->
         <Border x:Name="MouseNavButton" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,14,0,0"
                 Padding="16,8,18,9" CornerRadius="22" Background="#99000000" BorderBrush="#33FFFFFF" BorderThickness="1"

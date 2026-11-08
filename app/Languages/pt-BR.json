@@ -898,5 +898,15 @@
   "addons.pick_folder": "Escolha a pasta de um complemento",
   "addons.no_plugins": "Nenhum plugin instalado",
   "addons.plugin_error": "Erro do plugin: {0}",
-  "addons.reloaded": "{0} plugin(s) carregado(s)"
+  "addons.reloaded": "{0} plugin(s) carregado(s)",
+  "settings.video_header": "Vídeos",
+  "settings.video_pause_music": "Pausar a música enquanto um vídeo toca",
+  "video.searching": "Procurando no YouTube…",
+  "video.none": "Nenhum vídeo encontrado — escolha na página (mouse) ou volte",
+  "video.page": "Página completa do YouTube",
+  "video.embedded": "Player embutido",
+  "video.no_runtime": "Não dá para tocar no player (falta o Microsoft WebView2) — abri no navegador",
+  "hint.video_seek": "Pular ±10 s",
+  "hint.video_other": "Outro vídeo",
+  "hint.video_page": "Página completa"
 }

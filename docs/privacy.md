@@ -13,3 +13,7 @@ It contacts the internet only for the features below, and only when you use them
 | Lyrics | Downloaded by MusicBee itself, not by this app | — |
 
 Your settings, favorites and caches are stored in `%AppData%\HtpcPlayer`. Deleting that folder (or accepting the question at uninstall) removes them.
+
+## Videos (plugins)
+
+When you use a plugin action that plays a video inside the player (for example *Watch music video*), the player loads YouTube in an embedded browser (Microsoft WebView2). YouTube then sees the request like any browser; the search text (artist and title) is sent to YouTube. The browser keeps its cookies and cache in `%AppData%\HtpcPlayer\WebView2` — delete that folder to clear them. Nothing is loaded from YouTube unless you start such an action.

@@ -1,17 +1,30 @@
 {
   "id": "youtube-mv",
   "name": "YouTube music video",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Built-in",
-  "description": "Adds \"Watch music video on YouTube\" to the track options (opens a YouTube search in your browser).",
+  "description": "Watch the music video of the playing / selected track: inside the player (needs the Microsoft WebView2 runtime, which Windows 11 includes) or in your browser.",
   "minAppVersion": "1.0.0",
   "actions": [
     {
       "id": "watch",
       "title": {
-        "en": "Watch music video on YouTube",
-        "pt-BR": "Assistir ao clipe no YouTube",
-        "es": "Ver el videoclip en YouTube"
+        "en": "Watch music video (in the player)",
+        "pt-BR": "Assistir ao clipe (no player)",
+        "es": "Ver el videoclip (en el reproductor)"
+      },
+      "places": ["track", "nowplaying"],
+      "type": "video",
+      "source": "youtube",
+      "query": "{artist} {title} official music video",
+      "requires": ["title"]
+    },
+    {
+      "id": "watch-browser",
+      "title": {
+        "en": "Search on YouTube (browser)",
+        "pt-BR": "Procurar no YouTube (navegador)",
+        "es": "Buscar en YouTube (navegador)"
       },
       "places": ["track", "nowplaying"],
       "type": "openUrl",

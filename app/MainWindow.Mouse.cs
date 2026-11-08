@@ -118,7 +118,7 @@ public partial class MainWindow
     /// <summary>O que o botão da tela faz agora: "back" (voltar), "menu" (abre o menu, no Tocando agora) ou null (escondido).</summary>
     private string? NavButtonMode()
     {
-        if (!config.MouseNavButton || splashActive || MiniFocused) return null;
+        if (!config.MouseNavButton || splashActive || MiniFocused || videoOpen) return null;
         bool nowPlayingRoot = page == ScreenId.NowPlaying && !queuePanelOpen && !bioOpen && !InfoOpen && !ratePopupOpen
             && !menuPopup.IsOpen && !textEntry.IsOpen && !imagePicker.IsOpen && !(returnToLibrary && config.BackToLibrary);
         return nowPlayingRoot ? "menu" : "back";
@@ -184,6 +184,12 @@ public partial class MainWindow
         DependencyObject? src = e.OriginalSource as DependencyObject;
         e.Handled = true;
         lastMouseTick = Environment.TickCount64;
+
+        if (videoOpen)
+        {
+            Dispatch(InputAction.Back);
+            return;
+        }
 
         if (textEntry.IsOpen || ratePopupOpen || imagePicker.IsOpen || menuPopup.IsOpen)
         {

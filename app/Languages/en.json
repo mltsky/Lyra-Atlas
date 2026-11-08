@@ -898,5 +898,15 @@
   "addons.pick_folder": "Choose an add-on folder",
   "addons.no_plugins": "No plugins installed",
   "addons.plugin_error": "Plugin error: {0}",
-  "addons.reloaded": "{0} plugin(s) loaded"
+  "addons.reloaded": "{0} plugin(s) loaded",
+  "settings.video_header": "Videos",
+  "settings.video_pause_music": "Pause the music while a video plays",
+  "video.searching": "Searching YouTube…",
+  "video.none": "No video found — pick one on the page (mouse) or press Back",
+  "video.page": "Full YouTube page",
+  "video.embedded": "Embedded player",
+  "video.no_runtime": "Can't play inside the player (Microsoft WebView2 is missing) — opened in your browser",
+  "hint.video_seek": "Seek ±10 s",
+  "hint.video_other": "Other video",
+  "hint.video_page": "Full page"
 }

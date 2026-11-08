@@ -43,4 +43,4 @@ Plugin actions show up in:
 
 A plugin that wants to run programs must be allowed once: **Plugins → the plugin → Allow running programs**.
 
-The player includes one plugin, **YouTube music video**: *Watch music video on YouTube* opens a YouTube search for the artist and title in your browser.
+The player includes one plugin, **YouTube music video**: *Watch music video (in the player)* plays the music video of the track inside the player (WebView2), and *Search on YouTube (browser)* opens the search in your browser. Details in [Writing plugins](writing-plugins.md#video-playback).

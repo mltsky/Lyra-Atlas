@@ -35,11 +35,18 @@ public sealed class PluginAction
     /// <summary>Onde aparece: "track" (opções de faixa e da fila), "nowplaying" (opções da faixa tocando), "album", "artist".</summary>
     public List<string> Places { get; set; } = new() { "track" };
 
-    /// <summary>"openUrl" (abre no navegador), "copy" (copia um texto), "toast" (mostra uma mensagem), "run" (executa um programa).</summary>
+    /// <summary>
+    /// "openUrl" (abre no navegador), "copy" (copia um texto), "toast" (mostra uma mensagem), "run" (executa um programa),
+    /// "video" (procura e toca um vídeo DENTRO do player) e "webview" (abre uma página dentro do player).
+    /// </summary>
     public string Type { get; set; } = "openUrl";
 
     public string Url { get; set; } = "";          // openUrl: o endereço, com {campos}
     public string Text { get; set; } = "";         // copy / toast: o texto, com {campos}
+    /// <summary>video: de onde vem o vídeo (hoje só "youtube") e o texto da busca, com {campos}.</summary>
+    public string Source { get; set; } = "youtube";
+    public string Query { get; set; } = "{artist} {title} official music video";
+
     public string Command { get; set; } = "";      // run: o programa (relativo à pasta do plugin, ou do PATH)
     public List<string> Args { get; set; } = new(); // run: um argumento por item, com {campos}
 
@@ -127,6 +134,12 @@ public sealed record PluginInfo(PluginManifest Manifest, string Folder, bool Bun
 public static class PluginService
 {
     private static List<PluginInfo> plugins = new();
+
+    /// <summary>
+    /// Quem sabe abrir vídeos e páginas dentro do player (a janela principal). Devolve false se não puder (ex.: o WebView2 não
+    /// está instalado, ou o mini player está em uso): aí a ação abre no navegador.
+    /// </summary>
+    public static Func<PluginInfo, PluginAction, PluginContext, bool>? InAppHandler { get; set; }
 
     public static IReadOnlyList<PluginInfo> All => plugins;
 
@@ -230,6 +243,14 @@ public static class PluginService
         return result.ToString();
     }
 
+    /// <summary>Abre um endereço http/https no navegador padrão (outros tipos de endereço são recusados).</summary>
+    public static void OpenInBrowser(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException("only http/https links are allowed");
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+    }
+
     /// <summary>Executa a ação. Devolve a mensagem para mostrar (pode ser vazia) ou lança se algo deu errado.</summary>
     public static string Run(PluginInfo plugin, PluginAction action, PluginContext context)
     {
@@ -237,10 +258,20 @@ public static class PluginService
         {
             case "openurl":
             {
-                string url = Expand(action.Url, context, encode: true);
-                if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("http" or "https"))
-                    throw new InvalidOperationException("only http/https links are allowed");
-                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                OpenInBrowser(Expand(action.Url, context, encode: true));
+                return "";
+            }
+            case "video":
+            {
+                if (InAppHandler?.Invoke(plugin, action, context) == true) return "";
+                string query = Expand(action.Query, context, encode: false);
+                OpenInBrowser("https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(query));
+                return "";
+            }
+            case "webview":
+            {
+                if (InAppHandler?.Invoke(plugin, action, context) == true) return "";
+                OpenInBrowser(Expand(action.Url, context, encode: true));
                 return "";
             }
             case "copy":

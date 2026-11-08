@@ -152,6 +152,7 @@ public partial class MainWindow : Window
         InitRomanization();
         InitMouse();
         InitAddons();
+        InitVideo();
 
         // Com o mouse: clicar no nome do artista abre/fecha a biografia; clicar na tela "Tocando agora" com ela aberta fecha.
         ArtistText.Cursor = Cursors.Hand;
@@ -1444,7 +1445,7 @@ public partial class MainWindow : Window
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen || textEntry.IsOpen || imagePicker.IsOpen) return;
+        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen || textEntry.IsOpen || imagePicker.IsOpen || videoOpen) return;
 
         if (InfoOpen)
         {
