@@ -130,7 +130,7 @@ public sealed class QueueScreen : ScreenPage
     private void Jump()
     {
         if (!HasSelection) return;
-        Host.Send(new { cmd = "queue_jump", index = AbsoluteIndex });
+        Host.Send(new { cmd = "queue_jump", index = AbsoluteIndex, keep = Host.Config.QueueJumpKeepsPrevious });
     }
 
     private void Remove()

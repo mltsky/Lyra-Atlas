@@ -259,6 +259,8 @@ public sealed class TextEntryPopup : Grid
         Add(InputAction.TrackOptions, "hint.backspace");
         Add(InputAction.RemoveItem, "hint.space");
         Add(InputAction.SeekBack, "hint.shift");
+        Add(InputAction.RateTrack, "hint.text_start");
+        Add(InputAction.ToggleFavorite, "hint.text_end");
         Add(InputAction.Menu, "hint.confirm");
         Add(InputAction.Back, "hint.cancel");
     }
@@ -356,6 +358,8 @@ public sealed class TextEntryPopup : Grid
             case InputAction.PrevTrack: input.CaretIndex = Math.Max(0, input.CaretIndex - 1); break;    // LB
             case InputAction.SeekBack: CycleShift(); break;                 // LT: maiúscula → caps lock → desliga
             case InputAction.NextTrack: input.CaretIndex = Math.Min(input.Text.Length, input.CaretIndex + 1); break;   // RB
+            case InputAction.RateTrack: input.CaretIndex = 0; break;                        // L3: início do texto
+            case InputAction.ToggleFavorite: input.CaretIndex = input.Text.Length; break;   // R3: fim do texto
         }
     }
 

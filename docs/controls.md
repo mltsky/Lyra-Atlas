@@ -59,3 +59,7 @@ PlayStation naming: Cross = A, Circle = B, Square = X, Triangle = Y, Share/Creat
 ## Mouse
 
 Click to select and open; the wheel scrolls lists and the biography; clicking the artist name on Now Playing opens or closes the artist panel.
+
+## On-screen keyboard
+
+D-pad moves over the keys, `A` types, `X` backspace, `Y` space, `LT` shift / caps, `LB` / `RB` move the cursor one character, **`L3` jumps to the start** and **`R3` to the end** of the text, Start confirms, `B` cancels. Holding `LB`, `RB`, `X` or the D-pad repeats. With a physical keyboard you can also just type.

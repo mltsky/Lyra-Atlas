@@ -242,9 +242,10 @@ namespace MusicBeePlugin
 
                 case "queue_jump":
                     {
-                        // Toca a faixa de posição "index" da fila e mantém as seguintes. A fila é refeita a partir dela
-                        // (as anteriores, que já passaram, saem da lista), do mesmo jeito que "play_tracks".
+                        // Toca a faixa de posição "index". Com "keep": as faixas ANTERIORES não somem, vão para o fim da fila
+                        // (a fila é rodada: index..fim, depois 0..index-1). Sem "keep", elas saem da lista (comportamento antigo).
                         int index = (int)GetNumber(msg, "index", -1);
+                        bool keep = GetBool(msg, "keep");
                         List<string> rest = new List<string>();
                         for (int i = index; index >= 0 && i < index + 5000; i++)
                         {
@@ -254,6 +255,16 @@ namespace MusicBeePlugin
                         }
 
                         if (rest.Count == 0) { ok = false; error = "no_such_index"; return true; }
+
+                        if (keep)
+                        {
+                            for (int i = 0; i < index && i < 5000; i++)
+                            {
+                                string u = mbApiInterface.NowPlayingList_GetListFileUrl(i);
+                                if (string.IsNullOrEmpty(u)) break;
+                                rest.Add(u);
+                            }
+                        }
 
                         if (rest.Count == 1)
                         {

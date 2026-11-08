@@ -828,5 +828,8 @@
   "hint.delete_line": "Apagar linha",
   "sync.line_deleted": "Linha apagada (Voltar a traz de volta)",
   "sync.delete_current": "Apagar a linha atual",
-  "sync.skip_forward": "Avançar 5 s"
+  "sync.skip_forward": "Avançar 5 s",
+  "settings.queue_keep_previous": "Escolher uma faixa da fila mantém as anteriores",
+  "hint.text_start": "Início do texto",
+  "hint.text_end": "Fim do texto"
 }

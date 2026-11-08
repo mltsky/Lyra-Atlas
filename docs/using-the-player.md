@@ -58,7 +58,7 @@ Favorites and ratings:
 
 ## Queue
 
-`A` plays that entry (the queue is rebuilt from there). `Y/Delete` removes. Items can be reordered by grabbing them in the queue options.
+`A` plays that entry. The earlier entries are **kept** (they move to the end of the queue); turn this off in Settings → Behavior & menus → Queue, tags & library to get the old behavior, where earlier entries are dropped. `Y/Delete` removes. Items can be reordered by grabbing them in the queue options.
 
 ## Lyrics sync
 

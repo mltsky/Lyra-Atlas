@@ -828,5 +828,8 @@
   "hint.delete_line": "Borrar línea",
   "sync.line_deleted": "Línea borrada (Atrás la recupera)",
   "sync.delete_current": "Borrar la línea actual",
-  "sync.skip_forward": "Adelantar 5 s"
+  "sync.skip_forward": "Adelantar 5 s",
+  "settings.queue_keep_previous": "Elegir una pista de la cola conserva las anteriores",
+  "hint.text_start": "Inicio del texto",
+  "hint.text_end": "Final del texto"
 }

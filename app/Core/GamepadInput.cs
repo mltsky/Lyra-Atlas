@@ -22,6 +22,9 @@ namespace HtpcPlayer.Core;
 public sealed class GamepadInput
 {
     /// <summary>Disparado na thread da interface.</summary>
+    /// <summary>Botões extras que repetem enquanto seguram (ex.: mover o cursor do texto) — decidido por quem usa.</summary>
+    public Func<string, bool>? ExtraRepeat;
+
     public event Action<string>? ButtonPressed;
     public event Action<string>? ButtonReleased;
 
@@ -176,7 +179,7 @@ public sealed class GamepadInput
 
                 foreach (string name in active)
                 {
-                    (int first, int interval)? rule = RepeatRule(name);
+                    (int first, int interval)? rule = RepeatRule(name) ?? (ExtraRepeat?.Invoke(name) == true ? (400, 80) : null);
 
                     if (!held.TryGetValue(name, out long due))
                     {

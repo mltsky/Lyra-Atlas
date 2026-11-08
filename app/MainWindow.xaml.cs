@@ -99,6 +99,9 @@ public partial class MainWindow : Window
         client.ConnectionChanged += c => Dispatcher.InvokeAsync(() => OnConnection(c));
 
         gamepad.ButtonPressed += OnPadButton;
+        // No teclado na tela, segurar LB/RB (cursor) ou X (apagar) repete
+        gamepad.ExtraRepeat = name => name is "LB" or "RB" or "X"
+            && (textEntry.IsOpen || (miniWindow is { IsVisible: true } mw && mw.Panel.Entry.IsOpen));
         gamepad.ButtonReleased += OnPadReleased;
         PreviewKeyDown += OnKeyDown;
         PreviewKeyUp += OnKeyUp;

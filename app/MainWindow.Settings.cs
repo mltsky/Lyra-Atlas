@@ -909,6 +909,7 @@ public partial class MainWindow
             string[] modes = { "ask", "next", "last" };
             config.QueueAddMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.QueueAddMode), 0), modes.Length, d)];
         });
+        AddRow("settings.queue_keep_previous", () => OnOff(config.QueueJumpKeepsPrevious), d => config.QueueJumpKeepsPrevious = !config.QueueJumpKeepsPrevious);
         AddRow("settings.track_play_mode", () => loc["value.playmode_" + config.TrackPlayMode], d =>
             config.TrackPlayMode = config.TrackPlayMode == "only_track" ? "from_here" : "only_track");
 

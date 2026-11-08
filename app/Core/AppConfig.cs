@@ -97,6 +97,7 @@ public sealed class AppConfig
     public string MenuBlur { get; set; } = "off";           // off | screen (tela inteira) | card (só atrás do cartão do menu)
     public string KeyboardBlur { get; set; } = "off";       // off | screen | card (só atrás do cartão do teclado)
     public double MenuCardOpacity { get; set; } = 1.0;      // opacidade do cartão dos menus (0,2 a 1)
+    public bool QueueJumpKeepsPrevious { get; set; } = true;   // escolher uma faixa da fila NÃO apaga as anteriores (vão para o fim)
     public bool ShowToasts { get; set; } = true;               // avisos de texto (toasts) e mensagens do mini player
     public bool FavoriteHoldBans { get; set; } = true;         // segurar o botão de favoritar bane a faixa
     public bool MenuHeaderOptionsWord { get; set; } = true;   // "Opções de faixa" (true) ou só "Faixa" (false) no cabeçalho

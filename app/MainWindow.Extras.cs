@@ -114,7 +114,7 @@ public partial class MainWindow
     {
         if (sideTracks.Count == 0 || sideCursor >= sideTracks.Count) return;
         if (sideGrabbing) { EndSideGrab(commit: true); return; }
-        client.Send(new { cmd = "queue_jump", index = sideOffset + sideCursor });
+        client.Send(new { cmd = "queue_jump", index = sideOffset + sideCursor, keep = config.QueueJumpKeepsPrevious });
     }
 
     // ---- ações e reordenação na fila lateral (as mesmas da tela "Fila")
@@ -141,7 +141,7 @@ public partial class MainWindow
 
         List<PopupItem> items = new()
         {
-            new PopupItem { Label = loc["queue.opt_play"], Activate = () => client.Send(new { cmd = "queue_jump", index = SideAbsolute }) },
+            new PopupItem { Label = loc["queue.opt_play"], Activate = () => client.Send(new { cmd = "queue_jump", index = SideAbsolute, keep = config.QueueJumpKeepsPrevious }) },
             new PopupItem { Label = loc["queue.opt_next"], Activate = SideMoveNext },
             new PopupItem { Label = loc["queue.opt_end"], Activate = SideMoveEnd },
             new PopupItem { Label = loc["queue.opt_reorder"], Activate = BeginSideGrab },
