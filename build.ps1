@@ -20,9 +20,15 @@ New-Item -ItemType Directory -Path "$art\app", "$art\plugin" | Out-Null
 
 # ---- App (self-contained: the user does not need to install .NET)
 Write-Host "== Building the app" -ForegroundColor Cyan
+$appLog = Join-Path $root "build-app.log"
 dotnet publish "$root\app\HtpcPlayer.csproj" -c Release -r win-x64 --self-contained true `
-    -p:Version=$Version -p:DebugType=none -p:PublishSingleFile=false -o "$art\app"
-if ($LASTEXITCODE -ne 0) { throw "App build failed" }
+    -p:Version=$Version -p:DebugType=none -p:PublishSingleFile=false -o "$art\app" 2>&1 | Tee-Object -FilePath $appLog
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "== Build errors (full log: $appLog)" -ForegroundColor Red
+    Select-String -Path $appLog -Pattern ': error ' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+    throw "App build failed"
+}
 
 # ---- Plugin (.NET Framework 4.8). MusicBeeInterface.cs is MusicBee's own plugin API file; it is downloaded, not stored in this repo.
 Write-Host "== Building the plugin" -ForegroundColor Cyan
