@@ -178,13 +178,15 @@ public sealed class MiniQueuePage : MiniPage
     {
         if (!HasSelection) return;
         LibTrack track = tracks[grid.CursorIndex];
-        Shell.ShowPopup(track.DisplayTitle, new List<PopupItem>
+        List<PopupItem> items = new()
         {
             new PopupItem { Label = Host.Loc["mini.play_now"], Activate = Jump },
             new PopupItem { Label = Host.Loc["queue.opt_next"], Activate = MoveNext },
             new PopupItem { Label = Host.Loc["queue.opt_end"], Activate = MoveEnd },
             new PopupItem { Label = Host.Loc["queue.opt_remove"], Activate = Remove },
-        });
+        };
+        items.AddRange(Host.PluginItems(PluginContext.FromTrack(track)));
+        Shell.ShowPopup(track.DisplayTitle, items);
     }
 
     /// <summary>Pula vários itens de uma vez (LT/RT e a roda do mouse), parando no começo e no fim da lista.</summary>

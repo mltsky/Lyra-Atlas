@@ -2,6 +2,8 @@
 
 ## 1.0.0
 
+Add-on manager (Settings → Add-ons): install themes, sound packs, icon packs and plugins from .zip / folder / drag-and-drop; use, delete or hide them. **Plugin system** (`plugin.json` manifests adding actions to track / album / artist / Now Playing menus) with a bundled *YouTube music video* plugin; Now Playing options menu (Options button / right-click the cover). See docs/addons.md and docs/writing-plugins.md.
+
 Mouse support everywhere (hover select, right-click, back button, on-screen Back/Menu button, draggable bars, click-to-seek lyrics, hiding pointer) — see docs/controls.md.
 
 Late additions: sparkle styles **bokeh**, **tiny stars** and **fairy dust** (theme `effects.sparkleStyle`, overridable in Settings → Animation & effects); a **thin line** visualizer shape (open stroke, no fill or base); the visualizer now draws *behind* the cover art and all UI; new themes *Fairy Dust*, *Bokeh Night*, *Starfield* and *Aurora Glow*.

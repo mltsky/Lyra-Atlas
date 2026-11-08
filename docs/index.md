@@ -15,6 +15,7 @@ A console-style, controller-friendly front end for **MusicBee**. MusicBee plays 
 ## Reference
 
 - [Mini player](mini-player.md)
+- [Add-ons: themes, sound packs, icon packs, plugins](addons.md) · [Writing plugins](writing-plugins.md)
 - [The MusicBee plugin and its protocol](plugin.md)
 - [Troubleshooting](troubleshooting.md)
 - [Privacy and network use](privacy.md)

@@ -500,6 +500,11 @@ public sealed class MiniLibraryPage : MiniPage
             });
         }
 
+        List<PopupItem> plugins = new();
+        if (SelectedTrack() is LibTrack pluginTrack) plugins.AddRange(Host.PluginItems(PluginContext.FromTrack(pluginTrack)));
+        else if (album != null) plugins.AddRange(Host.PluginItems(PluginContext.FromAlbum(album)));
+        if (!string.IsNullOrWhiteSpace(artistName)) plugins.AddRange(Host.PluginItems(PluginContext.FromArtist(artistName)));
+
         if (Host.Config.MenuGroupRatings) favorites = favorites.OrderBy(i => i.Kind switch { "rating" => 0, "ban" => 2, _ => 1 }).ToList();
         bool optWord = Host.Config.MenuHeaderOptionsWord;
         string kindTitle = Host.Loc[view.Kind switch
@@ -513,6 +518,7 @@ public sealed class MiniLibraryPage : MiniPage
             (Host.Loc["library.cat_track"], trackOpts),
             (Host.Loc["library.cat_queue"], queue),
             (Host.Loc["library.cat_favorites"], favorites),
+            (Host.Loc["library.cat_plugins"], plugins),
         }, Host.Loc["hint.back"], Host.Config.MenuFlattenSingle, kindTitle, Host.Config.MenuHeader);
     }
 

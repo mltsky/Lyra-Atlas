@@ -596,6 +596,7 @@ public partial class MainWindow
             case InputAction.ToggleFavoriteAlbum: ToggleFavoriteAlbumPlaying(); break;
             case InputAction.RateTrack: OpenRatePopup(); break;
             case InputAction.ToggleBan: ToggleBanCurrent(); break;
+            case InputAction.Options: OpenNowPlayingOptions(); break;   // Select / O: opções da faixa tocando (nota, favorito, plugins...)
 
             case InputAction.VolumeUp: AdjustVolume(0.05); break;
             case InputAction.VolumeDown: AdjustVolume(-0.05); break;
@@ -928,6 +929,7 @@ public partial class MainWindow
                 HintAction(InputAction.Left, "hint.queue");
                 HintAction(InputAction.Right, "hint.artist");
                 HintAction(InputAction.ToggleLyrics, "hint.lyrics_hold");
+                HintAction(InputAction.Options, "hint.track_options");
                 HintAction(InputAction.ToggleFavorite, "hint.love");
                 HintAction(InputAction.RateTrack, "hint.rate");
                 HintAction(InputAction.PrevTrack, "hint.prev");

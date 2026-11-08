@@ -1,0 +1,22 @@
+{
+  "id": "youtube-mv",
+  "name": "YouTube music video",
+  "version": "1.0.0",
+  "author": "Built-in",
+  "description": "Adds \"Watch music video on YouTube\" to the track options (opens a YouTube search in your browser).",
+  "minAppVersion": "1.0.0",
+  "actions": [
+    {
+      "id": "watch",
+      "title": {
+        "en": "Watch music video on YouTube",
+        "pt-BR": "Assistir ao clipe no YouTube",
+        "es": "Ver el videoclip en YouTube"
+      },
+      "places": ["track", "nowplaying"],
+      "type": "openUrl",
+      "url": "https://www.youtube.com/results?search_query={artist}+{title}+official+music+video",
+      "requires": ["title"]
+    }
+  ]
+}

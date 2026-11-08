@@ -44,13 +44,14 @@ public sealed class SoundService : IDisposable
 
     public static IReadOnlyList<string> PackNames()
     {
-        List<string> names = new(BuiltIn);
+        List<string> names = BuiltIn.Where(n => !AddonManager.IsHidden(AddonKind.Sound, n)).ToList();
         foreach (string root in new[] { UserDir, BundledDir })
         {
             if (!Directory.Exists(root)) continue;
             foreach (string folder in Directory.GetDirectories(root))
             {
                 string name = Path.GetFileName(folder);
+                if (AddonManager.IsHidden(AddonKind.Sound, name)) continue;
                 if (!names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
             }
         }

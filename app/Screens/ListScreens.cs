@@ -263,6 +263,7 @@ public sealed class QueueScreen : ScreenPage
         List<string> names = new() { track.DisplayTitle, track.Artist, track.Album };
         if (names.Any(Romanizer.NeedsRomanization))
             items.Add(new PopupItem { Label = L("roman.edit"), Activate = () => Host.EditRomanization(names) });
+        items.AddRange(Host.PluginItems(PluginContext.FromTrack(track)));
         Host.ShowPopup(track.DisplayTitle, items);
     }
 

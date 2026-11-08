@@ -27,7 +27,7 @@ public sealed class ThemeService
 
     public static string UserThemesDir => System.IO.Path.Combine(Core.AppConfig.DataDir, "Themes");
 
-    public List<ThemeInfo> Discover()
+    public List<ThemeInfo> Discover(bool includeHidden = false)
     {
         Dictionary<string, ThemeInfo> found = new(StringComparer.OrdinalIgnoreCase);
         foreach (string root in Roots("Themes"))
@@ -42,6 +42,7 @@ public sealed class ThemeService
                     ThemeDefinition? def = JsonSerializer.Deserialize<ThemeDefinition>(File.ReadAllText(file), JsonOptions);
                     if (def == null) continue;
                     string id = System.IO.Path.GetFileName(folder);
+                    if (!includeHidden && Core.AddonManager.IsHidden(Core.AddonKind.Theme, id)) continue;
                     found[id] = new ThemeInfo(id, folder, def); // a pasta do usuário vem depois e substitui
                 }
                 catch
@@ -55,9 +56,9 @@ public sealed class ThemeService
 
     public ThemeInfo Get(string id)
     {
-        List<ThemeInfo> all = Discover();
+        List<ThemeInfo> all = Discover(includeHidden: true);
         return all.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
-               ?? all.FirstOrDefault()
+               ?? Discover().FirstOrDefault() ?? all.FirstOrDefault()
                ?? new ThemeInfo("builtin", AppContext.BaseDirectory, new ThemeDefinition());
     }
 
@@ -68,7 +69,7 @@ public sealed class ThemeService
         {
             if (!Directory.Exists(root)) continue;
             foreach (string folder in Directory.GetDirectories(root))
-                if (File.Exists(System.IO.Path.Combine(folder, "icons.json"))) ids.Add(System.IO.Path.GetFileName(folder));
+                if (File.Exists(System.IO.Path.Combine(folder, "icons.json")) && !Core.AddonManager.IsHidden(Core.AddonKind.Icons, System.IO.Path.GetFileName(folder))) ids.Add(System.IO.Path.GetFileName(folder));
         }
         return ids.OrderBy(i => i, StringComparer.OrdinalIgnoreCase).ToList();
     }

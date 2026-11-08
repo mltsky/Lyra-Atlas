@@ -235,6 +235,12 @@ public partial class MainWindow
                     return;
                 }
             }
+            // botão direito na capa ou no título: opções da faixa que está tocando
+            if (!queuePanelOpen && !bioOpen && !InfoOpen && (MouseNav.IsWithin(src, CoverFrame) || MouseNav.IsWithin(src, TitleText)))
+            {
+                Dispatch(InputAction.Options);
+                return;
+            }
             Dispatch(InputAction.Back);
             return;
         }

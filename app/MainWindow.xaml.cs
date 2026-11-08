@@ -151,6 +151,7 @@ public partial class MainWindow : Window
         AttachEdgeFades();
         InitRomanization();
         InitMouse();
+        InitAddons();
 
         // Com o mouse: clicar no nome do artista abre/fecha a biografia; clicar na tela "Tocando agora" com ela aberta fecha.
         ArtistText.Cursor = Cursors.Hand;

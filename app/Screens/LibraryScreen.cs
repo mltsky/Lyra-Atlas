@@ -607,6 +607,11 @@ public sealed class LibraryScreen : ScreenPage
             tagging.Add(new PopupItem { Label = L("tags.edit_album"), Activate = () => Host.EditTags(pickedAlbum.Tracks, true, CellHelper.AlbumName(pickedAlbum, Host.Loc)) });
         }
 
+        List<PopupItem> plugins = new();
+        if (SelectedTrack() is LibTrack pluginTrack) plugins.AddRange(Host.PluginItems(PluginContext.FromTrack(pluginTrack)));
+        else if (album != null) plugins.AddRange(Host.PluginItems(PluginContext.FromAlbum(album)));
+        if (!string.IsNullOrWhiteSpace(artistName)) plugins.AddRange(Host.PluginItems(PluginContext.FromArtist(artistName)));
+
         if (!string.IsNullOrWhiteSpace(artistName))
         {
             string pickedArtist = artistName;
@@ -647,6 +652,7 @@ public sealed class LibraryScreen : ScreenPage
             (L("library.cat_favorites"), favorites),
             (L("library.cat_tagging"), tagging),
             (L("library.cat_artist"), artistOpts),
+            (L("library.cat_plugins"), plugins),
         }, L("hint.back"), Host.Config.MenuFlattenSingle, kindTitle, Host.Config.MenuHeader);
     }
 

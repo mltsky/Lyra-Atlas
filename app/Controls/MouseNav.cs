@@ -62,6 +62,14 @@ public static class MouseNav
         return null;
     }
 
+    /// <summary>O elemento (ou um ancestral dele) é <paramref name="container"/>?</summary>
+    public static bool IsWithin(DependencyObject? source, DependencyObject container)
+    {
+        for (DependencyObject? d = source; d != null; d = ParentOf(d))
+            if (ReferenceEquals(d, container)) return true;
+        return false;
+    }
+
     /// <summary>O ponteiro está sobre uma célula de uma <see cref="VirtualGrid"/>? Devolve a grade e o índice do item.</summary>
     public static bool FindGridItem(DependencyObject? source, out VirtualGrid? grid, out int index)
     {

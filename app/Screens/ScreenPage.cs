@@ -160,6 +160,9 @@ public interface IScreenHost
     ImageSource? CurrentCover { get; }
 
     void ShowToast(string text);
+
+    /// <summary>Ações dos plugins para uma faixa, álbum ou artista (vazio se não houver nenhuma).</summary>
+    List<PopupItem> PluginItems(PluginContext context);
     void RefreshHints();
     void RequestQueue();
     void ExitApp();

@@ -988,6 +988,17 @@ public partial class MainWindow
         AddRow("settings.keep_focus", () => OnOff(config.KeepFocusAfterLaunch), d => config.KeepFocusAfterLaunch = !config.KeepFocusAfterLaunch);
         AddRow("settings.close_musicbee", () => OnOff(config.CloseMusicBeeOnExit), d => config.CloseMusicBeeOnExit = !config.CloseMusicBeeOnExit);
 
+        BeginCategory("settings.cat.addons");
+        AddRow("settings.addons_themes", () => AddonCount(AddonKind.Theme).ToString(), null, () => OpenAddonList(AddonKind.Theme));
+        AddRow("settings.addons_sounds", () => AddonCount(AddonKind.Sound).ToString(), null, () => OpenAddonList(AddonKind.Sound));
+        AddRow("settings.addons_icons", () => AddonCount(AddonKind.Icons).ToString(), null, () => OpenAddonList(AddonKind.Icons));
+        AddRow("settings.addons_plugins", () => AddonCount(AddonKind.Plugin).ToString(), null, () => OpenAddonList(AddonKind.Plugin));
+        AddHeader("settings.addons_install");
+        AddRow("settings.addons_install_file", () => "…", null, InstallFromFile);
+        AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
+        AddRow("settings.addons_open_folder", () => "…", null, OpenAddonsFolder);
+        AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
+
         BeginCategory("settings.cat.advanced");
         AddRow("settings.show_dev", () => OnOff(config.ShowDevSettings), d =>
         {

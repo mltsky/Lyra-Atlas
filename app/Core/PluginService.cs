@@ -1,0 +1,268 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using HtpcPlayer.Theming;
+
+namespace HtpcPlayer.Core;
+
+/// <summary>plugin.json: o que o plugin é e as ações que ele coloca nos menus.</summary>
+public sealed class PluginManifest
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Version { get; set; } = "1.0.0";
+    public string Author { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Homepage { get; set; } = "";
+    public string MinAppVersion { get; set; } = "1.0.0";
+
+    /// <summary>Permissões que o plugin pede. Hoje só existe "run" (executar programas); o usuário precisa liberar.</summary>
+    public List<string> Permissions { get; set; } = new();
+    public List<PluginAction> Actions { get; set; } = new();
+}
+
+/// <summary>Uma ação do plugin. O título pode ser um texto ou um objeto por idioma: {"en": "...", "pt-BR": "..."}.</summary>
+public sealed class PluginAction
+{
+    public string Id { get; set; } = "";
+
+    [JsonConverter(typeof(LocalizedTextConverter))]
+    public Dictionary<string, string> Title { get; set; } = new();
+
+    /// <summary>Onde aparece: "track" (opções de faixa e da fila), "nowplaying" (opções da faixa tocando), "album", "artist".</summary>
+    public List<string> Places { get; set; } = new() { "track" };
+
+    /// <summary>"openUrl" (abre no navegador), "copy" (copia um texto), "toast" (mostra uma mensagem), "run" (executa um programa).</summary>
+    public string Type { get; set; } = "openUrl";
+
+    public string Url { get; set; } = "";          // openUrl: o endereço, com {campos}
+    public string Text { get; set; } = "";         // copy / toast: o texto, com {campos}
+    public string Command { get; set; } = "";      // run: o programa (relativo à pasta do plugin, ou do PATH)
+    public List<string> Args { get; set; } = new(); // run: um argumento por item, com {campos}
+
+    /// <summary>Campos que precisam estar preenchidos para a ação aparecer (ex.: ["artist", "title"]).</summary>
+    public List<string> Requires { get; set; } = new();
+}
+
+/// <summary>Aceita "título" (texto) ou {"en": "...", "pt-BR": "..."}.</summary>
+public sealed class LocalizedTextConverter : JsonConverter<Dictionary<string, string>>
+{
+    public override Dictionary<string, string> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        Dictionary<string, string> result = new(StringComparer.OrdinalIgnoreCase);
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            result["en"] = reader.GetString() ?? "";
+        }
+        else if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                string key = reader.GetString() ?? "";
+                reader.Read();
+                result[key] = reader.TokenType == JsonTokenType.String ? reader.GetString() ?? "" : "";
+            }
+        }
+        else
+        {
+            reader.Skip();
+        }
+        return result;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, string> value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value, options);
+}
+
+/// <summary>Os dados da faixa/álbum/artista sobre o qual a ação roda.</summary>
+public sealed class PluginContext
+{
+    public string Place { get; init; } = "track";
+    public string Title { get; init; } = "";
+    public string Artist { get; init; } = "";
+    public string AlbumArtist { get; init; } = "";
+    public string Album { get; init; } = "";
+    public string Year { get; init; } = "";
+    public string Genre { get; init; } = "";
+    public string Path { get; init; } = "";
+
+    public static PluginContext FromTrack(LibTrack t, string place = "track") => new()
+    {
+        Place = place, Title = t.Title, Artist = t.Artist, AlbumArtist = t.AlbumArtist, Album = t.Album, Year = t.Year, Genre = t.Genre, Path = t.Url,
+    };
+
+    public static PluginContext FromAlbum(AlbumInfo a) => new() { Place = "album", Artist = a.Artist, AlbumArtist = a.Artist, Album = a.Title, Year = a.Year };
+
+    public static PluginContext FromArtist(string name) => new() { Place = "artist", Artist = name, AlbumArtist = name };
+
+    public string Field(string name) => name.ToLowerInvariant() switch
+    {
+        "title" => Title,
+        "artist" => string.IsNullOrWhiteSpace(Artist) ? AlbumArtist : Artist,
+        "albumartist" => string.IsNullOrWhiteSpace(AlbumArtist) ? Artist : AlbumArtist,
+        "album" => Album,
+        "year" => Year,
+        "genre" => Genre,
+        "path" => Path,
+        "file" => string.IsNullOrEmpty(Path) ? "" : System.IO.Path.GetFileName(Path),
+        _ => "",
+    };
+}
+
+public sealed record PluginInfo(PluginManifest Manifest, string Folder, bool Bundled)
+{
+    public bool Enabled => AddonManager.IsPluginEnabled(Manifest.Id);
+    public bool WantsRun => Manifest.Permissions.Any(p => p.Equals("run", StringComparison.OrdinalIgnoreCase));
+    public bool CanRun => WantsRun && AddonManager.RunAllowed(Manifest.Id);
+}
+
+/// <summary>
+/// Plugins por manifesto (plugin.json): colocam ações nos menus de opções (faixa, álbum, artista, tocando agora).
+/// Não carregam código: só abrem um endereço, copiam um texto, mostram uma mensagem ou (com a permissão "run" liberada pelo
+/// usuário) executam um programa que já está no computador.
+/// </summary>
+public static class PluginService
+{
+    private static List<PluginInfo> plugins = new();
+
+    public static IReadOnlyList<PluginInfo> All => plugins;
+
+    public static PluginManifest? ReadManifest(string folder)
+    {
+        try
+        {
+            string file = System.IO.Path.Combine(folder, "plugin.json");
+            if (!File.Exists(file)) return null;
+            return JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(file), ThemeService.JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static bool IsCompatible(PluginManifest manifest)
+    {
+        Version app = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0);
+        return !Version.TryParse(manifest.MinAppVersion, out Version? min) || app >= min;
+    }
+
+    /// <summary>Lê de novo as pastas Plugins (ao lado do programa e em %AppData%). A do usuário substitui a de mesmo id.</summary>
+    public static void Reload()
+    {
+        Dictionary<string, PluginInfo> found = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((string root, bool bundled) in new[] { (AddonManager.BundledRoot(AddonKind.Plugin), true), (AddonManager.UserRoot(AddonKind.Plugin), false) })
+        {
+            if (!Directory.Exists(root)) continue;
+            foreach (string folder in Directory.GetDirectories(root))
+            {
+                PluginManifest? manifest = ReadManifest(folder);
+                if (manifest == null || string.IsNullOrWhiteSpace(manifest.Id) || !IsCompatible(manifest)) continue;
+                if (AddonManager.IsHidden(AddonKind.Plugin, System.IO.Path.GetFileName(folder))) continue;
+                found[manifest.Id] = new PluginInfo(manifest, folder, bundled);
+            }
+        }
+        plugins = found.Values.OrderBy(p => p.Manifest.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static string TitleOf(PluginAction action, string language)
+    {
+        if (action.Title.TryGetValue(language, out string? exact) && exact.Length > 0) return exact;
+        string neutral = language.Split('-')[0];
+        foreach (KeyValuePair<string, string> pair in action.Title)
+            if (pair.Key.Split('-')[0].Equals(neutral, StringComparison.OrdinalIgnoreCase) && pair.Value.Length > 0) return pair.Value;
+        if (action.Title.TryGetValue("en", out string? english) && english.Length > 0) return english;
+        return action.Title.Values.FirstOrDefault(v => v.Length > 0) ?? action.Id;
+    }
+
+    /// <summary>As ações ativas que valem para este lugar e cujos campos obrigatórios existem.</summary>
+    public static List<(PluginInfo Plugin, PluginAction Action)> ActionsFor(PluginContext context)
+    {
+        List<(PluginInfo, PluginAction)> list = new();
+        foreach (PluginInfo plugin in plugins)
+        {
+            if (!plugin.Enabled) continue;
+            foreach (PluginAction action in plugin.Manifest.Actions)
+            {
+                bool here = action.Places.Any(p => p.Equals(context.Place, StringComparison.OrdinalIgnoreCase))
+                            || (context.Place == "nowplaying" && action.Places.Any(p => p.Equals("track", StringComparison.OrdinalIgnoreCase)));
+                if (!here) continue;
+                if (action.Requires.Any(r => string.IsNullOrWhiteSpace(context.Field(r)))) continue;
+                if (action.Type.Equals("run", StringComparison.OrdinalIgnoreCase) && !plugin.CanRun) continue;
+                list.Add((plugin, action));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>Troca {campo} pelo valor. Com <paramref name="encode"/>, o valor vira parte segura de um endereço.</summary>
+    public static string Expand(string template, PluginContext context, bool encode)
+    {
+        StringBuilder result = new();
+        for (int i = 0; i < template.Length; i++)
+        {
+            if (template[i] == '{')
+            {
+                int end = template.IndexOf('}', i + 1);
+                if (end > i)
+                {
+                    string name = template.Substring(i + 1, end - i - 1).Trim();
+                    bool raw = false;
+                    int colon = name.IndexOf(':');
+                    if (colon > 0)
+                    {
+                        raw = name[(colon + 1)..].Equals("raw", StringComparison.OrdinalIgnoreCase);
+                        name = name[..colon];
+                    }
+                    string value = name.Equals("query", StringComparison.OrdinalIgnoreCase)
+                        ? (context.Field("artist") + " " + context.Field("title")).Trim()
+                        : context.Field(name);
+                    result.Append(encode && !raw ? Uri.EscapeDataString(value) : value);
+                    i = end;
+                    continue;
+                }
+            }
+            result.Append(template[i]);
+        }
+        return result.ToString();
+    }
+
+    /// <summary>Executa a ação. Devolve a mensagem para mostrar (pode ser vazia) ou lança se algo deu errado.</summary>
+    public static string Run(PluginInfo plugin, PluginAction action, PluginContext context)
+    {
+        switch (action.Type.ToLowerInvariant())
+        {
+            case "openurl":
+            {
+                string url = Expand(action.Url, context, encode: true);
+                if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("http" or "https"))
+                    throw new InvalidOperationException("only http/https links are allowed");
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                return "";
+            }
+            case "copy":
+                System.Windows.Clipboard.SetText(Expand(action.Text, context, encode: false));
+                return "";
+            case "toast":
+                return Expand(action.Text, context, encode: false);
+            case "run":
+            {
+                if (!plugin.CanRun) throw new InvalidOperationException("permission 'run' not granted");
+                string command = action.Command;
+                string local = System.IO.Path.GetFullPath(System.IO.Path.Combine(plugin.Folder, command));
+                string root = System.IO.Path.GetFullPath(plugin.Folder).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+                if (local.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(local)) command = local;
+
+                ProcessStartInfo info = new(command) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = plugin.Folder };
+                foreach (string arg in action.Args) info.ArgumentList.Add(Expand(arg, context, encode: false));
+                Process.Start(info);
+                return "";
+            }
+            default:
+                throw new InvalidOperationException("unknown action type: " + action.Type);
+        }
+    }
+}

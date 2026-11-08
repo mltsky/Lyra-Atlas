@@ -8,6 +8,10 @@ Developer-only rows (version tag, rendering mode, data and log folders, the F9 d
 Language (English, Português (Brasil), Español, or automatic), capitalization of interface words, highlight of sub-menus, start screen, window mode (`Alt+Enter`/`F11`), remember window state, minimize to the system tray, show notifications (toasts), hold-favorite-to-ban.
 Sub-menu **Splash & goodbye screens**: splash on/off, goodbye screen, titles, background (colour / cover / artist / collage), dimming, colours, preview.
 
+## Add-ons
+
+[Themes, sound packs, icon packs and plugins](addons.md): install from .zip or folder (or drag onto the window), use, switch on/off, delete or hide.
+
 ## Appearance
 - **Theme and Fonts** — theme (Float, Lumière, Metro Colors, Metro Dark, Soft Glass, plus any you add), icon pack, menu and lyrics fonts, UPPERCASE menus/tabs, highlight colour from the album.
 - **Background** — cover blur, colours or rotating **artist photos**; blur strength, dimming, rotation interval, screen dimming behind menus.

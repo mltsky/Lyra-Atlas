@@ -158,6 +158,7 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(sideArtist)) items.Add(ArtistFavItem(sideArtist));
         if (AlbumFavItem(track.Url) is PopupItem sideAlbum) items.Add(sideAlbum);
         items.Add(new PopupItem { Label = loc["queue.opt_remove"], Activate = SideRemove });
+        items.AddRange(PluginItems(PluginContext.FromTrack(track)));
         menuPopup.Show(track.DisplayTitle, items);
     }
 
