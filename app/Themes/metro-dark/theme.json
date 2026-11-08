@@ -1,0 +1,74 @@
+{
+  "name": "Metro Dark",
+  "author": "Built-in",
+  "iconPack": "material",
+  "background": {
+    "mode": "blur",
+    "blurRadius": 60,
+    "dimMin": 0.35,
+    "dimMax": 0.72,
+    "scale": 1.15,
+    "solidColor": "#101010"
+  },
+  "glass": {
+    "opacity": 0.07,
+    "borderOpacity": 0.14,
+    "cornerRadius": 0,
+    "coverBorder": true
+  },
+  "colors": {
+    "text": "#FFFFFF",
+    "textSecondary": "#CCFFFFFF",
+    "textDim": "#80FFFFFF",
+    "accent": "auto",
+    "fallbackAccent": "#3AA0FF",
+    "favorite": "#FF4D6A"
+  },
+  "fonts": {
+    "family": "Segoe UI Light",
+    "titleSize": 46,
+    "artistSize": 18,
+    "albumSize": 17,
+    "artistUppercase": true,
+    "lyricsSize": 30,
+    "lyricsAlign": "left"
+  },
+  "layout": {
+    "coverSide": "left",
+    "coverSize": 560,
+    "controlSize": 30
+  },
+  "screens": {
+    "dim": 0.6,
+    "highlight": "both",
+    "highlightOpacity": 0.3,
+    "rowRadius": 4,
+    "panelColor": "#F2141418",
+    "panelBorder": "#30FFFFFF",
+    "panelRadius": 14,
+    "menuAlign": "left",
+    "menuItemSize": 40,
+    "menuItemHeight": 78,
+    "menuCard": true,
+    "titleSize": 34,
+    "settingsTitleSize": 42,
+    "settingsCategorySize": 26,
+    "settingsRowSize": 20,
+    "pageMarginX": 90,
+    "library": {
+      "artistsView": "grid",
+      "artistsScale": 100,
+      "albumsView": "grid",
+      "albumsScale": 100,
+      "tracksView": "list",
+      "tracksScale": 100,
+      "albumCaption": "below",
+      "albumCaptionBackground": "color",
+      "albumCaptionAlign": "left",
+      "albumShowArtist": true,
+      "albumShowMeta": true,
+      "albumTrackCovers": false,
+      "coverRadius": 0
+    }
+  }
+}

@@ -1,0 +1,89 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using HtpcPlayer.Core;
+
+namespace HtpcPlayer;
+
+public partial class App : Application
+{
+    private static Mutex? instanceMutex;
+
+    /// <summary>
+    /// Uma execução por vez: se o player já está aberto, os argumentos desta execução (ex.: <c>--toggle-mini</c>) são entregues a ele e esta termina.
+    /// </summary>
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        instanceMutex = new Mutex(true, "HtpcPlayer.SingleInstance", out bool first);
+        if (!first && SingleInstance.Send(e.Args))
+        {
+            Shutdown(0);
+            return;
+        }
+        base.OnStartup(e);
+    }
+
+    public App()
+    {
+        // Erros na interface: registra, avisa e deixa o programa continuar (em vez de fechar de repente)
+        DispatcherUnhandledException += (_, e) =>
+        {
+            CrashLog.Write("interface", e.Exception);
+            e.Handled = true;
+            CrashLog.NotifyOnce(e.Exception);
+        };
+
+        // Erros fora da interface: o .NET vai encerrar o programa, mas antes o motivo fica gravado
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("fatal", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            CrashLog.Write("tarefa", e.Exception);
+            e.SetObserved();
+        };
+
+        // Renderização por software (Configurações → Avançado): precisa valer ANTES da primeira janela, por isso lê só esse campo do
+        // config.json aqui (sem criar o arquivo nem mexer nas outras configurações).
+        try
+        {
+            if (File.Exists(AppConfig.ConfigPath))
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(AppConfig.ConfigPath));
+                foreach (JsonProperty property in doc.RootElement.EnumerateObject())
+                {
+                    if (property.Name.Equals("softwareRendering", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.True)
+                    {
+                        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+                        CrashLog.Mark("renderização por software ligada");
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // config ilegível: segue com o modo automático
+        }
+
+        // Uma única vez: solta as fotos que o antigo sistema de quarentena bloqueou por engano (os travamentos daquela época eram um laço
+        // infinito no fundo do artista, não imagens ruins) e apaga os registros "não achou" feitos enquanto o download estava bloqueado.
+        try
+        {
+            string flag = Path.Combine(AppConfig.DataDir, "quarantine_released.flag");
+            if (!File.Exists(flag))
+            {
+                ImageGuard.ReleaseQuarantine();
+                ArtistService.RepairNegativeCache();
+                Directory.CreateDirectory(AppConfig.DataDir);
+                File.WriteAllText(flag, DateTime.Now.ToString("O"));
+                CrashLog.Mark("quarentena liberada (limpeza única)");
+            }
+        }
+        catch
+        {
+            // sem permissão de escrita: tenta de novo na próxima abertura
+        }
+        CrashLog.Mark("início");
+    }
+}

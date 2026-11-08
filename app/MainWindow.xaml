@@ -1,0 +1,342 @@
+<Window Icon="pack://application:,,,/Assets/app.ico" x:Class="HtpcPlayer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="clr-namespace:HtpcPlayer.Controls"
+        Title="HTPC Player" Width="1280" Height="720" MinWidth="640" MinHeight="360"
+        WindowStyle="SingleBorderWindow" ResizeMode="CanResize" Background="#111111"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" FocusVisualStyle="{x:Null}">
+    <Grid x:Name="WindowRoot">
+
+        <!-- ===== Fundo: imagem borrada da capa, ou cores da capa, ou cor sólida ===== -->
+        <ctl:CrossfadeBrush x:Name="BgColors" />
+        <ctl:CrossfadeImage x:Name="BgImage" Stretch="UniformToFill" />
+        <Rectangle x:Name="DimLayer" Fill="Black" Opacity="0.5" IsHitTestVisible="False" />
+
+        <!-- Visualizador de espectro como fundo (atrás de todo o conteúdo) -->
+        <Grid x:Name="SpectrumBackground" IsHitTestVisible="False" />
+
+        <!-- Escurecimento extra atrás das telas cheias (menu, biblioteca, configurações). A intensidade é configurável. -->
+        <Rectangle x:Name="ScreenDim" Fill="Black" Opacity="0" IsHitTestVisible="False" />
+
+        <!-- Brilhos cintilantes (temas com efeitos): atrás do conteúdo -->
+        <ctl:SparkleView x:Name="SparkleBack" Visibility="Collapsed" />
+
+        <!-- ===== Palco de 1280x720 que escala para qualquer tela ===== -->
+        <Viewbox Stretch="Uniform">
+            <Grid x:Name="Stage" Width="1280" Height="720">
+
+                <!-- ============ TOCANDO AGORA ============ -->
+                <Grid x:Name="NowPlayingPage" Margin="56,40,56,72">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="NpShift" />
+                    </Grid.RenderTransform>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="Col0" Width="560" />
+                        <ColumnDefinition Width="48" />
+                        <ColumnDefinition x:Name="Col2" Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Capa -->
+                    <Border x:Name="CoverFrame" Grid.Column="0" Width="560" Height="560"
+                            VerticalAlignment="Center" BorderThickness="1" ClipToBounds="True">
+                        <Grid>
+                            <ctl:CrossfadeImage x:Name="Cover" Stretch="UniformToFill" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Painel de informações (vidro) -->
+                    <Border x:Name="InfoPanel" Grid.Column="2" BorderThickness="1" Padding="34,28">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Artista e título -->
+                            <StackPanel Grid.Row="0">
+                                <TextBlock x:Name="ArtistText" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="TitleText" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
+                                           MaxHeight="130" Margin="0,2,0,0" />
+                            </StackPanel>
+
+                            <!-- Letra (os dois estilos moram aqui) ocupa todo o espaço livre -->
+                            <ctl:LyricsView x:Name="LyricsPanel" Grid.Row="1" Margin="0,10,0,6" Visibility="Collapsed" />
+
+                            <!-- Tempo + progresso -->
+                            <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ElapsedText" Grid.Column="0" FontSize="15" />
+                                    <TextBlock x:Name="AlbumText" Grid.Column="1" FontSize="17" Margin="16,0"
+                                               HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="RemainingText" Grid.Column="2" FontSize="15" />
+                                </Grid>
+                                <Grid x:Name="ProgressHost" Height="24" Margin="0,4,0,0" Background="Transparent">
+                                    <Border x:Name="ProgressTrack" Height="6" VerticalAlignment="Center" />
+                                    <Border x:Name="ProgressFill" Height="6" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Border x:Name="ProgressThumb" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- Botões: o Viewbox encolhe a fileira se faltar largura, então o círculo do play nunca é cortado -->
+                            <Viewbox x:Name="ControlsViewbox" Grid.Row="3" Margin="0,10,0,0" Stretch="Uniform"
+                                     StretchDirection="DownOnly" HorizontalAlignment="Center">
+                                <StackPanel x:Name="ControlsGrid" Orientation="Horizontal" />
+                            </Viewbox>
+
+                            <!-- Estrelas (modo "inline") e volume ficam juntos num só bloco, que encolhe/expande
+                                 animando a altura (mais confiável que uma transformação de layout) -->
+                            <StackPanel x:Name="ExtrasPanel" Grid.Row="4" ClipToBounds="True">
+                                <StackPanel x:Name="StarsPanel" Orientation="Horizontal"
+                                            HorizontalAlignment="Center" Margin="0,10,0,0" />
+
+                                <Grid x:Name="VolumeRow" Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="56" />
+                                    </Grid.ColumnDefinitions>
+                                    <ContentControl x:Name="VolumeIconHost" Grid.Column="0" Margin="0,0,14,0" />
+                                    <Grid x:Name="VolumeTrackHost" Grid.Column="1" Height="24" Background="Transparent">
+                                        <Border x:Name="VolumeTrack" Height="6" VerticalAlignment="Center" />
+                                        <Border x:Name="VolumeFill" Height="6" Width="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock x:Name="VolumeText" Grid.Column="2" FontSize="14"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+
+                <!-- ============ FILA (desliza da esquerda) ============ -->
+                <Border x:Name="QueuePanel" Visibility="Collapsed" HorizontalAlignment="Left" Width="500"
+                        Margin="56,40,0,72" Padding="18,20" BorderThickness="1">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="QueueShift" X="-620" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="QueuePanelTitle" FontSize="26" Margin="10,0,0,12" />
+                        <ScrollViewer x:Name="QueuePanelScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" Focusable="False">
+                            <StackPanel x:Name="QueuePanelList" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- ============ BIOGRAFIA DO ARTISTA (desliza da direita) ============ -->
+                <Border x:Name="BioPanel" Visibility="Collapsed" HorizontalAlignment="Right" Width="470"
+                        Margin="0,40,56,72" Padding="28,26" BorderThickness="1">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="BioShift" X="620" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" HorizontalAlignment="Center">
+                            <Border x:Name="BioPictureHost" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="BioName" FontSize="28" TextAlignment="Center" TextWrapping="Wrap"
+                                       Margin="0,16,0,0" />
+                            <!-- Pular para o artista ou o álbum na biblioteca -->
+                            <StackPanel x:Name="BioJumpRow" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+                                <Border x:Name="BioArtistButton" Padding="16,6" CornerRadius="16" BorderThickness="1"
+                                        Margin="0,0,10,0" Cursor="Hand" Background="Transparent">
+                                    <TextBlock x:Name="BioArtistButtonText" FontSize="14" />
+                                </Border>
+                                <Border x:Name="BioAlbumButton" Padding="16,6" CornerRadius="16" BorderThickness="1"
+                                        Margin="0,0,10,0" Cursor="Hand" Background="Transparent">
+                                    <TextBlock x:Name="BioAlbumButtonText" FontSize="14" />
+                                </Border>
+                                <Border x:Name="BioQueueButton" Padding="16,6" CornerRadius="16" BorderThickness="1"
+                                        Cursor="Hand" Background="Transparent">
+                                    <TextBlock x:Name="BioQueueButtonText" FontSize="14" />
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <ScrollViewer x:Name="BioScroll" Grid.Row="1" Margin="0,14,0,12"
+                                      VerticalScrollBarVisibility="Hidden" Focusable="False">
+                            <TextBlock x:Name="BioText" FontSize="16" TextWrapping="Wrap" LineHeight="24" />
+                        </ScrollViewer>
+
+                        <StackPanel Grid.Row="2">
+                            <TextBlock x:Name="BioQueueTitle" FontSize="13" Margin="0,0,0,8" />
+                            <ContentControl x:Name="BioPrevHost" Margin="0,0,0,8" HorizontalContentAlignment="Stretch" />
+                            <ContentControl x:Name="BioNextHost" HorizontalContentAlignment="Stretch" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- ============ PAINEL DE INFORMAÇÕES / GALERIA (desliza da direita) ============ -->
+                <Border x:Name="SidePanel" Visibility="Collapsed" HorizontalAlignment="Right" Width="520"
+                        Margin="0,40,56,72" Padding="22,22" BorderThickness="1">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="InfoShift" X="900" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="InfoTitle" FontSize="26" Margin="6,0,0,12" TextTrimming="CharacterEllipsis" />
+                        <ScrollViewer x:Name="InfoScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" Focusable="False">
+                            <StackPanel x:Name="InfoBody" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="InfoFooter" Grid.Row="2" FontSize="14" Margin="6,10,0,0" TextTrimming="CharacterEllipsis" />
+                        <!-- Imagem da galeria quase em tela cheia -->
+                        <Grid x:Name="GalleryPreview" Grid.RowSpan="3" Visibility="Collapsed" Background="#8C000000" Margin="-56,-36,-56,-20">
+                            <Border x:Name="PreviewImage" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="28">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="PreviewShift" />
+                                </Border.RenderTransform>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- ============ TELAS CHEIAS ============
+                     Menu, biblioteca, playlists e fila são criados em código e entram aqui. -->
+                <Grid x:Name="ScreenLayer">
+
+                    <!-- CONFIGURAÇÕES: categorias à esquerda, opções da categoria à direita. Sem moldura. -->
+                    <Grid x:Name="SettingsPage" Visibility="Collapsed" Opacity="0">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="SettingsShift" />
+                        </Grid.RenderTransform>
+                        <Grid Margin="100,56,100,92">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="330" />
+                                <ColumnDefinition Width="48" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="SettingsTitle" Grid.Row="0" Grid.ColumnSpan="3" FontSize="42" />
+                            <ScrollViewer x:Name="CategoryScroll" Grid.Row="1" Grid.Column="0" Margin="0,26,0,0"
+                                          VerticalScrollBarVisibility="Hidden" Focusable="False">
+                                <StackPanel x:Name="CategoryList" />
+                            </ScrollViewer>
+                            <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" Grid.Column="2" Margin="0,26,0,0"
+                                          VerticalScrollBarVisibility="Hidden" Focusable="False">
+                                <StackPanel x:Name="SettingsList" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+
+                    <!-- PERSONALIZAR CONTROLES -->
+                    <Grid x:Name="ControlsPage" Visibility="Collapsed" Opacity="0">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="ControlsShift" />
+                        </Grid.RenderTransform>
+                        <Grid Margin="100,56,100,92">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="ControlsTitle" Grid.Row="0" FontSize="42" />
+                            <ScrollViewer Grid.Row="1" Margin="0,22,0,0" VerticalScrollBarVisibility="Hidden" Focusable="False">
+                                <StackPanel x:Name="ControlsList" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Grid>
+
+                <!-- Visualizador de espectro na base e no topo da tela -->
+                <Grid x:Name="SpectrumBottom" VerticalAlignment="Bottom" Height="180" IsHitTestVisible="False" />
+                <Grid x:Name="SpectrumTop" VerticalAlignment="Top" Height="180" IsHitTestVisible="False" />
+                <Grid x:Name="SpectrumMiddle" VerticalAlignment="Center" Height="180" IsHitTestVisible="False" />
+
+                <!-- Menu de contexto modal (opções da letra, ordenação, adicionar à fila, pular, fila) -->
+                <Grid x:Name="PopupHost" />
+
+                <!-- Guias de botões (teclado, Xbox ou PlayStation conforme o último dispositivo usado) -->
+                <StackPanel x:Name="HintBar" Orientation="Horizontal" VerticalAlignment="Bottom"
+                            HorizontalAlignment="Left" Margin="56,0,0,22" />
+
+                <!-- Diagnóstico (F9): mostra o estado interno da letra e do layout -->
+                <TextBlock x:Name="DebugText" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
+                           Margin="10,8,0,0" Padding="8" FontFamily="Consolas" FontSize="13" Foreground="#FFFF9A"
+                           Background="#CC000000" IsHitTestVisible="False" />
+
+                <!-- Estado da conexão e avisos -->
+                <TextBlock x:Name="StatusText" HorizontalAlignment="Right" VerticalAlignment="Top"
+                           Margin="0,12,26,0" FontSize="14" />
+
+                <!-- ============ POP-UP DE NOTA ============ -->
+                <Grid x:Name="PopupLayer" Visibility="Collapsed" Opacity="0" Background="#A0000000">
+                    <Border x:Name="RatePopup" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Padding="56,34" BorderThickness="1" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="RateScale" ScaleX="0.9" ScaleY="0.9" />
+                        </Border.RenderTransform>
+                        <StackPanel>
+                            <TextBlock x:Name="RateTitle" FontSize="26" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="RateTrackText" FontSize="16" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                            <StackPanel x:Name="RateStars" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,6" />
+                            <TextBlock x:Name="RateValue" FontSize="16" HorizontalAlignment="Center" />
+                            <StackPanel x:Name="RateAlbumBlock" Visibility="Collapsed" Margin="0,22,0,0">
+                                <TextBlock x:Name="RateAlbumLabel" FontSize="16" HorizontalAlignment="Center" />
+                                <StackPanel x:Name="RateAlbumStars" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,6" />
+                                <TextBlock x:Name="RateAlbumValue" FontSize="16" HorizontalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel x:Name="RateHeartBlock" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
+                                <ContentControl x:Name="RateHeartHost" VerticalAlignment="Center" />
+                                <TextBlock x:Name="RateHeartText" FontSize="16" VerticalAlignment="Center" Margin="12,0,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ POP-UP DE FAVORITO ============ -->
+                <Border x:Name="LovePopup" Visibility="Collapsed" Opacity="0" HorizontalAlignment="Center"
+                        VerticalAlignment="Center" Padding="48,30" BorderThickness="1" IsHitTestVisible="False"
+                        RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="LoveScale" />
+                    </Border.RenderTransform>
+                    <StackPanel HorizontalAlignment="Center">
+                        <ContentControl x:Name="LoveIconHost" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="LoveText" FontSize="22" HorizontalAlignment="Center" Margin="0,12,0,0" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Viewbox>
+
+        <!-- Brilhos cintilantes: por cima da interface, sem receber cliques -->
+        <ctl:SparkleView x:Name="SparkleFront" Visibility="Collapsed" />
+
+        <!-- Cobertura usada nas transições entre o player principal e o mini player -->
+        <Rectangle x:Name="FadeCover" Fill="#FF0A0A0E" Opacity="0" IsHitTestVisible="False" />
+
+        <!-- ============ TELA DE ABERTURA ============ -->
+        <Grid x:Name="SplashLayer" Background="#FF0A0A0E">
+            <Image x:Name="SplashImage" Stretch="UniformToFill" Visibility="Collapsed" />
+            <Rectangle x:Name="SplashShade" Fill="Black" Opacity="0.5" Visibility="Collapsed" />
+            <Viewbox Stretch="Uniform" MaxWidth="1000">
+                <StackPanel Width="900">
+                    <TextBlock x:Name="SplashTitle" FontSize="96" HorizontalAlignment="Center" Foreground="White" />
+                    <Border x:Name="SplashLine" Height="3" Width="0" HorizontalAlignment="Center" Margin="0,18,0,18" />
+                    <TextBlock x:Name="SplashSub" FontSize="26" HorizontalAlignment="Center" Foreground="#99FFFFFF" />
+                </StackPanel>
+            </Viewbox>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,48 @@
+{
+  "name": "Metro Colors",
+  "author": "Built-in",
+  "iconPack": "material",
+  "background": {
+    "mode": "colors",
+    "colorsDim": 0.18,
+    "colorsDarken": 0.62,
+    "solidColor": "#141414"
+  },
+  "glass": {
+    "opacity": 0.1,
+    "borderOpacity": 0.2,
+    "cornerRadius": 0,
+    "coverBorder": true
+  },
+  "colors": {
+    "text": "#FFFFFF",
+    "textSecondary": "#D9FFFFFF",
+    "textDim": "#8CFFFFFF",
+    "accent": "auto",
+    "fallbackAccent": "#FFB300",
+    "favorite": "#FF5C7A"
+  },
+  "fonts": {
+    "family": "Segoe UI",
+    "titleFamily": "Segoe UI Light",
+    "titleSize": 48,
+    "artistSize": 17,
+    "albumSize": 17,
+    "artistUppercase": true,
+    "lyricsSize": 30,
+    "lyricsAlign": "center"
+  },
+  "layout": {
+    "coverSide": "left",
+    "coverSize": 560,
+    "controlSize": 30
+  },
+  "screens": {
+    "dim": 0.5,
+    "highlight": "bar",
+    "library": {
+      "albumCaption": "below",
+      "albumCaptionBackground": "color"
+    }
+  }
+}

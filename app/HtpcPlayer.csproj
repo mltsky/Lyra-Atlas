@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HtpcPlayer</RootNamespace>
+    <AssemblyName>HtpcPlayer</AssemblyName>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>HTPC Player</Product>
+    <Company>HTPC Player</Company>
+  </PropertyGroup>
+
+  <!-- O SDK de WPF remove System.IO dos "usings" implícitos (conflito de nome com Shapes.Path); devolvemos aqui. -->
+  <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <!-- Temas, pacotes de ícones e idiomas ficam como arquivos soltos ao lado do executável,
+       para qualquer pessoa poder editar, copiar ou instalar novos sem recompilar. -->
+  <ItemGroup>
+    <None Update="Themes\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="Icons\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="Languages\*.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+  </ItemGroup>
+
+  <!-- NAudio: captura do áudio do sistema (WASAPI) e FFT para o visualizador de espectro. -->
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+
+  <!-- ImageSharp: decodificador de imagens GERENCIADO. Só as fotos de artistas (que vêm da internet) passam por ele antes do WPF,
+       para que um arquivo defeituoso não derrube o decodificador nativo do Windows (e o programa junto). As capas do MusicBee seguem o caminho normal. -->
+  <ItemGroup>
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.7" />
+  </ItemGroup>
+
+  <!-- Ícone da janela (o do .exe vem de ApplicationIcon). -->
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+</Project>

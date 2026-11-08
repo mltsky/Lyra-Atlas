@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>HTPC Bridge – teste</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 20px; max-width: 760px; }
+  input, button { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover { background: #333; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+  #cover { width: 160px; height: 160px; object-fit: cover; background: #222; border-radius: 8px; }
+  #info { flex: 1; min-width: 200px; }
+  #title { font-size: 20px; font-weight: 600; } #sub { color: #aaa; }
+  input[type=range] { width: 100%; padding: 0; }
+  #log { width: 100%; height: 200px; background: #000; color: #8f8; font: 12px monospace; border: 1px solid #333; box-sizing: border-box; }
+  #status { color: #fa0; }
+  #list { max-height: 260px; overflow: auto; border: 1px solid #333; border-radius: 6px; margin: 8px 0; }
+  .item { display: flex; gap: 8px; align-items: center; padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #222; font-size: 13px; }
+  .item:hover { background: #222; } .item.current { background: #123; }
+  .item img { width: 32px; height: 32px; object-fit: cover; background: #222; border-radius: 3px; }
+  .hint { color: #888; font-size: 12px; }
+  #slots { margin-top: 10px; font-size: 12px; border-collapse: collapse; width: 100%; }
+  #slots td, #slots th { border-bottom: 1px solid #2a2a2a; padding: 3px 6px; text-align: left; vertical-align: top; }
+  #slots th { color: #888; font-weight: normal; }
+  #slots select { font-size: 12px; background: #222; color: #eee; border: 1px solid #444; }
+  .warn { color: #fa0; }
+  .item .edit { margin-left: auto; padding: 0 8px; }
+  #editor { border: 1px solid #444; border-radius: 8px; padding: 10px; margin: 8px 0; }
+  #fields { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px; }
+  #fields label { display: flex; flex-direction: column; font-size: 11px; color: #aaa; }
+  #fields input { width: 100%; box-sizing: border-box; }
+  #props { color: #888; font-size: 12px; margin-top: 6px; }
+  #cands { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .cand { width: 140px; cursor: pointer; font-size: 11px; color: #aaa; border: 1px solid #333; border-radius: 6px; padding: 6px; }
+  .cand:hover { border-color: #4af; background: #1a1a1a; }
+  .cand img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: #222; }
+  .cand b { color: #eee; display: block; margin-top: 4px; }
+  #liveWrap { margin: 10px 0; }
+  #liveLyrics { position: relative; height: 280px; overflow-y: auto; background: #0a0a0a; border: 1px solid #333; border-radius: 8px; padding: 110px 14px; scroll-behavior: auto;
+    -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); }
+  .ly { padding: 5px 4px; color: #666; font-size: 15px; line-height: 1.35; transition: color .25s, transform .25s; cursor: pointer; transform-origin: left center; }
+  .ly:hover { color: #aaa; }
+  .ly.on { color: #fff; transform: scale(1.12); }
+  .ly span.sung { color: #4af; }
+  .ly.plain { color: #ccc; cursor: default; transform: none; }
+  #lyricsBox { white-space: pre-wrap; max-height: 160px; overflow: auto; background: #0a0a0a; border: 1px solid #333; border-radius: 6px; padding: 8px; font-size: 12px; color: #ccc; }
+</style>
+<!--HTPC_PRESET-->
+</head>
+<body>
+<h2>HTPC Bridge – cliente de teste</h2>
+
+<div class="row">
+  Porta <input id="port" value="8765" size="5">
+  Token <input id="token" size="36" placeholder="copie das configurações do plugin">
+  <button id="connect">Conectar</button>
+  <span id="status">desconectado</span>
+</div>
+
+<div class="row">
+  <img id="cover" alt="">
+  <div id="info">
+    <div id="title">–</div>
+    <div id="sub">–</div>
+    <div id="time">0:00 / 0:00</div>
+  </div>
+</div>
+
+<input type="range" id="seek" min="0" max="1" value="0">
+
+<div class="row">
+  <button data-cmd="prev">⏮</button>
+  <button data-cmd="play_pause">⏯</button>
+  <button data-cmd="next">⏭</button>
+  <button data-cmd="stop">⏹</button>
+  <button id="shuffle">Shuffle</button>
+  <button id="repeat">Repeat</button>
+  <button id="mute">Mute</button>
+  <button id="fav">♡ Favorito</button>
+  <button id="lyr">Letra (fontes)</button>
+  <button id="lyrLive">Letra ao vivo</button>
+</div>
+<div id="liveWrap" hidden>
+  <div id="liveInfo" class="hint"></div>
+  <div id="liveLyrics"></div>
+</div>
+<pre id="lyricsBox" hidden></pre>
+
+<div class="row">Volume <input type="range" id="volume" min="0" max="100" value="50" style="width:200px"></div>
+
+<div class="row">
+  <button id="loadLib">Carregar biblioteca</button>
+  <button id="loadQueue">Ver fila</button>
+  <button id="loadPlaylists">Playlists</button>
+  <input id="search" placeholder="buscar..." size="22">
+  <span id="libInfo"></span>
+</div>
+<div class="hint">Clique: toca o álbum a partir da faixa. Shift+clique: adiciona ao fim da fila. Na lista de playlists, clique toca a playlist.</div>
+<div id="list"></div>
+
+<div id="editor" hidden>
+  <div><b id="editTitle"></b></div>
+  <div id="fields"></div>
+  <div class="row">
+    Aplicar em
+    <select id="scope"><option value="track">só esta faixa</option><option value="album">álbum inteiro</option></select>
+    <button id="apply">Salvar tags</button>
+    <button id="pickCover">Trocar capa…</button>
+    <button id="searchCovers">Buscar capas online</button>
+    <input type="file" id="coverFile" accept="image/*" hidden>
+    <button id="undo">Desfazer última alteração</button>
+    <button id="closeEditor">Fechar</button>
+  </div>
+  <div id="props"></div>
+  <details id="slotsBox">
+    <summary>Campos personalizados do MusicBee (Custom1–16): rótulo, valor e mapeamento</summary>
+    <div class="hint">Procure a linha cujo valor é o Disc / Release Type / Label desta faixa e escolha o campo no seletor.</div>
+    <table id="slots"></table>
+  </details>
+  <div id="cands"></div>
+</div>
+
+<textarea id="log" readonly></textarea>
+
+<script>
+let ws = null, state = {}, seeking = false;
+const $ = id => document.getElementById(id);
+const fmt = ms => { const s = Math.floor((ms || 0) / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const log = t => { const l = $('log'); l.value += (t.length > 600 ? t.slice(0, 600) + '…' : t) + '\n'; l.scrollTop = l.scrollHeight; };
+const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function render() {
+  const t = state.track;
+  $('title').textContent = t ? t.title : '–';
+  $('sub').textContent = t ? `${t.artist} · ${t.album}` : '–';
+  $('seek').max = state.duration || 1;
+  if (!seeking) $('seek').value = state.position || 0;
+  $('time').textContent = `${fmt(state.position)} / ${fmt(state.duration)} (${state.play_state})`;
+  if (document.activeElement !== $('volume')) $('volume').value = Math.round((state.volume || 0) * 100);
+  $('shuffle').style.borderColor = state.shuffle ? '#4af' : '#444';
+  $('repeat').textContent = 'Repeat: ' + (state.repeat || 'none');
+  $('mute').style.borderColor = state.mute ? '#4af' : '#444';
+  $('fav').textContent = (t && t.favorite ? '♥' : '♡') + ' Favorito';
+}
+
+function onMessage(m) {
+  if (m.type === 'state') { state = Object.assign(state, m); render(); syncPos(); checkLiveTrack(); }
+  else if (m.type === 'position') { state.position = m.position; state.duration = m.duration; render(); syncPos(); }
+  else if (m.type === 'artwork') { $('cover').src = m.data ? 'data:image/jpeg;base64,' + m.data : ''; }
+  else if (m.type === 'tracks') {
+    library.push(...m.tracks);
+    $('libInfo').textContent = `${library.length} / ${m.total}`;
+    if (library.length < m.total) send({ cmd: 'get_tracks', offset: library.length, limit: 500 });
+    else showLibrary();
+  }
+  else if (m.type === 'queue') {
+    $('libInfo').textContent = `fila: ${m.tracks.length}${m.has_more ? '+' : ''}`;
+    renderList(m.tracks, t => send({ cmd: 'play_tracks', urls: m.tracks.map(x => x.url), start_index: m.tracks.indexOf(t) }), m.current_index);
+  }
+  else if (m.type === 'playlists') {
+    renderList(m.playlists.map(p => ({ title: p.name, artist: '', album: '', url: p.url })),
+      t => send({ cmd: 'play_playlist', url: t.url }));
+  }
+  else if (m.type === 'cover') {
+    const img = document.querySelector(`img[data-url="${CSS.escape(m.url)}"]`);
+    if (img && m.data) img.src = 'data:image/jpeg;base64,' + m.data;
+  }
+  else if (m.type === 'event' && m.name === 'queue_changed' && listMode === 'queue') send({ cmd: 'get_queue', offset: 0, limit: 500 });
+  else if (m.type === 'event' && m.name === 'lyrics_ready' && live) { liveUrl = null; checkLiveTrack(); }
+  else if (m.type === 'tags' && editing && m.url === editing.url) {
+    renderSlots(m.custom_slots || []);
+    original = m.tags;
+    document.querySelectorAll('#fields input').forEach(i => { i.value = m.tags[i.dataset.f] ?? ''; });
+    const p = m.properties;
+    $('props').textContent = `${p.kind} · ${p.format} · ${p.bitrate} kbps · ${p.sample_rate} Hz · ${p.channels} ch · plays: ${p.play_count}`
+      + (m.unmapped_fields && m.unmapped_fields.length ? ` · ⚠ campos não configurados no MusicBee: ${m.unmapped_fields.join(', ')}` : '');
+  }
+  else if (m.type === 'job_progress') { $('libInfo').textContent = `trabalho: ${m.done}/${m.total}`; }
+  else if (m.type === 'job_done') {
+    $('libInfo').textContent = `${m.kind}: ${m.ok_count} ok, ${m.failed_count} falhas${m.cancelled ? ' (cancelado)' : ''}`;
+    if (m.kind === 'undo') { library = []; send({ cmd: 'get_tracks', offset: 0, limit: 500 }); }
+    else if (lastScope.length) {
+      for (let i = 0; i < lastScope.length; i += 200) send({ cmd: 'get_tracks_info', urls: lastScope.slice(i, i + 200) });
+    }
+    lastScope = [];
+    if (editing) send({ cmd: 'get_tags', url: editing.url });
+  }
+  else if (m.type === 'tracks_info') {
+    m.tracks.forEach(t => { const i = library.findIndex(x => x.url === t.url); if (i >= 0) library[i] = t; });
+    if (listMode === 'library') showLibrary();
+  }
+  else if (m.type === 'cover_candidates') {
+    (m.candidates || []).forEach(c => {
+      const d = document.createElement('div');
+      d.className = 'cand';
+      d.innerHTML = `<img src="data:image/jpeg;base64,${c.preview}"><b></b><span></span>`;
+      d.querySelector('b').textContent = c.title;
+      d.querySelector('span').textContent = `${c.artist}${c.year ? ' · ' + c.year : ''} · ${c.source} · ${c.size_hint}`;
+      d.onclick = () => {
+        const urls = scopeUrls();
+        if (!confirm(`Aplicar esta capa a ${urls.length} arquivo(s)?`)) return;
+        lastScope = urls;
+        send({ cmd: 'apply_cover', candidate_id: c.id, urls });
+      };
+      $('cands').appendChild(d);
+    });
+    if (m.error) log(`busca de capas (${m.source}): ${m.error}`);
+  }
+  else if (m.type === 'lyrics') {
+    if (live) loadLive(m);
+    if (!rawRequested) return;
+    rawRequested = false;
+    const box = $('lyricsBox');
+    box.hidden = false;
+    const tried = (m.sources || []).map(x => `${x.source}=${x.chars}`).join('  ');
+    const body = m.candidates.length
+      ? m.candidates.map(c => `── ${c.source} (${c.text.length} chars)\n${c.text.slice(0, 300)}`).join('\n\n')
+      : '(nenhuma letra encontrada)';
+    box.textContent = `Fontes consultadas (nome=caracteres): ${tried}\n\n${body}`;
+  }
+  else if (m.type === 'quick_edit_done' && m.kind === 'favorite') {
+    (m.details || []).forEach(d => log(`favorito: ${d.ok ? 'OK' : 'FALHOU'} · leitura atual="${d.now}" · ${(d.trail || []).join(' | ')}`));
+  }
+  else if (m.type === 'ack' && !m.ok) { log(`⚠ comando "${m.cmd}" recusado: ${m.error || 'sem detalhe'}`); }
+  else if (m.type === 'backups' && pendingUndo) {
+    pendingUndo = false;
+    const b = m.backups[0];
+    if (!b) log('nenhum backup disponível');
+    else if (confirm(`Desfazer o backup ${b.id} (${b.kind}, ${b.files} arquivo(s))?`)) send({ cmd: 'undo_tags', backup_id: b.id });
+  }
+
+  let shown = m;
+  if (m.type === 'artwork' || m.type === 'cover') shown = Object.assign({}, m, { data: m.data ? `<${m.data.length} chars base64>` : null });
+  else if (m.type === 'tracks' || m.type === 'queue' || m.type === 'tracks_info') shown = { type: m.type, offset: m.offset, count: m.tracks.length, total: m.total, current_index: m.current_index };
+  if (m.type !== 'position') log(JSON.stringify(shown));
+}
+
+let library = [], listMode = 'library';
+let editing = null, original = {}, pendingUndo = false, lastScope = [];
+
+function renderList(rows, onClick, currentIndex, onEdit) {
+  const box = $('list');
+  box.innerHTML = '';
+  rows.forEach((t, i) => {
+    const d = document.createElement('div');
+    d.className = 'item' + (i === currentIndex ? ' current' : '');
+    const img = document.createElement('img');
+    img.dataset.url = t.url;
+    d.appendChild(img);
+    d.appendChild(document.createTextNode(`${t.title} — ${t.artist} · ${t.album}`));
+    if (onEdit) {
+      const b = document.createElement('button');
+      b.className = 'edit';
+      b.textContent = '✎';
+      b.onclick = ev => { ev.stopPropagation(); onEdit(t); };
+      d.appendChild(b);
+    }
+    d.onclick = ev => onClick(t, ev);
+    box.appendChild(d);
+    if (t.album && i < 60) send({ cmd: 'get_cover', url: t.url, size: 64 }); // miniatura para testar get_cover
+  });
+}
+
+function showLibrary() {
+  listMode = 'library';
+  const q = $('search').value.toLowerCase();
+  const rows = library.filter(t => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q)).slice(0, 60);
+  renderList(rows, (t, ev) => {
+    if (ev.shiftKey) { send({ cmd: 'queue_last', urls: [t.url] }); return; }
+    const num = v => parseInt(v, 10) || 0;
+    const album = library.filter(x => x.album === t.album && x.album_artist === t.album_artist)
+      .sort((a, b) => (num(a.disc_no) - num(b.disc_no)) || (num(a.track_no) - num(b.track_no)));
+    send({ cmd: 'play_tracks', urls: album.map(x => x.url), start_index: album.indexOf(t) });
+  }, undefined, openEditor);
+}
+
+// ---------- Editor de tags ----------
+const FIELDS = ['title', 'artist', 'album', 'album_artist', 'year', 'genre', 'track_no', 'disc_no', 'disc_name', 'release_type', 'label', 'composer', 'comment', 'rating'];
+const LABELS = { disc_name: 'Disc', release_type: 'Release Type', label: 'Label' };
+$('fields').innerHTML = FIELDS.map(f => `<label>${LABELS[f] || f}<input data-f="${f}"></label>`).join('');
+
+function openEditor(t) {
+  editing = t;
+  $('editor').hidden = false;
+  $('editTitle').textContent = `${t.title} — ${t.artist}`;
+  send({ cmd: 'get_tags', url: t.url });
+}
+
+function scopeUrls() {
+  if (!editing) return [];
+  if ($('scope').value === 'track') return [editing.url];
+  return library.filter(x => x.album === editing.album && x.album_artist === editing.album_artist).map(x => x.url);
+}
+
+$('apply').onclick = () => {
+  const changed = {};
+  document.querySelectorAll('#fields input').forEach(i => {
+    if (i.value !== (original[i.dataset.f] ?? '')) changed[i.dataset.f] = i.value;
+  });
+  const urls = scopeUrls();
+  if (!Object.keys(changed).length) return log('nada mudou');
+  if (!confirm(`Alterar ${Object.keys(changed).join(', ')} em ${urls.length} arquivo(s)?`)) return;
+  lastScope = urls;
+  send({ cmd: 'set_tags', urls, tags: changed });
+};
+
+$('pickCover').onclick = () => $('coverFile').click();
+$('coverFile').onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !editing) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const urls = scopeUrls();
+    if (!confirm(`Trocar a capa de ${urls.length} arquivo(s)?`)) return;
+    lastScope = urls;
+    send({ cmd: 'set_cover', urls, data: reader.result.split(',')[1] });
+  };
+  reader.readAsDataURL(file);
+};
+
+function renderSlots(slots) {
+  const names = { '': '—', disc_name: 'Disc', release_type: 'Release Type', label: 'Label' };
+  const t = $('slots');
+  t.innerHTML = '<tr><th>Slot</th><th>Rótulo no MusicBee</th><th>Valor nesta faixa</th><th>Usar como</th></tr>';
+  slots.forEach(sl => {
+    const tr = document.createElement('tr');
+    const opts = Object.keys(names).map(k => `<option value="${k}" ${k === (sl.mapped_as || '') ? 'selected' : ''}>${names[k]}</option>`).join('');
+    tr.innerHTML = `<td>${sl.slot}</td><td></td><td></td><td><select>${opts}</select></td>`;
+    tr.children[1].textContent = sl.label ?? '';
+    tr.children[2].textContent = sl.value ?? '';
+    tr.querySelector('select').onchange = e => {
+      const field = e.target.value;
+      if (field) send({ cmd: 'set_field_mapping', field, slot: sl.slot });
+      else if (sl.mapped_as) send({ cmd: 'set_field_mapping', field: sl.mapped_as, slot: null });
+      if (editing) setTimeout(() => send({ cmd: 'get_tags', url: editing.url }), 300);
+    };
+    t.appendChild(tr);
+  });
+}
+
+$('searchCovers').onclick = () => {
+  if (!editing) return;
+  $('cands').innerHTML = '';
+  send({ cmd: 'search_covers', artist: editing.album_artist || editing.artist, album: editing.album });
+};
+$('fav').onclick = () => {
+  const t = state.track;
+  if (t) send({ cmd: 'set_favorite', urls: [t.url], value: !t.favorite });
+};
+$('lyr').onclick = () => { rawRequested = true; send({ cmd: 'get_lyrics' }); };
+
+$('undo').onclick = () => { pendingUndo = true; send({ cmd: 'list_backups' }); };
+$('closeEditor').onclick = () => { $('editor').hidden = true; editing = null; };
+
+$('loadLib').onclick = () => { library = []; listMode = 'library'; send({ cmd: 'get_tracks', offset: 0, limit: 500 }); };
+$('loadQueue').onclick = () => { listMode = 'queue'; send({ cmd: 'get_queue', offset: 0, limit: 500 }); };
+$('loadPlaylists').onclick = () => { listMode = 'playlists'; send({ cmd: 'get_playlists' }); };
+$('search').oninput = () => { if (library.length) showLibrary(); };
+
+$('connect').onclick = () => {
+  if (ws) ws.close();
+  const url = `ws://127.0.0.1:${$('port').value}/?token=${encodeURIComponent($('token').value.trim())}`;
+  ws = new WebSocket(url);
+  ws.onopen = () => { $('status').textContent = 'conectado'; log('conectado'); };
+  ws.onclose = () => { $('status').textContent = 'desconectado'; log('desconectado (token ou porta errados?)'); };
+  ws.onmessage = e => onMessage(JSON.parse(e.data));
+};
+
+// Aberta pelo menu do MusicBee (porta e token já preenchidos) ou com #port=...&token=... no endereço: conecta sozinha.
+(() => {
+  const hash = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  const preset = window.HTPC_PRESET || hash;
+  if (preset.port) $('port').value = preset.port;
+  if (preset.token) { $('token').value = preset.token; $('connect').click(); }
+})();
+
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send({ cmd: b.dataset.cmd }));
+$('shuffle').onclick = () => send({ cmd: 'set_shuffle', value: !state.shuffle });
+$('mute').onclick = () => send({ cmd: 'set_mute', value: !state.mute });
+$('repeat').onclick = () => {
+  const next = { none: 'all', all: 'one', one: 'none' }[state.repeat || 'none'];
+  send({ cmd: 'set_repeat', value: next });
+};
+$('volume').oninput = e => send({ cmd: 'set_volume', value: e.target.value / 100 });
+$('seek').onmousedown = () => seeking = true;
+$('seek').onchange = e => { seeking = false; send({ cmd: 'seek', position: Number(e.target.value) }); };
+
+// ================= Letra ao vivo: rolagem sincronizada com a música =================
+// Entende: LRC padrão [mm:ss.xx] (várias marcas por linha, [offset:], metadados), LRC "enhanced" com <mm:ss.xx>
+// por palavra, SRT/VTT e texto puro (rola em proporção ao andamento da música).
+let live = false, rawRequested = false, liveDoc = null, liveUrl = null, liveIdx = -2;
+let posMs = 0, posStamp = performance.now();
+
+const fracMs = d => !d ? 0 : (d.length === 1 ? +d * 100 : d.length === 2 ? +d * 10 : +d);
+const tagMs = (m, i = 1) => ((+m[i]) * 60 + (+m[i + 1])) * 1000 + fracMs(m[i + 2]);
+
+function parseWords(body) {
+  const marks = [...body.matchAll(/<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g)];
+  if (!marks.length) return { text: body.trim(), words: null };
+  const words = []; let cur = -1, last = 0;
+  for (const m of marks) {
+    const seg = body.slice(last, m.index);
+    if (seg) words.push({ t: cur, s: seg });
+    cur = tagMs(m); last = m.index + m[0].length;
+  }
+  const tail = body.slice(last);
+  if (tail) words.push({ t: cur, s: tail });
+  return { text: words.map(w => w.s).join('').trim(), words };
+}
+
+function parseLyrics(raw) {
+  const text = raw.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+  const subRe = /(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->/;
+
+  if (subRe.test(text)) {                                   // SRT / VTT
+    const lines = [];
+    for (const block of text.split(/\n\s*\n/)) {
+      const rows = block.split('\n');
+      const i = rows.findIndex(r => subRe.test(r));
+      if (i < 0) continue;
+      const m = rows[i].match(subRe);
+      const t = (((+(m[1] || 0)) * 60 + (+m[2])) * 60 + (+m[3])) * 1000 + fracMs(m[4]);
+      const body = rows.slice(i + 1).map(r => r.replace(/<[^>]+>|\{[^}]*\}/g, '').trim()).filter(Boolean).join(' ');
+      lines.push({ t, text: body, words: null });
+    }
+    if (lines.length) return { synced: true, lines: lines.sort((a, b) => a.t - b.t) };
+  }
+
+  let offset = 0; const out = [];                           // LRC
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trimEnd();
+    if (!line) continue;
+    const meta = line.match(/^\s*\[([A-Za-z#]+):(.*)\]\s*$/);
+    if (meta) { if (meta[1].toLowerCase() === 'offset') offset = parseFloat(meta[2]) || 0; continue; }
+    const lead = line.match(/^(?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/);
+    if (!lead) continue;
+    const times = [...lead[0].matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)].map(m => tagMs(m));
+    const { text: plain, words } = parseWords(line.slice(lead[0].length));
+    for (const t of times) {
+      out.push({
+        t: Math.max(0, t - offset),
+        text: plain,
+        words: words ? words.map(w => ({ t: Math.max(0, (w.t < 0 ? t : w.t) - offset), s: w.s })) : null,
+      });
+    }
+  }
+  if (out.length) return { synced: true, lines: out.sort((a, b) => a.t - b.t) };
+
+  const plainLines = text.split('\n')                       // texto puro
+    .map(l => l.replace(/\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g, '').trimEnd())
+    .filter(l => !/^\s*\[[A-Za-z#]+:.*\]\s*$/.test(l))
+    .map(l => ({ t: -1, text: l, words: null }));
+  return { synced: false, lines: plainLines };
+}
+
+function syncPos() { posMs = state.position || 0; posStamp = performance.now(); }
+function nowMs() { return state.play_state === 'playing' ? posMs + (performance.now() - posStamp) : posMs; }
+
+function checkLiveTrack() {
+  if (!live) return;
+  const url = state.track && state.track.url;
+  if (url === liveUrl) return;
+  liveUrl = url; liveDoc = null;
+  $('liveLyrics').innerHTML = '<div class="ly plain">Buscando letra…</div>';
+  $('liveInfo').textContent = '';
+  if (url) send({ cmd: 'get_lyrics' });
+}
+
+function loadLive(m) {
+  if (!state.track || m.url !== state.track.url) return;
+  let best = null;
+  for (const c of m.candidates) {                           // 1ª fonte sincronizada; senão a 1ª com texto
+    const d = parseLyrics(c.text); d.source = c.source;
+    if (d.synced) { best = d; break; }
+    if (!best) best = d;
+  }
+  liveDoc = best;
+  renderLive();
+}
+
+function renderLive() {
+  const box = $('liveLyrics');
+  box.innerHTML = ''; liveIdx = -2;
+  if (!liveDoc || !liveDoc.lines.length) {
+    box.innerHTML = '<div class="ly plain">(nenhuma letra encontrada)</div>';
+    $('liveInfo').textContent = '';
+    return;
+  }
+  $('liveInfo').textContent = `${liveDoc.synced ? 'sincronizada (clique numa linha para ir até ela)' : 'sem tempos: rola conforme a música'} · fonte: ${liveDoc.source} · ${liveDoc.lines.length} linhas`;
+  liveDoc.lines.forEach((l, i) => {
+    const d = document.createElement('div');
+    d.className = 'ly' + (liveDoc.synced ? '' : ' plain');
+    if (l.words) l.words.forEach(w => { const sp = document.createElement('span'); sp.textContent = w.s; d.appendChild(sp); });
+    else d.textContent = l.text || '\u00a0';
+    if (liveDoc.synced) d.onclick = () => { send({ cmd: 'seek', position: Math.round(l.t) }); };
+    box.appendChild(d);
+  });
+}
+
+function tickLive() {
+  if (!live || !liveDoc || !liveDoc.lines.length) return;
+  const box = $('liveLyrics'), pos = nowMs();
+
+  if (!liveDoc.synced) {                                    // rola em proporção ao andamento
+    const max = box.scrollHeight - box.clientHeight;
+    box.scrollTop = Math.max(0, max) * Math.min(1, pos / (state.duration || 1));
+    return;
+  }
+
+  const lines = liveDoc.lines;
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) { if (lines[i].t <= pos) idx = i; else break; }
+
+  if (idx !== liveIdx) {                                    // trocou de linha: destaca e centraliza com suavidade
+    if (liveIdx >= 0 && box.children[liveIdx]) box.children[liveIdx].classList.remove('on');
+    liveIdx = idx;
+    const el = box.children[idx];
+    if (el) {
+      el.classList.add('on');
+      box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: 'smooth' });
+    } else {
+      box.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  const cur = lines[idx];                                   // palavra a palavra (LRC enhanced)
+  if (cur && cur.words) {
+    [...box.children[idx].children].forEach((sp, k) => sp.classList.toggle('sung', pos >= cur.words[k].t));
+  }
+}
+setInterval(tickLive, 120);
+
+$('lyrLive').onclick = () => {
+  live = !live;
+  $('liveWrap').hidden = !live;
+  $('lyrLive').style.borderColor = live ? '#4af' : '#444';
+  if (live) { liveUrl = null; checkLiveTrack(); }
+};
+</script>
+</body>
+</html>

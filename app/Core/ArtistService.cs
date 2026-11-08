@@ -1,0 +1,978 @@
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Media.Imaging;
+
+namespace HtpcPlayer.Core;
+
+public sealed class ArtistData
+{
+    public string Name { get; init; } = "";
+    public string? Bio { get; set; }
+    public string BioSource { get; set; } = "";
+    public BitmapSource? Thumb { get; set; }
+
+    /// <summary>Imagem de fundo escolhida pelo usuário para a página do artista (também vai primeiro em Fanart).</summary>
+    public BitmapSource? Background { get; set; }
+
+    /// <summary>Fotos grandes (paisagem) do artista, usadas no fundo rotativo.</summary>
+    public List<BitmapSource> Fanart { get; } = new();
+}
+
+/// <summary>
+/// Foto, fan art e biografia do artista, buscadas na internet e guardadas em %AppData%\HtpcPlayer\Artists.
+///   1) TheAudioDB (foto, até 4 fan arts e biografia em vários idiomas)
+///   2) Deezer (foto) e Wikipedia (biografia) quando o primeiro não tem
+/// Tudo roda fora da thread de UI. Resultado em cache por 30 dias (2 dias se nada foi encontrado).
+/// </summary>
+public sealed class ArtistService
+{
+    private static readonly HttpClient Http = CreateHttp();
+
+    // ================================================================ rede: ritmo, recuo e erros que NÃO são "não achou"
+
+    private static readonly object GateLock = new();
+    private static readonly Dictionary<string, long> NextAllowed = new();
+    private static readonly Dictionary<string, long> PausedUntil = new();
+    private static long failureCount;
+
+    private static long Failures => Interlocked.Read(ref failureCount);
+    private static void NoteFailure() => Interlocked.Increment(ref failureCount);
+
+    private static string HostOf(string url)
+    {
+        try { return new Uri(url).Host.ToLowerInvariant(); }
+        catch { return ""; }
+    }
+
+    /// <summary>Intervalo mínimo entre pedidos ao mesmo serviço (o TheAudioDB gratuito aceita ~30 por minuto; o Deezer ~50 a cada 5 s).</summary>
+    private static int IntervalFor(string host) => host.Contains("theaudiodb") ? 2200 : host.Contains("deezer") ? 250 : 120;
+
+    /// <summary>Espera a vez deste serviço. Devolve false se ele pediu para esperar (recuo): nem tenta, para não insistir.</summary>
+    private static async Task<bool> WaitTurnAsync(string host)
+    {
+        long wait;
+        lock (GateLock)
+        {
+            long now = Environment.TickCount64;
+            if (PausedUntil.TryGetValue(host, out long until) && until > now) return false;
+
+            long start = Math.Max(now, NextAllowed.TryGetValue(host, out long next) ? next : 0);
+            NextAllowed[host] = start + IntervalFor(host);
+            wait = start - now;
+        }
+
+        if (wait > 0) await Task.Delay((int)Math.Min(wait, 20_000)).ConfigureAwait(false);
+        return true;
+    }
+
+    private static void PauseHost(string host, double seconds)
+    {
+        lock (GateLock) PausedUntil[host] = Environment.TickCount64 + (long)(seconds * 1000);
+        CrashLog.Mark($"rede: {host} pediu para esperar ({seconds:0} s)");
+    }
+
+    /// <summary>404/400 = "não existe" (resposta legítima). Qualquer outra coisa é um problema do pedido, não do artista.</summary>
+    private static void HandleBadStatus(string host, HttpResponseMessage response)
+    {
+        int code = (int)response.StatusCode;
+        if (code is 404 or 400) return;
+
+        NoteFailure();
+        if (code is 429 or 403) PauseHost(host, Math.Clamp(response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 60, 30, 600));
+        else if (code >= 500) PauseHost(host, 30);
+    }
+    private readonly Dictionary<string, Task<ArtistData?>> tasks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> order = new();
+
+    public static string CacheRoot => Path.Combine(AppConfig.DataDir, "Artists");
+
+    /// <summary>
+    /// Pede ao MusicBee a foto de artista que ele já tem (devolve os bytes da imagem, ou null). É o último recurso:
+    /// vale quando nada foi escolhido pelo usuário nem encontrado na internet.
+    /// </summary>
+    public Func<string, Task<byte[]?>>? MusicBeeFallback { get; set; }
+
+    private readonly Dictionary<string, Task<BitmapSource?>> thumbTasks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> thumbAsked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> thumbRetryAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim thumbGate = new(2);   // no máximo 2 buscas de foto de lista ao mesmo tempo
+
+    public static Task<byte[]?> DownloadAsync(string url) => TryGetBytesAsync(url);
+
+    /// <summary>
+    /// Confere (e normaliza) uma imagem baixada ANTES de guardá-la: devolve um PNG limpo de no máximo 1280 px, ou null se o arquivo está
+    /// corrompido, truncado ou não é uma imagem (uma página de erro, por exemplo). Assim uma foto ruim nunca chega ao cache.
+    /// </summary>
+    private static byte[]? CleanDownload(byte[]? bytes)
+    {
+        if (bytes == null || bytes.Length < 500) return null;
+        try
+        {
+            return SafeDecoder.ToCleanPng(bytes, 1280);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Mark("imagem baixada descartada (inválida): " + ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>Uma foto do cache que não abre é apagada (e o registro do artista também), para ser baixada de novo na próxima vez.</summary>
+    private static void DiscardCorrupt(string path)
+    {
+        try
+        {
+            CrashLog.Mark("imagem corrompida removida do cache: " + path);
+            File.Delete(path);
+            string? folder = Path.GetDirectoryName(path);
+            if (folder != null) File.Delete(Path.Combine(folder, "info.json"));
+        }
+        catch
+        {
+            // arquivo em uso: fica para a próxima
+        }
+    }
+
+    private static HttpClient CreateHttp()
+    {
+        HttpClient http = new() { Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("HtpcPlayer/1.0 (personal media player)");
+        return http;
+    }
+
+    /// <summary>Devolve null se não achou nada (ou sem internet). Chamadas repetidas reaproveitam o mesmo resultado.</summary>
+    public Task<ArtistData?> GetAsync(string artist, string language, string apiKey)
+    {
+        string name = artist.Trim();
+        if (name.Length == 0) return Task.FromResult<ArtistData?>(null);
+
+        string lang = LangCode(language);
+        string key = name + "|" + lang;
+
+        lock (tasks)
+        {
+            if (tasks.TryGetValue(key, out Task<ArtistData?>? existing)) return existing;
+
+            Task<ArtistData?> task = Task.Run(() => LoadAsync(name, lang, apiKey));
+            tasks[key] = task;
+            order.Enqueue(key);
+
+            // Mantém só os últimos artistas em memória (as imagens decodificadas ocupam espaço).
+            while (order.Count > 8)
+            {
+                string old = order.Dequeue();
+                tasks.Remove(old);
+            }
+
+            // Falhou (offline?): permite tentar de novo mais tarde.
+            _ = task.ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.Result == null)
+                    lock (tasks) { tasks.Remove(key); }
+            });
+            return task;
+        }
+    }
+
+    // ================================================================ imagens banidas (não aparecem no fundo rotativo)
+
+    private static string BanFile => Path.Combine(AppConfig.DataDir, "artist_banned_images.json");
+    private static Dictionary<string, HashSet<string>>? banned;
+    private static readonly object BanLock = new();
+
+    private static Dictionary<string, HashSet<string>> Bans()
+    {
+        lock (BanLock)
+        {
+            if (banned != null) return banned;
+            banned = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (File.Exists(BanFile))
+                {
+                    Dictionary<string, List<string>>? read = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(BanFile));
+                    if (read != null) foreach (KeyValuePair<string, List<string>> pair in read) banned[pair.Key] = new HashSet<string>(pair.Value);
+                }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("imagens banidas: leitura", ex);
+            }
+            return banned;
+        }
+    }
+
+    public static string HashOf(byte[] bytes) => Convert.ToHexString(SHA1.HashData(bytes));
+
+    /// <summary>A imagem foi banida para este artista (pelo conteúdo, ou pelo nome da origem, como "fan art 2").</summary>
+    public static bool IsBanned(string artist, string label, byte[]? bytes)
+    {
+        Dictionary<string, HashSet<string>> all = Bans();
+        lock (BanLock)
+        {
+            if (!all.TryGetValue(artist.Trim(), out HashSet<string>? set)) return false;
+            return set.Contains("l:" + label) || (bytes != null && set.Contains("h:" + HashOf(bytes)));
+        }
+    }
+
+    public void SetBanned(string artist, string label, byte[] bytes, bool value)
+    {
+        Dictionary<string, HashSet<string>> all = Bans();
+        lock (BanLock)
+        {
+            string name = artist.Trim();
+            if (!all.TryGetValue(name, out HashSet<string>? set)) all[name] = set = new HashSet<string>();
+            string hash = "h:" + HashOf(bytes), tag = "l:" + label;
+            if (value) { set.Add(hash); set.Add(tag); }
+            else { set.Remove(hash); set.Remove(tag); }
+            if (set.Count == 0) all.Remove(name);
+            try
+            {
+                Directory.CreateDirectory(AppConfig.DataDir);
+                File.WriteAllText(BanFile, JsonSerializer.Serialize(all.ToDictionary(p => p.Key, p => p.Value.ToList())));
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("imagens banidas: gravação", ex);
+            }
+        }
+        Invalidate(name: artist);
+    }
+
+    /// <summary>Esquece o artista da memória: a próxima leitura refaz a lista de imagens (sem as banidas).</summary>
+    public void Invalidate(string name)
+    {
+        string prefix = name.Trim() + "|";
+        lock (tasks)
+        {
+            foreach (string key in tasks.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList()) tasks.Remove(key);
+        }
+    }
+
+    public void ClearCache()
+    {
+        lock (tasks) { tasks.Clear(); order.Clear(); }
+        lock (thumbTasks) { thumbTasks.Clear(); thumbAsked.Clear(); }
+        try { if (Directory.Exists(CacheRoot)) Directory.Delete(CacheRoot, true); } catch { }
+    }
+
+    // ================================================================ foto leve (listas) e foto do MusicBee
+
+    /// <summary>A foto do disco na ordem: escolhida pelo usuário, baixada, do MusicBee.</summary>
+    private static BitmapSource? ReadThumbFromDisk(string folder, int width)
+    {
+        foreach (string file in new[] { "custom.jpg", "thumb.jpg", "musicbee.jpg" })
+        {
+            string path = Path.Combine(folder, file);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                System.Windows.Media.Imaging.BitmapImage? image = ImageGuard.ReadFile(path, bytes => ImageTools.DecodeUntrusted(bytes, width), trace: true);
+                if (image != null) return image;
+            }
+            catch
+            {
+                DiscardCorrupt(path);   // arquivo ruim: apaga (será baixado de novo) e tenta o próximo
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Só a foto do artista, de forma LEVE (para as listas de artistas): lê do disco; se ainda não existe, baixa apenas a foto
+    /// (sem biografia nem fan arts), com no máximo 2 buscas ao mesmo tempo e ignorando artistas que já saíram da tela.
+    /// Se a internet não tem, usa a foto do MusicBee. Devolve null se não há nenhuma.
+    /// </summary>
+    public Task<BitmapSource?> GetThumbAsync(string artist, string language, string apiKey)
+    {
+        string name = artist.Trim();
+        if (name.Length == 0) return Task.FromResult<BitmapSource?>(null);
+
+        lock (thumbTasks)
+        {
+            thumbAsked[name] = Environment.TickCount64;
+            if (thumbRetryAt.TryGetValue(name, out long retryAt) && Environment.TickCount64 < retryAt) return Task.FromResult<BitmapSource?>(null);
+            if (thumbTasks.TryGetValue(name, out Task<BitmapSource?>? existing)) return existing;
+
+            Task<BitmapSource?> task = Task.Run(() => LoadThumbAsync(name, LangCode(language), apiKey));
+            thumbTasks[name] = task;
+
+            // Sem foto (ou o pedido falhou): não fica "lembrado" a sessão inteira. Pode tentar de novo em 1 minuto.
+            _ = task.ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully || t.Result != null) return;
+                lock (thumbTasks)
+                {
+                    thumbTasks.Remove(name);
+                    thumbRetryAt[name] = Environment.TickCount64 + 60_000;
+                }
+            }, TaskScheduler.Default);
+            if (thumbTasks.Count > 800) thumbTasks.Clear();   // limite simples de memória
+            return task;
+        }
+    }
+
+    private async Task<BitmapSource?> LoadThumbAsync(string name, string lang, string apiKey)
+    {
+        try
+        {
+            string folder = FolderFor(name);
+            BitmapSource? onDisk = ReadThumbFromDisk(folder, 300);
+            if (onDisk != null) return onDisk;
+
+            await thumbGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                // O artista já saiu da tela enquanto esperava na fila? Não busca (não perde banda com o que ninguém vê).
+                bool stillWanted;
+                lock (thumbTasks) stillWanted = thumbAsked.TryGetValue(name, out long asked) && Environment.TickCount64 - asked < 4000;
+                if (!stillWanted)
+                {
+                    lock (thumbTasks) thumbTasks.Remove(name);   // pode ser pedido de novo quando voltar à tela
+                    return null;
+                }
+
+                string infoPath = Path.Combine(folder, "info.json");
+                CacheInfo? info = ReadInfo(infoPath);
+                bool knownMissing = info != null && !info.Found && DateTime.UtcNow - info.FetchedUtc < (info.Incomplete ? TimeSpan.FromMinutes(10) : TimeSpan.FromDays(2));
+                if (!knownMissing) await FetchThumbOnlyAsync(name, lang, apiKey, folder, infoPath).ConfigureAwait(false);
+
+                await EnsureMusicBeeThumbAsync(name, folder).ConfigureAwait(false);
+                return ReadThumbFromDisk(folder, 300);
+            }
+            finally
+            {
+                thumbGate.Release();
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Baixa só a foto (TheAudioDB, depois Deezer) e a guarda como thumb.jpg.</summary>
+    private async Task FetchThumbOnlyAsync(string name, string lang, string apiKey, string folder, string infoPath)
+    {
+        long failuresBefore = Failures;
+        string? thumbUrl = null;
+
+        List<string> keys = new();
+        if (!string.IsNullOrWhiteSpace(apiKey)) keys.Add(apiKey.Trim());
+        keys.Add("123");
+        keys.Add("2");
+        foreach (string key in keys)
+        {
+            using JsonDocument? doc = await TryGetJsonAsync(
+                $"https://www.theaudiodb.com/api/v1/json/{key}/search.php?s={Uri.EscapeDataString(name)}").ConfigureAwait(false);
+            if (doc == null) continue;
+            if (doc.RootElement.TryGetProperty("artists", out JsonElement list)
+                && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0)
+                thumbUrl = Pick(list[0], "strArtistThumb");
+            break;
+        }
+
+        if (thumbUrl == null)
+        {
+            using JsonDocument? doc = await TryGetJsonAsync(
+                $"https://api.deezer.com/search/artist?q={Uri.EscapeDataString(name)}&limit=1").ConfigureAwait(false);
+            if (doc != null && doc.RootElement.TryGetProperty("data", out JsonElement data)
+                && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() > 0)
+                thumbUrl = Pick(data[0], "picture_xl") ?? Pick(data[0], "picture_big");
+        }
+
+        Directory.CreateDirectory(folder);
+        bool saved = false;
+        if (thumbUrl != null)
+        {
+            byte[]? bytes = CleanDownload(await TryGetBytesAsync(thumbUrl).ConfigureAwait(false));
+            if (bytes != null)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(folder, "thumb.jpg"), bytes).ConfigureAwait(false);
+                saved = true;
+            }
+        }
+
+        // Já existe um registro completo (com biografia/fan arts)? Não o sobrescreve.
+        CacheInfo? existing = ReadInfo(infoPath);
+        if (existing is { Partial: false } && existing.Found)
+        {
+            if (saved) existing.HasThumb = true;
+            try { await File.WriteAllTextAsync(infoPath, JsonSerializer.Serialize(existing)).ConfigureAwait(false); } catch { }
+            return;
+        }
+
+        CacheInfo info = new()
+        {
+            Name = name, Language = lang, FetchedUtc = DateTime.UtcNow,
+            Found = saved, HasThumb = saved, Partial = true,
+            Incomplete = !saved && Failures != failuresBefore,   // falhou por problema de rede: não vale "sem foto" por 2 dias
+        };
+        try { await File.WriteAllTextAsync(infoPath, JsonSerializer.Serialize(info)).ConfigureAwait(false); } catch { }
+    }
+
+    /// <summary>Se não há foto escolhida nem baixada, pede a do MusicBee (uma vez; a resposta fica em musicbee.jpg).</summary>
+    private async Task EnsureMusicBeeThumbAsync(string name, string folder)
+    {
+        if (MusicBeeFallback == null) return;
+        if (File.Exists(Path.Combine(folder, "custom.jpg")) || File.Exists(Path.Combine(folder, "thumb.jpg"))
+            || File.Exists(Path.Combine(folder, "musicbee.jpg"))) return;
+
+        string none = Path.Combine(folder, "musicbee.none");
+        try
+        {
+            if (File.Exists(none) && DateTime.UtcNow - File.GetLastWriteTimeUtc(none) < TimeSpan.FromDays(2)) return;
+
+            byte[]? bytes = CleanDownload(await MusicBeeFallback(name).ConfigureAwait(false));
+            Directory.CreateDirectory(folder);
+            if (bytes != null && bytes.Length > 1000)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(folder, "musicbee.jpg"), bytes).ConfigureAwait(false);
+                try { File.Delete(none); } catch { }
+            }
+            else
+            {
+                await File.WriteAllTextAsync(none, "").ConfigureAwait(false);   // não pergunta de novo por 2 dias
+            }
+        }
+        catch
+        {
+            // MusicBee desconectado ou sem a função: tenta de novo na próxima
+        }
+    }
+
+    // ================================================================ foto escolhida pelo usuário
+
+    public sealed record PictureCandidate(string Label, byte[] Bytes);
+
+    private static string FolderFor(string name) => Path.Combine(CacheRoot, Sha1(name.Trim().ToLowerInvariant()));
+
+    /// <summary>Guarda a foto escolhida (fica em %AppData%\HtpcPlayer\Artists\...\custom.jpg e passa a valer no lugar da baixada).</summary>
+    /// <summary>
+    /// Grava com segurança: escreve num arquivo temporário e troca pelo definitivo, tentando de novo algumas vezes (uma leitura da foto
+    /// em andamento deixa o arquivo "em uso" por instantes: isso derrubava a escolha da foto com um erro).
+    /// </summary>
+    private static bool WriteAtomic(string path, byte[] bytes)
+    {
+        string temp = path + ".tmp";
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                File.Move(temp, path, overwrite: true);
+                return true;
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(120);   // o arquivo está sendo lido agora: espera um instante
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Thread.Sleep(120);
+            }
+        }
+        try { File.Delete(temp); } catch { }
+        CrashLog.Mark("não consegui gravar (arquivo em uso): " + path);
+        return false;
+    }
+
+    /// <returns>false se a imagem está corrompida ou o arquivo não pôde ser gravado.</returns>
+    public bool SetCustomPicture(string name, byte[] bytes)
+    {
+        string folder = FolderFor(name);
+        Directory.CreateDirectory(folder);
+        byte[]? clean = CleanDownload(bytes);
+        if (clean == null) return false;   // a imagem escolhida está corrompida: não é guardada
+        if (!WriteAtomic(Path.Combine(folder, "custom.jpg"), clean)) return false;
+        Forget(name);
+        return true;
+    }
+
+    public void ClearCustomPicture(string name)
+    {
+        try { File.Delete(Path.Combine(FolderFor(name), "custom.jpg")); } catch { }
+        Forget(name);
+    }
+
+    public bool HasCustomPicture(string name) => File.Exists(Path.Combine(FolderFor(name), "custom.jpg"));
+
+    /// <summary>Guarda a imagem de FUNDO escolhida para a página do artista (custom_bg.jpg).</summary>
+    public bool SetCustomBackground(string name, byte[] bytes)
+    {
+        string folder = FolderFor(name);
+        Directory.CreateDirectory(folder);
+        byte[]? clean = CleanDownload(bytes);
+        if (clean == null) return false;
+        if (!WriteAtomic(Path.Combine(folder, "custom_bg.jpg"), clean)) return false;
+        Forget(name);
+        return true;
+    }
+
+    public void ClearCustomBackground(string name)
+    {
+        try { File.Delete(Path.Combine(FolderFor(name), "custom_bg.jpg")); } catch { }
+        Forget(name);
+    }
+
+    /// <summary>Esquece o resultado em memória deste artista para a próxima consulta ler o disco de novo.</summary>
+    private void Forget(string name)
+    {
+        lock (thumbTasks) { thumbTasks.Remove(name.Trim()); }
+        lock (tasks)
+        {
+            foreach (string key in tasks.Keys.Where(k => k.StartsWith(name.Trim() + "|", StringComparison.OrdinalIgnoreCase)).ToList())
+                tasks.Remove(key);
+        }
+    }
+
+    /// <summary>
+    /// Procura fotos do artista para o usuário escolher: foto e fan arts do TheAudioDB e as imagens que o Deezer
+    /// devolve para a busca (os primeiros resultados, que podem incluir artistas de nome parecido).
+    /// </summary>
+    private static string GalleryDir(string artist) =>
+        Path.Combine(AppConfig.DataDir, "Gallery", Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(artist.Trim().ToLowerInvariant()))));
+
+    /// <summary>
+    /// A galeria do artista: na primeira vez busca online e GUARDA as imagens; nas próximas abre só o que foi guardado
+    /// (sem consultar a internet de novo).
+    /// </summary>
+    public async Task<List<PictureCandidate>> GetGalleryAsync(string artist, string language, string apiKey)
+    {
+        string dir = GalleryDir(artist);
+        try
+        {
+            string index = Path.Combine(dir, "index.json");
+            if (File.Exists(index))
+            {
+                List<PictureCandidate> saved = new();
+                string[]? labels = JsonSerializer.Deserialize<string[]>(File.ReadAllText(index));
+                for (int i = 0; labels != null && i < labels.Length; i++)
+                {
+                    string file = Path.Combine(dir, i + ".img");
+                    if (File.Exists(file)) saved.Add(new PictureCandidate(labels[i], File.ReadAllBytes(file)));
+                }
+                if (saved.Count > 0) return saved;
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("galeria: ler as imagens guardadas", ex);
+        }
+
+        List<PictureCandidate> found = await GetCandidatesAsync(artist, language, apiKey).ConfigureAwait(false);
+        if (found.Count == 0) return found;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            for (int i = 0; i < found.Count; i++) File.WriteAllBytes(Path.Combine(dir, i + ".img"), found[i].Bytes);
+            File.WriteAllText(Path.Combine(dir, "index.json"), JsonSerializer.Serialize(found.Select(c => c.Label).ToArray()));
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("galeria: guardar as imagens", ex);
+        }
+        return found;
+    }
+
+    public async Task<List<PictureCandidate>> GetCandidatesAsync(string artist, string language, string apiKey)
+    {
+        string name = artist.Trim();
+        List<(string Label, string Url)> urls = new();
+
+        List<string> keys = new();
+        if (!string.IsNullOrWhiteSpace(apiKey)) keys.Add(apiKey.Trim());
+        keys.Add("123");
+        keys.Add("2");
+        foreach (string key in keys)
+        {
+            using JsonDocument? doc = await TryGetJsonAsync(
+                $"https://www.theaudiodb.com/api/v1/json/{key}/search.php?s={Uri.EscapeDataString(name)}").ConfigureAwait(false);
+            if (doc == null) continue;
+
+            if (doc.RootElement.TryGetProperty("artists", out JsonElement list)
+                && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0)
+            {
+                JsonElement a = list[0];
+                void Add(string label, string field)
+                {
+                    string? url = Pick(a, field);
+                    if (url != null) urls.Add((label, url));
+                }
+                Add("TheAudioDB · photo", "strArtistThumb");
+                Add("TheAudioDB · wide", "strArtistWideThumb");
+                Add("TheAudioDB · fan art 1", "strArtistFanart");
+                Add("TheAudioDB · fan art 2", "strArtistFanart2");
+                Add("TheAudioDB · fan art 3", "strArtistFanart3");
+                Add("TheAudioDB · fan art 4", "strArtistFanart4");
+            }
+            break;
+        }
+
+        using (JsonDocument? deezer = await TryGetJsonAsync(
+                   $"https://api.deezer.com/search/artist?q={Uri.EscapeDataString(name)}&limit=5").ConfigureAwait(false))
+        {
+            if (deezer != null && deezer.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in data.EnumerateArray())
+                {
+                    string? url = Pick(item, "picture_xl") ?? Pick(item, "picture_big");
+                    if (url == null || url.Contains("/images/artist//")) continue;   // sem foto de verdade
+                    urls.Add(("Deezer · " + (Pick(item, "name") ?? name), url));
+                }
+            }
+        }
+
+        Task<byte[]?>[] downloads = urls.Select(u => TryGetBytesAsync(u.Url)).ToArray();
+        byte[]?[] results = await Task.WhenAll(downloads).ConfigureAwait(false);
+
+        List<PictureCandidate> candidates = new();
+        for (int i = 0; i < urls.Count; i++)
+        {
+            byte[]? bytes = results[i];
+            if (bytes != null) candidates.Add(new PictureCandidate(urls[i].Label, bytes));
+        }
+        return candidates;
+    }
+
+    // ================================================================ idioma
+
+    private static readonly HashSet<string> AudioDbLanguages = new()
+    {
+        "EN", "DE", "FR", "ES", "IT", "PT", "NL", "SE", "NO", "PL", "RU", "JP", "CN", "IL", "HU",
+    };
+
+    /// <summary>"pt-BR" → "PT", "ja" → "JP"... Idiomas que o TheAudioDB não tem caem para "EN".</summary>
+    public static string LangCode(string language)
+    {
+        string two = (language ?? "en").Split('-')[0].ToLowerInvariant();
+        string code = two switch { "ja" => "JP", "zh" => "CN", "he" => "IL", "sv" => "SE", "nb" or "nn" => "NO", _ => two.ToUpperInvariant() };
+        return AudioDbLanguages.Contains(code) ? code : "EN";
+    }
+
+    private static string WikiLang(string code) => code switch { "JP" => "ja", "CN" => "zh", "IL" => "he", "SE" => "sv", _ => code.ToLowerInvariant() };
+
+    // ================================================================ carga
+
+    private sealed class CacheInfo
+    {
+        public string Name { get; set; } = "";
+        public string Language { get; set; } = "";
+        public string? Bio { get; set; }
+        public string BioSource { get; set; } = "";
+        public DateTime FetchedUtc { get; set; }
+        public bool Found { get; set; }
+        public bool HasThumb { get; set; }
+        public bool Partial { get; set; }   // só a foto foi buscada (para as listas); a biografia e os fan arts ficam para quando abrir o artista
+        public int FanartCount { get; set; }
+        public bool Incomplete { get; set; }   // o pedido falhou no meio (limite do serviço, sem internet): tenta de novo logo, em vez de esperar dias
+    }
+
+    private static string Sha1(string text) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private async Task<ArtistData?> LoadAsync(string name, string lang, string apiKey)
+    {
+        try
+        {
+            string folder = Path.Combine(CacheRoot, Sha1(name.ToLowerInvariant()));
+            string infoPath = Path.Combine(folder, "info.json");
+
+            CacheInfo? info = ReadInfo(infoPath);
+            bool fresh = info != null
+                         && info.Language == lang
+                         && !info.Partial
+                         && DateTime.UtcNow - info.FetchedUtc < (info.Incomplete ? TimeSpan.FromMinutes(10) : TimeSpan.FromDays(info.Found ? 30 : 2));
+
+            if (!fresh) info = await FetchAsync(name, lang, apiKey, folder, infoPath).ConfigureAwait(false);
+
+            await EnsureMusicBeeThumbAsync(name, folder).ConfigureAwait(false);
+
+            bool hasCustom = File.Exists(Path.Combine(folder, "custom.jpg")) || File.Exists(Path.Combine(folder, "custom_bg.jpg"))
+                             || File.Exists(Path.Combine(folder, "musicbee.jpg"));
+            if (info is { Found: true } || hasCustom)
+                return BuildFromDisk(name, folder, info ?? new CacheInfo { Name = name, Language = lang });
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Limpeza única depois de liberar a quarentena: os registros "não achou"/"sem foto" feitos enquanto os downloads estavam bloqueados
+    /// são apagados (senão o programa os respeitaria por 2 dias), para tentar de novo.
+    /// </summary>
+    public static void RepairNegativeCache()
+    {
+        try
+        {
+            if (!Directory.Exists(CacheRoot)) return;
+            foreach (string folder in Directory.GetDirectories(CacheRoot))
+            {
+                try
+                {
+                    string infoPath = Path.Combine(folder, "info.json");
+                    bool hasPicture = File.Exists(Path.Combine(folder, "thumb.jpg")) || File.Exists(Path.Combine(folder, "custom.jpg"))
+                                      || File.Exists(Path.Combine(folder, "musicbee.jpg"));
+                    CacheInfo? info = ReadInfo(infoPath);
+                    if (info != null && !hasPicture && (!info.Found || !info.HasThumb)) File.Delete(infoPath);
+                    File.Delete(Path.Combine(folder, "musicbee.none"));
+                }
+                catch
+                {
+                    // esta pasta fica como está
+                }
+            }
+        }
+        catch
+        {
+            // a limpeza nunca pode causar um erro
+        }
+    }
+
+    private static CacheInfo? ReadInfo(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonSerializer.Deserialize<CacheInfo>(File.ReadAllText(path)) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static ArtistData BuildFromDisk(string name, string folder, CacheInfo info)
+    {
+        ArtistData data = new() { Name = name, Bio = info.Bio, BioSource = info.BioSource };
+
+        try
+        {
+            // A foto escolhida pelo usuário tem prioridade sobre a baixada
+            data.Thumb = ReadThumbFromDisk(folder, 600);
+        }
+        catch { }
+
+        try
+        {
+            string customBackground = Path.Combine(folder, "custom_bg.jpg");
+            if (File.Exists(customBackground))
+            {
+                BitmapSource? background = ImageGuard.ReadFile(customBackground, bytes => ImageTools.DecodeUntrusted(bytes, 1280), trace: true);
+                if (background != null)
+                {
+                    data.Background = background;
+                    data.Fanart.Add(background);
+                }
+            }
+        }
+        catch
+        {
+            DiscardCorrupt(Path.Combine(folder, "custom_bg.jpg"));
+        }
+
+        for (int i = 1; i <= info.FanartCount; i++)
+        {
+            try
+            {
+                string path = Path.Combine(folder, $"fanart{i}.jpg");
+                if (File.Exists(path))
+                {
+                    if (IsBanned(name, $"TheAudioDB · fan art {i}", File.ReadAllBytes(path))) continue;   // imagem banida
+                    BitmapSource? image = ImageGuard.ReadFile(path, bytes => ImageTools.DecodeUntrusted(bytes, 1280), trace: true);
+                    if (image != null) data.Fanart.Add(image);
+                }
+            }
+            catch
+            {
+                DiscardCorrupt(Path.Combine(folder, $"fanart{i}.jpg"));
+            }
+        }
+        return data;
+    }
+
+    private async Task<CacheInfo> FetchAsync(string name, string lang, string apiKey, string folder, string infoPath)
+    {
+        long failuresBefore = Failures;
+        string? bio = null;
+        string bioSource = "";
+        string? thumbUrl = null;
+        List<string> fanartUrls = new();
+
+        // 1) TheAudioDB. Tenta a chave do usuário (se houver) e as chaves públicas de teste.
+        List<string> keys = new();
+        if (!string.IsNullOrWhiteSpace(apiKey)) keys.Add(apiKey.Trim());
+        keys.Add("123");
+        keys.Add("2");
+
+        foreach (string key in keys)
+        {
+            using JsonDocument? doc = await TryGetJsonAsync(
+                $"https://www.theaudiodb.com/api/v1/json/{key}/search.php?s={Uri.EscapeDataString(name)}").ConfigureAwait(false);
+            if (doc == null) continue; // chave recusada ou fora do ar: tenta a próxima
+
+            if (doc.RootElement.TryGetProperty("artists", out JsonElement list)
+                && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0)
+            {
+                JsonElement a = list[0];
+                bio = Pick(a, "strBiography" + lang) ?? Pick(a, "strBiographyEN");
+                if (bio != null) bioSource = "TheAudioDB";
+                thumbUrl = Pick(a, "strArtistThumb");
+                foreach (string field in new[] { "strArtistFanart", "strArtistFanart2", "strArtistFanart3", "strArtistFanart4" })
+                {
+                    string? url = Pick(a, field);
+                    if (url != null) fanartUrls.Add(url);
+                }
+            }
+            break; // resposta válida (achou ou não): não precisa de outras chaves
+        }
+
+        // 2) Foto pelo Deezer, se o TheAudioDB não tinha
+        if (thumbUrl == null)
+        {
+            using JsonDocument? doc = await TryGetJsonAsync(
+                $"https://api.deezer.com/search/artist?q={Uri.EscapeDataString(name)}&limit=1").ConfigureAwait(false);
+            if (doc != null && doc.RootElement.TryGetProperty("data", out JsonElement data)
+                && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() > 0)
+            {
+                thumbUrl = Pick(data[0], "picture_xl") ?? Pick(data[0], "picture_big");
+            }
+        }
+
+        // 3) Biografia pela Wikipedia, se o TheAudioDB não tinha
+        if (string.IsNullOrWhiteSpace(bio))
+        {
+            foreach (string wiki in lang == "EN" ? new[] { "en" } : new[] { WikiLang(lang), "en" })
+            {
+                bio = await WikipediaSummaryAsync(wiki, name).ConfigureAwait(false);
+                if (bio != null) { bioSource = "Wikipedia"; break; }
+            }
+        }
+
+        // 4) Imagens para o disco
+        Directory.CreateDirectory(folder);
+        bool hasThumb = false;
+        if (thumbUrl != null)
+        {
+            byte[]? bytes = CleanDownload(await TryGetBytesAsync(thumbUrl).ConfigureAwait(false));
+            if (bytes != null) { await File.WriteAllBytesAsync(Path.Combine(folder, "thumb.jpg"), bytes).ConfigureAwait(false); hasThumb = true; }
+        }
+
+        int fanartSaved = 0;
+        foreach (string url in fanartUrls)
+        {
+            byte[]? bytes = CleanDownload(await TryGetBytesAsync(url).ConfigureAwait(false));
+            if (bytes == null) continue;
+            fanartSaved++;
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"fanart{fanartSaved}.jpg"), bytes).ConfigureAwait(false);
+        }
+
+        CacheInfo info = new()
+        {
+            Name = name,
+            Language = lang,
+            Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim(),
+            BioSource = bioSource,
+            FetchedUtc = DateTime.UtcNow,
+            Found = !string.IsNullOrWhiteSpace(bio) || hasThumb || fanartSaved > 0,
+            HasThumb = hasThumb,
+            FanartCount = fanartSaved,
+            Incomplete = Failures != failuresBefore,   // algum pedido falhou (ex.: limite do serviço): refaz em 10 min, não em 30 dias
+        };
+
+        try { await File.WriteAllTextAsync(infoPath, JsonSerializer.Serialize(info)).ConfigureAwait(false); } catch { }
+        return info;
+    }
+
+    // ================================================================ HTTP
+
+    private static string? Pick(JsonElement element, string property)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out JsonElement v)) return null;
+        if (v.ValueKind != JsonValueKind.String) return null;
+        string? text = v.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static async Task<JsonDocument?> TryGetJsonAsync(string url)
+    {
+        string host = HostOf(url);
+        if (!await WaitTurnAsync(host).ConfigureAwait(false))
+        {
+            NoteFailure();   // em recuo: conta como problema (não como "não achou")
+            return null;
+        }
+
+        try
+        {
+            using HttpResponseMessage response = await Http.GetAsync(url).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                HandleBadStatus(host, response);
+                return null;
+            }
+            string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            return JsonDocument.Parse(text);
+        }
+        catch (JsonException)
+        {
+            NoteFailure();   // resposta que não é JSON (chave inválida, página de bloqueio)
+            return null;
+        }
+        catch
+        {
+            NoteFailure();   // sem internet, tempo esgotado...
+            PauseHost(host, 20);
+            return null;
+        }
+    }
+
+    private static async Task<byte[]?> TryGetBytesAsync(string url)
+    {
+        string host = HostOf(url);
+        if (!await WaitTurnAsync(host).ConfigureAwait(false))
+        {
+            NoteFailure();
+            return null;
+        }
+
+        try
+        {
+            using HttpResponseMessage response = await Http.GetAsync(url).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                HandleBadStatus(host, response);
+                return null;
+            }
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            return bytes.Length is > 1000 and < 8 * 1024 * 1024 ? bytes : null;
+        }
+        catch
+        {
+            NoteFailure();
+            PauseHost(host, 20);
+            return null;
+        }
+    }
+
+    private static async Task<string?> WikipediaSummaryAsync(string wikiLang, string name)
+    {
+        foreach (string title in new[] { name, name + " (musician)", name + " (band)", name + " (singer)" })
+        {
+            string url = $"https://{wikiLang}.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(title.Replace(' ', '_'))}?redirect=true";
+            using JsonDocument? doc = await TryGetJsonAsync(url).ConfigureAwait(false);
+            if (doc == null) continue;
+
+            string? type = Pick(doc.RootElement, "type");
+            string? extract = Pick(doc.RootElement, "extract");
+            if (type == "disambiguation" || extract == null || extract.Length < 80) continue;
+            return extract;
+        }
+        return null;
+    }
+}

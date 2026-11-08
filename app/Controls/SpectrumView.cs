@@ -1,0 +1,207 @@
+using System.Windows;
+using System.Windows.Media;
+using HtpcPlayer.Core;
+
+namespace HtpcPlayer.Controls;
+
+/// <summary>
+/// Desenha o espectro (barras, espelhado, linha, pontos ou blocos) em várias paletas. Lê as bandas do AudioSpectrum a
+/// cada quadro de renderização, enquanto estiver visível, e suaviza a subida e a descida das barras.
+/// </summary>
+public sealed class SpectrumView : FrameworkElement
+{
+    private readonly AudioSpectrum source;
+    private float[] raw = new float[256];
+    private float[] shown = new float[256];
+    private float[] peaks = new float[256];
+    private int count = 48;
+    private bool hooked;
+
+    public string Shape { get; set; } = "bars";           // bars | mirror | line | dots | blocks | circle
+    public string ColorMode { get; set; } = "accent";     // accent | gradient | white | rainbow
+    public Color Accent { get; set; } = Colors.DodgerBlue;
+    public Color Secondary { get; set; } = Colors.White;
+    public double BarOpacity { get; set; } = 0.55;
+
+    public SpectrumView(AudioSpectrum source)
+    {
+        this.source = source;
+        IsHitTestVisible = false;
+        IsVisibleChanged += (_, _) => Hook();
+        Loaded += (_, _) => Hook();
+        Unloaded += (_, _) => Unhook();
+    }
+
+    private void Hook()
+    {
+        if (IsVisible && !hooked)
+        {
+            CompositionTarget.Rendering += OnRendering;
+            hooked = true;
+        }
+        else if (!IsVisible && hooked)
+        {
+            Unhook();
+        }
+    }
+
+    private void Unhook()
+    {
+        if (!hooked) return;
+        CompositionTarget.Rendering -= OnRendering;
+        hooked = false;
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        count = source.GetBands(raw);
+
+        // Sobe rápido, desce devagar (e o "pico" desce ainda mais devagar)
+        for (int i = 0; i < count; i++)
+        {
+            float target = raw[i];
+            shown[i] = target > shown[i] ? shown[i] + (target - shown[i]) * 0.6f : shown[i] * 0.88f;
+            peaks[i] = shown[i] > peaks[i] ? shown[i] : Math.Max(0, peaks[i] - 0.012f);
+        }
+        InvalidateVisual();
+    }
+
+    private Brush BrushFor(int i, int n, double top)
+    {
+        Color c = ColorMode switch
+        {
+            "white" => Colors.White,
+            "rainbow" => FromHsv(i * 300.0 / Math.Max(1, n - 1), 0.75, 1),
+            "gradient" => Blend(Accent, Secondary, n <= 1 ? 0 : (double)i / (n - 1)),
+            _ => Accent,
+        };
+        c.A = (byte)(255 * Math.Clamp(BarOpacity, 0, 1));
+        SolidColorBrush b = new(c);
+        b.Freeze();
+        return b;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        if (w <= 4 || h <= 4 || count <= 0) return;
+
+        int n = count;
+        double slot = w / n;
+        double bar = Math.Max(1.5, slot * (Shape == "dots" ? 0.8 : 0.68));
+
+        switch (Shape)
+        {
+            case "line":
+                DrawLine(dc, w, h, n);
+                return;
+
+            case "circle":
+                DrawCircle(dc, w, h, n);
+                return;
+
+            case "mirror":
+                for (int i = 0; i < n; i++)
+                {
+                    double bh = Math.Max(2, shown[i] * h * 0.5);
+                    double x = i * slot + (slot - bar) / 2;
+                    dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h / 2 - bh, bar, bh * 2), bar / 2, bar / 2);
+                }
+                return;
+
+            case "dots":
+            case "blocks":
+                {
+                    double cell = Shape == "dots" ? bar : bar;
+                    double step = Shape == "dots" ? cell * 1.35 : Math.Max(5, h / 18);
+                    for (int i = 0; i < n; i++)
+                    {
+                        int rows = (int)(shown[i] * (h / step));
+                        double x = i * slot + (slot - bar) / 2;
+                        Brush brush = BrushFor(i, n, shown[i]);
+                        for (int r = 0; r < rows; r++)
+                        {
+                            double y = h - (r + 1) * step;
+                            if (Shape == "dots") dc.DrawEllipse(brush, null, new Point(x + bar / 2, y + cell / 2), cell / 2, cell / 2);
+                            else dc.DrawRectangle(brush, null, new Rect(x, y + 1, bar, step - 2));
+                        }
+                    }
+                    return;
+                }
+
+            default: // bars
+                for (int i = 0; i < n; i++)
+                {
+                    double bh = Math.Max(2, shown[i] * h);
+                    double x = i * slot + (slot - bar) / 2;
+                    dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h - bh, bar, bh), bar / 2, bar / 2);
+                }
+                return;
+        }
+    }
+
+    private void DrawCircle(DrawingContext dc, double w, double h, int n)
+    {
+        double size = Math.Min(w, h);
+        double r0 = size * 0.22;
+        double maxLen = size * 0.5 - r0 - 2;
+        if (maxLen < 4) return;
+        Point c = new(w / 2, h / 2);
+        // metade das bandas de cada lado, espelhado: graves no topo, agudos embaixo
+        double barW = Math.Max(1.5, Math.PI * r0 * 2 / (n * 2) * 0.62);
+        for (int i = 0; i < n; i++)
+        {
+            double len = Math.Max(2, shown[i] * maxLen);
+            double angle = (i + 0.5) / n * 180.0;
+            Brush brush = BrushFor(i, n, shown[i]);
+            for (int side = 0; side < 2; side++)
+            {
+                double a = side == 0 ? angle : -angle;
+                dc.PushTransform(new RotateTransform(a, c.X, c.Y));
+                dc.DrawRoundedRectangle(brush, null, new Rect(c.X - barW / 2, c.Y - r0 - len, barW, len), barW / 2, barW / 2);
+                dc.Pop();
+            }
+        }
+    }
+
+    private void DrawLine(DrawingContext dc, double w, double h, int n)
+    {
+        StreamGeometry area = new();
+        using (StreamGeometryContext ctx = area.Open())
+        {
+            ctx.BeginFigure(new Point(0, h), true, true);
+            for (int i = 0; i < n; i++)
+            {
+                double x = (i + 0.5) * w / n;
+                ctx.LineTo(new Point(x, h - Math.Max(1, shown[i] * h)), true, true);
+            }
+            ctx.LineTo(new Point(w, h), true, true);
+        }
+        area.Freeze();
+
+        Color a = Accent;
+        LinearGradientBrush fill = new(Color.FromArgb((byte)(200 * BarOpacity), a.R, a.G, a.B), Color.FromArgb(0, a.R, a.G, a.B), 90);
+        fill.Freeze();
+        Pen pen = new(BrushFor(n / 2, n, 1), 2.5) { LineJoin = PenLineJoin.Round };
+        pen.Freeze();
+        dc.DrawGeometry(fill, pen, area);
+    }
+
+    private static Color Blend(Color a, Color b, double t) => Color.FromRgb(
+        (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+
+    private static Color FromHsv(double hue, double s, double v)
+    {
+        double c = v * s, x = c * (1 - Math.Abs(hue / 60 % 2 - 1)), m = v - c;
+        (double r, double g, double b) = hue switch
+        {
+            < 60 => (c, x, 0.0),
+            < 120 => (x, c, 0.0),
+            < 180 => (0.0, c, x),
+            < 240 => (0.0, x, c),
+            < 300 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
+    }
+}

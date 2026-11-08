@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <!-- O MusicBee só carrega DLLs de plugin que começam com "mb_" -->
+    <AssemblyName>mb_HtpcBridge</AssemblyName>
+    <RootNamespace>MusicBeePlugin</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <Version>1.0.0</Version>
+    <Company>HTPC Bridge</Company>
+    <Description>Ponte WebSocket para controlar o MusicBee a partir de um app HTPC.</Description>
+    <DebugType>none</DebugType>
+    <OutputPath>bin\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- A página de teste vai dentro da DLL: o item de menu do MusicBee a extrai e abre. -->
+  <ItemGroup>
+    <EmbeddedResource Include="test-client.html" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <!-- Permite compilar para .NET Framework 4.8 sem instalar o Developer Pack -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Opcional: copia a DLL direto para a pasta Plugins do MusicBee depois de compilar.
+       Uso: dotnet build -c Release -p:MusicBeePluginsDir="C:\caminho\MusicBee\Plugins" -->
+  <Target Name="CopyToMusicBee" AfterTargets="Build" Condition="'$(MusicBeePluginsDir)' != ''">
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="$(MusicBeePluginsDir)" />
+    <Message Importance="high" Text="Plugin copiado para $(MusicBeePluginsDir)" />
+  </Target>
+
+</Project>

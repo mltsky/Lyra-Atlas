@@ -1,0 +1,59 @@
+{
+  "name": "Line (outline)",
+  "author": "Built-in",
+  "license": "MIT",
+  "icons": {
+    "play": {
+      "path": "M7 4.5 L19 12 L7 19.5 Z",
+      "stroke": true,
+      "strokeWidth": 1.8
+    },
+    "pause": {
+      "path": "M8 5 V19 M16 5 V19",
+      "stroke": true,
+      "strokeWidth": 2.4
+    },
+    "next": {
+      "path": "M6 5 L15 12 L6 19 Z M18.5 5 V19",
+      "stroke": true,
+      "strokeWidth": 1.8
+    },
+    "prev": {
+      "path": "M18 5 L9 12 L18 19 Z M5.5 5 V19",
+      "stroke": true,
+      "strokeWidth": 1.8
+    },
+    "favorite": {
+      "path": "M12 20.5 C5 15 3 11.5 3 8.5 C3 6 5 4 7.5 4 C9.5 4 11 5 12 6.7 C13 5 14.5 4 16.5 4 C19 4 21 6 21 8.5 C21 11.5 19 15 12 20.5 Z",
+      "stroke": true,
+      "fill": true,
+      "strokeWidth": 1.8
+    },
+    "favorite_off": {
+      "path": "M12 20.5 C5 15 3 11.5 3 8.5 C3 6 5 4 7.5 4 C9.5 4 11 5 12 6.7 C13 5 14.5 4 16.5 4 C19 4 21 6 21 8.5 C21 11.5 19 15 12 20.5 Z",
+      "stroke": true,
+      "strokeWidth": 1.8
+    },
+    "star": {
+      "path": "M12 3.2 L14.8 9 L21 9.8 L16.4 14.2 L17.6 20.6 L12 17.5 L6.4 20.6 L7.6 14.2 L3 9.8 L9.2 9 Z",
+      "stroke": true,
+      "fill": true,
+      "strokeWidth": 1.6
+    },
+    "star_off": {
+      "path": "M12 3.2 L14.8 9 L21 9.8 L16.4 14.2 L17.6 20.6 L12 17.5 L6.4 20.6 L7.6 14.2 L3 9.8 L9.2 9 Z",
+      "stroke": true,
+      "strokeWidth": 1.6
+    },
+    "lyrics": {
+      "path": "M4 5 H20 V16 H9 L4 20 Z M8 9 H16 M8 12 H13",
+      "stroke": true,
+      "strokeWidth": 1.8
+    },
+    "ban": {
+      "path": "M12 3 A9 9 0 1 1 11.99 3 Z M5.6 5.6 L18.4 18.4",
+      "stroke": true,
+      "strokeWidth": 1.8
+    }
+  }
+}

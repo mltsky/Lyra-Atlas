@@ -1,0 +1,59 @@
+{
+  "name": "Soft Glass",
+  "author": "Built-in",
+  "iconPack": "line",
+  "background": {
+    "mode": "blur",
+    "blurRadius": 90,
+    "dimMin": 0.28,
+    "dimMax": 0.62,
+    "scale": 1.25,
+    "solidColor": "#101018"
+  },
+  "glass": {
+    "opacity": 0.14,
+    "borderOpacity": 0.24,
+    "cornerRadius": 22,
+    "coverBorder": true
+  },
+  "colors": {
+    "text": "#FFFFFF",
+    "textSecondary": "#D0FFFFFF",
+    "textDim": "#80FFFFFF",
+    "accent": "auto",
+    "fallbackAccent": "#7CC4FF",
+    "favorite": "#FF6B8B"
+  },
+  "fonts": {
+    "family": "Segoe UI",
+    "titleFamily": "Segoe UI Semilight",
+    "titleSize": 40,
+    "artistSize": 16,
+    "albumSize": 16,
+    "artistUppercase": false,
+    "lyricsSize": 28,
+    "lyricsAlign": "left"
+  },
+  "layout": {
+    "coverSide": "right",
+    "coverSize": 540,
+    "controlSize": 28
+  },
+  "screens": {
+    "dim": 0.55,
+    "highlight": "fill",
+    "highlightOpacity": 0.22,
+    "rowRadius": 12,
+    "panelColor": "#E61A1A24",
+    "panelBorder": "#40FFFFFF",
+    "panelRadius": 24,
+    "menuItemSize": 38,
+    "library": {
+      "albumCaption": "overlay",
+      "albumCaptionBackground": "dark",
+      "albumCaptionAlign": "center",
+      "albumsScale": 110,
+      "coverRadius": 14
+    }
+  }
+}
