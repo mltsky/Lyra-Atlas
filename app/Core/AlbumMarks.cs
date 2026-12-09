@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace HtpcPlayer.Core;
 
 /// <summary>
-/// Favoritos e notas dos ÁLBUNS, guardados só no HTPC Player (o MusicBee não tem nota de álbum). Ficam em
+/// Favoritos e notas dos ÁLBUNS, guardados só no Music Player (o MusicBee não tem nota de álbum). Ficam em
 /// %AppData%\HtpcPlayer\album_marks.json, indexados pela chave do álbum (artista + título).
 /// </summary>
 public sealed class AlbumMarks

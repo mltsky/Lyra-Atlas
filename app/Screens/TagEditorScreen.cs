@@ -31,7 +31,7 @@ public sealed class TagEditorScreen : ScreenPage
         public bool Dirty => IsField && Value != Original;
     }
 
-    private static readonly (string Key, string Label, bool Numeric)[] TrackFields =
+    internal static readonly (string Key, string Label, bool Numeric)[] TrackFields =
     {
         ("title", "tags.title", false), ("artist", "tags.artist", false), ("album", "tags.album", false),
         ("album_artist", "tags.album_artist", false), ("year", "tags.year", true), ("track_no", "tags.track_no", true),
@@ -42,13 +42,39 @@ public sealed class TagEditorScreen : ScreenPage
     };
 
     // Campos personalizados do MusicBee: só aparecem se estiverem mapeados (o plugin os devolve)
-    private static readonly (string Key, string Label, bool Numeric)[] ExtraFields =
+    /// <summary>The fields beyond the main ones, the custom tags last (their label: their own name).</summary>
+    internal static (string Key, string Label, bool Numeric)[] ExtraFields =>
+        BaseExtraFields.Concat(Core.Local.TagIO.CustomKeys.Select(k => (k, Core.Local.TagIO.CustomNames.GetValueOrDefault(k, k), false))).ToArray();
+
+    private static readonly (string Key, string Label, bool Numeric)[] BaseExtraFields =
     {
         ("release_type", "tags.release_type", false), ("media_type", "tags.media_type", false),
         ("disc_name", "tags.disc_name", false), ("label", "tags.label", false),
+        ("artist_sort", "tags.artist_sort", false), ("album_artist_sort", "tags.album_artist_sort", false),
+        ("title_sort", "tags.title_sort", false), ("album_sort", "tags.album_sort", false),
+        ("romanized", "tags.romanized", false), ("translated", "tags.translated", false),
+        ("category", "tags.category", false),
+        // classical: the work, its details, the movement, who plays it
+        ("work", "tags.work", false), ("opus", "tags.opus", false), ("work_key", "tags.work_key", false), ("composed", "tags.composed", false),
+        ("movement_name", "tags.movement_name", false), ("movement", "tags.movement", true), ("movement_total", "tags.movement_total", true),
+        ("orchestra", "tags.orchestra", false), ("soloists", "tags.soloists", false), ("choir", "tags.choir", false),
+        ("arranger", "tags.arranger", false), ("lyricist", "tags.lyricist", false), ("subtitle", "tags.subtitle", false), ("composer_sort", "tags.composer_sort", false),
+        // soundtracks
+        ("franchise", "tags.franchise", false), ("st_type", "tags.st_type", false), ("st_title", "tags.st_title", false),
     };
 
     private static readonly string[] AlbumKeys = { "album", "album_artist", "year", "genre", "release_type", "media_type" };
+
+    // editing many songs at once (an album, a composer, a work): the fields their category uses too
+    private static readonly string[] ClassicalKeys = { "composer", "work", "opus", "work_key", "composed", "conductor", "orchestra", "soloists", "choir", "category" };
+    private static readonly string[] SoundtrackKeys = { "franchise", "st_type", "st_title", "composer", "category" };
+
+    private string[] ManyKeys() => ManyKeysFor(tracks);
+
+    internal static string[] ManyKeysFor(IReadOnlyList<LibTrack> tracks) =>
+        tracks.Any(t => t.Category == "classical") ? ClassicalKeys.Concat(AlbumKeys).ToArray()
+        : tracks.Any(t => t.Category == "soundtracks") ? SoundtrackKeys.Concat(AlbumKeys).ToArray()
+        : AlbumKeys;
 
     private readonly Grid root = new();
     private readonly TextBlock title = new() { FontSize = 30 };
@@ -106,7 +132,7 @@ public sealed class TagEditorScreen : ScreenPage
 
         if (wholeAlbum)
         {
-            foreach (string key in AlbumKeys)
+            foreach (string key in ManyKeys())
             {
                 (string Key, string Label, bool Numeric) def = Array.Find(TrackFields, f => f.Key == key);
                 if (def.Key == null) def = Array.Find(ExtraFields, f => f.Key == key);
@@ -130,7 +156,7 @@ public sealed class TagEditorScreen : ScreenPage
         Render();
     }
 
-    private static string ValueOf(LibTrack t, string key) => key switch
+    internal static string ValueOf(LibTrack t, string key) => key switch
     {
         "album" => t.Album,
         "album_artist" => t.AlbumArtist,
@@ -138,6 +164,19 @@ public sealed class TagEditorScreen : ScreenPage
         "genre" => t.Genre,
         "release_type" => t.ReleaseType,
         "media_type" => t.MediaType,
+        "composer" => t.Composer,
+        "conductor" => t.Conductor,
+        "work" => t.WorkGuessed ? "" : t.Work,
+        "opus" => t.Opus,
+        "work_key" => t.WorkKey,
+        "composed" => t.Composed,
+        "orchestra" => t.Orchestra,
+        "soloists" => t.Soloists,
+        "choir" => t.Choir,
+        "franchise" => t.Franchise,
+        "st_type" => t.SoundtrackType,
+        "st_title" => t.SoundtrackFor,
+        "category" => t.Category == "modern" ? "" : t.Category,
         _ => "",
     };
 
@@ -466,8 +505,25 @@ public sealed class TagEditorScreen : ScreenPage
         LibTrack first = tracks[0];
         string artist = string.IsNullOrWhiteSpace(first.AlbumArtist) ? first.Artist : first.AlbumArtist;
         coverCandidates.Clear();
+        currentCover = null;
         status.Text = L("tags.cover_searching");
-        Host.Send(new { cmd = "search_covers", artist, album = first.Album });
+        Host.Send(new { cmd = "search_covers", artist, album = first.Album, url = first.Url });
+    }
+
+    private (string Label, BitmapSource Image)? currentCover;   // the cover now (shown first, to compare)
+
+    public void OnCoverCurrent(JsonElement message)
+    {
+        try
+        {
+            BitmapSource image = ImageTools.Decode(Convert.FromBase64String(message.Str("preview") ?? ""), 320);
+            int w = (int)message.Num("width"), h = (int)message.Num("height");
+            currentCover = (L("tags.cover_now") + (w > 0 ? $"  ·  {w}×{h}" : ""), image);
+        }
+        catch
+        {
+            currentCover = null;
+        }
     }
 
     public void OnCoverCandidates(JsonElement message)
@@ -501,8 +557,17 @@ public sealed class TagEditorScreen : ScreenPage
 
         List<PickerItem> items = coverCandidates.Select(c => new PickerItem(c.Label, c.Image)).ToList();
         List<(string Id, string Label, BitmapSource Image)> snapshot = coverCandidates.ToList();
-        Host.ShowImagePicker(L("tags.cover_pick"), items, index =>
+        // the cover the songs have now comes first, to compare (picking it keeps it)
+        int offset = 0;
+        if (currentCover is { } now)
         {
+            items.Insert(0, new PickerItem(now.Label, now.Image));
+            offset = 1;
+        }
+        Host.ShowImagePicker(L("tags.cover_pick"), items, picked =>
+        {
+            int index = picked - offset;
+            if (index < 0 || index >= snapshot.Count) return;   // the cover now: nothing changes
             busy = true;
             status.Text = L("tags.cover_applying");
             Host.Send(new { cmd = "apply_cover", candidate_id = snapshot[index].Id, urls = tracks.Select(t => t.Url).ToList() });

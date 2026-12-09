@@ -13,7 +13,7 @@ public sealed record MiniSetting(string LabelKey, Func<string> Value, Action<int
 /// <summary>Pedido para abrir a biblioteca do mini player já numa aba, com um texto de busca e/ou com a caixa de busca aberta.</summary>
 public sealed record MiniLibraryRequest(int? Tab, string? Query, bool OpenSearch);
 
-public enum MiniPageId { NowPlaying, Menu, Library, Queue, Bio, Settings }
+public enum MiniPageId { NowPlaying, Menu, Library, Queue, Bio, Settings, Video, Movies, VideoLibrary, Lyrics }
 
 /// <summary>Uma "tela" do mini player. Todas ficam empilhadas dentro do painel; só a atual aparece.</summary>
 public abstract class MiniPage : Grid

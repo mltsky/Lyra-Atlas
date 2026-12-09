@@ -87,7 +87,7 @@
     "transitionMs": 360,
     "tabStyle": "pill",
     "hintPosition": "center",
-    "soundPack": "crystal",
+    "soundPack": "modern",
     "titleFontOnScreens": true
   }
 }

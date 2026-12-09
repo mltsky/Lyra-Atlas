@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -513,6 +514,21 @@ public sealed class LyricsSyncScreen : ScreenPage
         Host.ShowPopup(heading, new List<PopupItem>
         {
             new PopupItem { Label = L("sync.save"), Activate = SaveEdit },
+            new PopupItem
+            {
+                // ← → moves every line by 0.1 s (earlier / later); A asks for an exact amount
+                Label = L("sync.shift_all"),
+                Value = () => ShiftText(shiftAll),
+                Change = d => ShiftLines(d * 100, 0, all: true),
+                Activate = () => AskShift(0, all: true),
+            },
+            new PopupItem
+            {
+                Label = L("sync.shift_from_here"),
+                Value = () => ShiftText(shiftFrom),
+                Change = d => ShiftLines(d * 100, sel, all: false),
+                Activate = () => AskShift(sel, all: false),
+            },
             new PopupItem { Label = L("sync.mark_now"), Activate = MarkNow },
             new PopupItem { Label = L("sync.insert_blank"), Activate = () => InsertAfter("") },
             new PopupItem
@@ -523,6 +539,33 @@ public sealed class LyricsSyncScreen : ScreenPage
             new PopupItem { Label = L("sync.delete_line"), Activate = DeleteLine },
             new PopupItem { Label = L("sync.keep"), Activate = () => { } },
             new PopupItem { Label = L("sync.discard"), Activate = () => Host.GoBack() },
+        });
+    }
+
+    private double shiftAll, shiftFrom;   // how far the lines were moved in this session (shown in the menu)
+
+    private static string ShiftText(double ms) =>
+        ms == 0 ? "0 s" : (ms > 0 ? "+" : "−") + (Math.Abs(ms) / 1000).ToString("0.0#", CultureInfo.CurrentCulture) + " s";
+
+    /// <summary>Moves the lines' times (all of them, or from one line to the end): positive = later, negative = earlier.</summary>
+    private void ShiftLines(double ms, int from, bool all)
+    {
+        if (ms == 0 || lines.Count == 0) return;
+        for (int i = Math.Max(0, from); i < times.Count; i++)
+            if (times[i] >= 0) times[i] = Math.Max(0, times[i] + ms);
+        if (all) shiftAll += ms;
+        else shiftFrom += ms;
+        Changed();
+    }
+
+    private void AskShift(int from, bool all)
+    {
+        Host.ShowTextEntry(L("sync.shift_prompt"), "", text =>
+        {
+            string t = text.Trim().Replace(',', '.').Replace("s", "", StringComparison.OrdinalIgnoreCase).Replace('−', '-');
+            if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && Math.Abs(seconds) < 3600)
+                ShiftLines(seconds * 1000, from, all);
+            else Host.ShowToast(L("sync.shift_bad"));
         });
     }
 
@@ -598,25 +641,23 @@ public sealed class LyricsSyncScreen : ScreenPage
     {
         try
         {
-            string path = Path.ChangeExtension(url, ".lrc");
             StringBuilder sb = new();
             if (trackTitle.Length > 0) sb.AppendLine($"[ti:{trackTitle}]");
             if (artist.Length > 0) sb.AppendLine($"[ar:{artist}]");
             if (album.Length > 0) sb.AppendLine($"[al:{album}]");
-            sb.AppendLine("[by:HTPC Player]");
+            sb.AppendLine("[by:Lyra]");
             for (int i = 0; i < lines.Count; i++)
             {
                 if (times[i] < 0) continue;                       // sem marca: fica de fora
                 sb.AppendLine(FormatTime(times[i]) + lines[i]);   // linha em branco = só o tempo
             }
 
-            if (File.Exists(path)) File.Copy(path, path + ".bak", true);   // não perde um .lrc que já existia
-            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
-
-            Host.ShowToast(L("sync.saved"));
-            SoundService.Instance?.Play(UiSound.Success);
-            Host.Send(new { cmd = "get_lyrics", url });   // recarrega: agora a letra vem sincronizada
-            Host.GoBack();
+            Host.SaveEditedLyrics(url, sb.ToString().TrimEnd(), () =>
+            {
+                dirty = false;
+                SoundService.Instance?.Play(UiSound.Success);
+                Host.GoBack();
+            });
         }
         catch (Exception ex)
         {

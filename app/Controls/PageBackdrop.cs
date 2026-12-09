@@ -104,16 +104,6 @@ public sealed class PageBackdrop : Grid
         });
     }
 
-    /// <summary>Degradê com as cores dominantes da capa (escurecidas).</summary>
-    public static Brush GradientFrom(Color[] palette)
-    {
-        Color a = ImageTools.Darken(palette[0], 0.5);
-        Color b = ImageTools.Darken(palette.Length > 1 ? palette[1] : palette[0], 0.35);
-        Color c = ImageTools.Darken(palette.Length > 2 ? palette[2] : palette[0], 0.45);
-        LinearGradientBrush brush = new() { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        brush.GradientStops.Add(new GradientStop(a, 0));
-        brush.GradientStops.Add(new GradientStop(b, 0.55));
-        brush.GradientStops.Add(new GradientStop(c, 1));
-        return brush;
-    }
+    /// <summary>The cover's colors as a background (the same "Album colors" look as the main background's).</summary>
+    public static Brush GradientFrom(Color[] palette) => ColorScape.Make(palette, 0.45);
 }

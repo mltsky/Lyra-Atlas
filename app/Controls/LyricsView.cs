@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using HtpcPlayer.Core;
 using HtpcPlayer.Lyrics;
 
 namespace HtpcPlayer.Controls;
@@ -184,6 +185,15 @@ public sealed class LyricsView : Grid
     }
 
     /// <summary>doc = null mostra "emptyMessage" (ex.: "Letra não encontrada").</summary>
+    private int builtRoman = -1;
+
+    /// <summary>The romanization changed (a setting, new romanizations, a saved file): the lines made again.</summary>
+    public void RefreshRoman()
+    {
+        if (builtRoman == LyricsRoman.Version || doc == null) return;
+        Rebuild();
+    }
+
     public void SetDocument(LyricsDoc? newDoc, string? emptyMessage = null)
     {
         if (ReferenceEquals(newDoc, doc) && message == emptyMessage) return;
@@ -218,6 +228,7 @@ public sealed class LyricsView : Grid
 
     private void Rebuild()
     {
+        builtRoman = LyricsRoman.Version;
         blocks.Clear();
         activeRuns = new List<Run>();
         activeWords = null;
@@ -285,9 +296,33 @@ public sealed class LyricsView : Grid
         scrollHost.Visibility = Visibility.Visible;
     }
 
-    private static void FillInlines(InlineCollection inlines, LyricsLine line, bool noteForBlank)
+    /// <summary>The romanization's runs are marked, so the word-by-word highlight only counts the line's own words.</summary>
+    private const string RomanMark = "roman";
+
+    private static List<Run> WordRuns(InlineCollection inlines) => inlines.OfType<Run>().Where(r => !Equals(r.Tag, RomanMark)).ToList();
+
+    private void FillInlines(InlineCollection inlines, LyricsLine line, bool noteForBlank)
     {
         inlines.Clear();
+        // romanized lyrics (Settings › Lyrics): only the romanization (no word-by-word then), or it under the line, smaller
+        if (LyricsRoman.On && !string.IsNullOrWhiteSpace(line.Text))
+        {
+            string main = LyricsRoman.Shown(line.Text);
+            string? under = LyricsRoman.Under(line.Text);
+            if (!ReferenceEquals(main, line.Text) && main != line.Text)
+            {
+                inlines.Add(new Run(main));
+                return;
+            }
+            if (under != null)
+            {
+                if (line.Words is { Count: > 0 }) foreach (LyricsWord w in line.Words) inlines.Add(new Run(w.Text));
+                else inlines.Add(new Run(line.Text));
+                inlines.Add(new LineBreak { Tag = RomanMark });
+                inlines.Add(new Run(under) { Tag = RomanMark, FontSize = Math.Max(10, fontSize * LyricsRoman.Scale), FontStyle = FontStyles.Italic });
+                return;
+            }
+        }
         if (line.Words is { Count: > 0 })
         {
             foreach (LyricsWord w in line.Words) inlines.Add(new Run(w.Text));
@@ -488,7 +523,7 @@ public sealed class LyricsView : Grid
             LyricsLine line = doc!.Lines[index];
             if (line.Words is { Count: > 0 })
             {
-                List<Run> runs = blocks[index].Inlines.OfType<Run>().ToList();
+                List<Run> runs = WordRuns(blocks[index].Inlines);
                 if (runs.Count == line.Words.Count)
                 {
                     activeRuns = runs;
@@ -533,8 +568,8 @@ public sealed class LyricsView : Grid
     {
         if (doc == null) return;
 
-        prevBlock.Text = index - 1 >= 0 ? doc.Lines[index - 1].Text : "";
-        nextBlock.Text = index + 1 < doc.Lines.Count ? doc.Lines[index + 1].Text : "";
+        prevBlock.Text = index - 1 >= 0 ? LyricsRoman.Shown(doc.Lines[index - 1].Text) : "";
+        nextBlock.Text = index + 1 < doc.Lines.Count ? LyricsRoman.Shown(doc.Lines[index + 1].Text) : "";
 
         activeRuns = new List<Run>();
         activeWords = null;
@@ -548,7 +583,7 @@ public sealed class LyricsView : Grid
 
             if (line.Words is { Count: > 0 })
             {
-                List<Run> runs = curBlock.Inlines.OfType<Run>().ToList();
+                List<Run> runs = WordRuns(curBlock.Inlines);
                 if (runs.Count == line.Words.Count)
                 {
                     activeRuns = runs;

@@ -54,11 +54,41 @@ public sealed class MiniPanel : Grid
     /// <summary>Teclado/caixa de texto (versão pequena).</summary>
     public TextEntryPopup Entry { get; }
 
+    /// <summary>How far the overlays (menu, keyboard) reach past the panel: out to the card's edge (the panel's own margin).</summary>
+    public void SetOverlayBleed(double margin)
+    {
+        Popup.Margin = new Thickness(-margin);
+        Entry.Margin = new Thickness(-margin);
+        Entry.Bleed = margin;
+    }
+
     /// <summary>Menu de opções (versão pequena).</summary>
     public PopupMenu Popup { get; }
 
     /// <summary>O visual do tema mudou: a janela pinta o cartão com ele.</summary>
     public event Action<ScreenTheme>? StyleChanged;
+
+    /// <summary>The Video page came up (true) or went away (false): the window takes the video's shape, or the card's.</summary>
+    public event Action<bool>? VideoModeChanged;
+
+    public MiniPageId CurrentId => currentId;
+
+    private Grid? headerRow;
+    private bool videoLayout;
+
+    /// <summary>Video only: no header (the page has its own buttons over the picture).</summary>
+    public void SetVideoLayout(bool on)
+    {
+        videoLayout = on;
+        if (headerRow != null) headerRow.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>The theme again (after the video's black window).</summary>
+    public void ReapplyStyle()
+    {
+        styleShown = null;
+        Restyle();
+    }
 
     private bool popupBlurOn;
 
@@ -102,7 +132,11 @@ public sealed class MiniPanel : Grid
         pages[MiniPageId.Library] = new MiniLibraryPage(host, this);
         pages[MiniPageId.Queue] = new MiniQueuePage(host, this);
         pages[MiniPageId.Bio] = new MiniBioPage(host, this);
+        pages[MiniPageId.Lyrics] = new MiniLyricsPage(host, this);   // Menu › Lyrics (as on the phone)
         pages[MiniPageId.Settings] = new MiniSettingsPage(host, this);
+        pages[MiniPageId.Video] = new MiniVideoPage(host, this);
+        pages[MiniPageId.Movies] = new MiniMoviesPage(host, this);
+        pages[MiniPageId.VideoLibrary] = new MiniVideoLibraryPage(host, this);   // Media Center: the library in the mini mode   // Media Center: "Now watching" when no video plays
         foreach (MiniPage page in pages.Values) pageHost.Children.Add(page);
 
         // Camadas por cima: menu de opções, teclado, aviso e a barra de "segurar"
@@ -115,6 +149,13 @@ public sealed class MiniPanel : Grid
         SetRowSpan(Entry, 2);
         Panel.SetZIndex(Entry, 50);
         Children.Add(Entry);
+        // their darkening covers the whole card (out to its rounded edge), not only the panel inside its margin
+        foreach (FrameworkElement layer in new FrameworkElement[] { Popup, Entry })
+        {
+            FrameworkElement l = layer;
+            l.SizeChanged += (_, _) => l.Clip = new RectangleGeometry(new Rect(0, 0, l.ActualWidth, l.ActualHeight), 22, 22);
+        }
+        SetOverlayBleed(18);
 
         toastBox.Child = toastText;
         toastBox.RenderTransform = toastShift;
@@ -148,6 +189,7 @@ public sealed class MiniPanel : Grid
     private void BuildHeader()
     {
         Grid header = new() { Height = 40, Margin = new Thickness(0, 0, 0, 6), Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
+        headerRow = header;
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -156,6 +198,8 @@ public sealed class MiniPanel : Grid
         // Arrastar a janela pelo cabeçalho
         header.MouseLeftButtonDown += (_, e) =>
         {
+            // not on the buttons: dragging the window there swallowed their click (pin and close did nothing)
+            if (e.OriginalSource is DependencyObject d && (MouseNav.IsWithin(d, backButton) || MouseNav.IsWithin(d, pinButton) || MouseNav.IsWithin(d, closeButton))) return;
             if (e.ButtonState == MouseButtonState.Pressed) host.DragMiniWindow();
         };
 
@@ -219,7 +263,7 @@ public sealed class MiniPanel : Grid
         Color accent = host.Style.Accent;
         pinButton.Background = host.MiniTopmost ? new SolidColorBrush(Color.FromArgb(0x38, accent.R, accent.G, accent.B)) : Brushes.Transparent;
 
-        bool canBack = history.Count > 0 || currentId != MiniPageId.NowPlaying;
+        bool canBack = history.Count > 0 || currentId != HomeId;
         if (canBack && backButton.Visibility != Visibility.Visible)
         {
             backButton.Visibility = Visibility.Visible;
@@ -227,7 +271,7 @@ public sealed class MiniPanel : Grid
         }
         else if (!canBack && backButton.Visibility == Visibility.Visible)
         {
-            MiniMotion.Fade(backButton, 0, Ms(140), done: () => { if (history.Count == 0 && currentId == MiniPageId.NowPlaying) backButton.Visibility = Visibility.Collapsed; });
+            MiniMotion.Fade(backButton, 0, Ms(140), done: () => { if (history.Count == 0 && currentId == HomeId) backButton.Visibility = Visibility.Collapsed; });
         }
     }
 
@@ -236,8 +280,36 @@ public sealed class MiniPanel : Grid
     public MiniPage? Page(MiniPageId id) => pages.TryGetValue(id, out MiniPage? page) ? page : null;
 
     /// <summary>Vai para uma página (a atual entra no histórico, para o "voltar").</summary>
+    /// <summary>
+    /// The page "now playing" means: the video while one plays in the background; otherwise the song (Music Player) or the
+    /// "Now watching" card (Media Center, which has no songs).
+    /// </summary>
+    private MiniPageId HomeId => AppMode.Movies ? MiniPageId.Movies : host.VideoInBackground ? MiniPageId.Video : MiniPageId.NowPlaying;
+
+    // Media Center: its "Now watching" card is the main page; the floating video is opened from it
+    private MiniPageId Resolve(MiniPageId id) =>
+        id is MiniPageId.NowPlaying or MiniPageId.Movies ? HomeId
+        : AppMode.Movies && id == MiniPageId.Library ? MiniPageId.VideoLibrary   // Media Center' library is its videos
+        : id;
+
+    /// <summary>The main page of the mini mode (Media Center' "Now watching" card): holding Back there opens the main window.</summary>
+    public bool IsMainPage => AppMode.Movies && current is MiniMoviesPage;
+
+    /// <summary>Media Center: the film shown by the "Now watching" card, behind the whole card (null: none).</summary>
+    public void SetMovieBackdrop(ImageSource? image)
+    {
+        if (image == null)
+        {
+            Backdrop.Clear();
+            return;
+        }
+        Backdrop.ShowImage(image);
+        Backdrop.Dim = Math.Clamp(host.Config.MiniDim, 0, 0.9) * 0.6;
+    }
+
     public void Navigate(MiniPageId id, object? argument = null)
     {
+        id = Resolve(id);
         MiniPage target = pages[id];
         if (ReferenceEquals(target, current))
         {
@@ -266,16 +338,39 @@ public sealed class MiniPanel : Grid
     public void GoHome()
     {
         history.Clear();
-        if (currentId == MiniPageId.NowPlaying && current != null) return;
+        if (currentId == HomeId && current != null) return;
         ShowPage(MiniPageId.NowPlaying, null, forward: false, instant: false);
+    }
+
+    /// <summary>
+    /// "Now playing" is the video while one plays (like the main player, where Now Playing opens the video), and the song
+    /// again when it ends. Called when a video starts, goes to the background or closes.
+    /// </summary>
+    public void SyncNowPlaying()
+    {
+        if (current == null) return;
+        if (AppMode.Movies)
+        {
+            if (currentId == MiniPageId.Video && !host.VideoInBackground) ShowPage(MiniPageId.Movies, null, forward: false, instant: false);
+            return;
+        }
+        if ((currentId is MiniPageId.NowPlaying or MiniPageId.Movies) && host.VideoInBackground) ShowPage(MiniPageId.NowPlaying, null, forward: true, instant: false);
+        else if (currentId == MiniPageId.Video && !host.VideoInBackground) ShowPage(MiniPageId.NowPlaying, null, forward: false, instant: false);
     }
 
     private void ShowPage(MiniPageId id, object? argument, bool forward, bool instant)
     {
+        // the mini player's "now playing" is the video while one plays
+        id = Resolve(id);
         MiniPage next = pages[id];
         MiniPage? old = ReferenceEquals(current, next) ? null : current;
+        bool wasVideo = current != null && currentId == MiniPageId.Video;
         current = next;
         currentId = id;
+        // the window's shape follows the page: also when it was left in the video's shape (the mini player hidden on the
+        // Video page and shown again), or the card's text would be laid out in the video's small window
+        bool isVideo = id == MiniPageId.Video;
+        if (wasVideo != isVideo || videoLayout != isVideo) VideoModeChanged?.Invoke(isVideo);
 
         double dx = forward ? 30 : -30;
         int ms = instant ? 0 : Ms(260);
@@ -316,6 +411,8 @@ public sealed class MiniPanel : Grid
         }
 
         current = null;
+        currentId = MiniPageId.NowPlaying;   // first: the window's shape is asked for with no page on (not the Video page it was left on)
+        if (videoLayout) VideoModeChanged?.Invoke(false);   // starts as the normal card
         styleShown = null;
         backdropCover = null;
         Restyle();
@@ -329,7 +426,11 @@ public sealed class MiniPanel : Grid
         Navigate(MiniPageId.Library, new MiniLibraryRequest(2, query, OpenSearch: query.Length == 0));
     }
 
-    public void OpenSearch() => Navigate(MiniPageId.Library, new MiniLibraryRequest(null, null, OpenSearch: true));
+    public void OpenSearch()
+    {
+        if (AppMode.Movies) return;   // no song library in Media Center
+        Navigate(MiniPageId.Library, new MiniLibraryRequest(null, null, OpenSearch: true));
+    }
 
     /// <summary>A fila chegou do MusicBee (para a página de fila).</summary>
     public void OnQueue(List<LibTrack> list, int offset, int currentIndex) => ((MiniQueuePage)pages[MiniPageId.Queue]).OnQueue(list, offset, currentIndex);
@@ -463,11 +564,14 @@ public sealed class MiniPanel : Grid
 
     private void UpdateBackdropIfNeeded()
     {
+        if (AppMode.Movies) return;   // Media Center: the "Now watching" card sets the film's backdrop itself
         string mode = host.Config.MiniBackground;
-        string artist = host.CurrentTrack?.Artist ?? "";
-        ImageSource? cover = host.CurrentCover;
+        string artist = host.ThemeArtist ?? "";   // a video open: its artist and cover
+        ImageSource? cover = host.ThemeCover;
 
-        bool changed = mode != backdropMode || !ReferenceEquals(cover, backdropCover) || (mode == "artist" && artist != backdropArtist);
+        bool changed = mode != backdropMode || !ReferenceEquals(cover, backdropCover) || (mode == "artist" && artist != backdropArtist)
+                       || Math.Abs(host.Config.MiniBlur - backdropBlur) > 0.001;
+        backdropBlur = host.Config.MiniBlur;
         if (!changed)
         {
             // só o escurecimento pode ter mudado
@@ -480,6 +584,8 @@ public sealed class MiniPanel : Grid
         backdropArtist = artist;
         _ = BuildBackdropAsync(mode, cover as BitmapSource, artist);
     }
+
+    private double backdropBlur = -1;
 
     private double BackdropDim(string mode)
     {
@@ -507,7 +613,7 @@ public sealed class MiniPanel : Grid
                 BitmapSource? photo = data?.Background ?? data?.Fanart.FirstOrDefault() ?? data?.Thumb;
                 if (photo != null)
                 {
-                    (BitmapSource blurred, _) = await PageBackdrop.BlurAsync(photo, 14);
+                    (BitmapSource blurred, _) = await PageBackdrop.BlurAsync(photo, Math.Max(1, (int)Math.Round(14 * host.Config.MiniBlur)));
                     if (version != backdropVersion) return;
                     Backdrop.Dim = BackdropDim(mode);
                     Backdrop.ShowImage(blurred);
@@ -531,7 +637,8 @@ public sealed class MiniPanel : Grid
                 return;
             }
 
-            (BitmapSource image, _) = await PageBackdrop.BlurAsync(cover, 30);
+            // (Settings › Mini player › Blur: 0,25× to 2× the usual strength)
+            (BitmapSource image, _) = await PageBackdrop.BlurAsync(cover, Math.Max(1, (int)Math.Round(30 * host.Config.MiniBlur)));
             if (version != backdropVersion) return;
             Backdrop.Dim = BackdropDim(mode);
             Backdrop.ShowImage(image);
@@ -574,7 +681,8 @@ public sealed class MiniPanel : Grid
                 return true;
             case InputAction.Menu:
             case InputAction.OpenMainMenu:
-                if (currentId != MiniPageId.Menu) Navigate(MiniPageId.Menu);
+                if (AppMode.Movies) Navigate(MiniPageId.Settings);   // Media Center' mini mode has no separate menu
+                else if (currentId != MiniPageId.Menu) Navigate(MiniPageId.Menu);
                 return true;
             case InputAction.GoSettings: Navigate(MiniPageId.Settings); return true;
             case InputAction.GoLibrary: Navigate(MiniPageId.Library); return true;

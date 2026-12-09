@@ -120,7 +120,7 @@ public partial class MainWindow
     {
         if (sideTracks.Count == 0 || sideCursor >= sideTracks.Count) return;
         if (sideGrabbing) { EndSideGrab(commit: true); return; }
-        client.Send(new { cmd = "queue_jump", index = sideOffset + sideCursor, keep = config.QueueJumpKeepsPrevious });
+        client.Send(new { cmd = "queue_jump", index = sideOffset + sideCursor, keep = config.QueueJumpKeepsPrevious, in_place = true });
     }
 
     // ---- ações e reordenação na fila lateral (as mesmas da tela "Fila")
@@ -147,7 +147,7 @@ public partial class MainWindow
 
         List<PopupItem> items = new()
         {
-            new PopupItem { Label = loc["queue.opt_play"], Activate = () => client.Send(new { cmd = "queue_jump", index = SideAbsolute, keep = config.QueueJumpKeepsPrevious }) },
+            new PopupItem { Label = loc["queue.opt_play"], Activate = () => client.Send(new { cmd = "queue_jump", index = SideAbsolute, keep = config.QueueJumpKeepsPrevious, in_place = true }) },
             new PopupItem { Label = loc["queue.opt_next"], Activate = SideMoveNext },
             new PopupItem { Label = loc["queue.opt_end"], Activate = SideMoveEnd },
             new PopupItem { Label = loc["queue.opt_reorder"], Activate = BeginSideGrab },
@@ -271,7 +271,7 @@ public partial class MainWindow
 
     private void StopSpectrum()
     {
-        spectrum?.Stop();
+        if (!desktopSpectrumOn) spectrum?.Stop();   // (the desktop window's visualizer still reads it)
         if (spectrumView != null) spectrumView.Visibility = Visibility.Collapsed;
     }
 
@@ -298,6 +298,9 @@ public partial class MainWindow
         spectrumView.Shape = config.SpectrumStyle;
         spectrumView.ColorMode = config.SpectrumColors;
         spectrumView.BarOpacity = config.SpectrumOpacity;
+        spectrumView.Gain = config.SpectrumGain;
+        spectrumView.Fall = config.SpectrumFall;
+        spectrumView.ShowPeaks = config.SpectrumPeaks;
         spectrumView.Accent = accent;
         spectrumView.Secondary = stats is { Palette.Length: > 1 } ? stats.Palette[1] : cSecondary;
 
@@ -326,7 +329,7 @@ public partial class MainWindow
 
     private void QuitMusicBeeIfWanted()
     {
-        if (!config.CloseMusicBeeOnExit || !connected) return;
+        if (!config.CloseMusicBeeOnExit || !connected || client.IsLocal) return;
         try
         {
             client.Send(new { cmd = "quit_musicbee" });
@@ -505,28 +508,46 @@ public partial class MainWindow
     }
 
     // ---- escolher a foto (ou a imagem de fundo) do artista
-    /// <summary>Procura imagens do artista na internet, mostra para escolher e guarda a escolhida (vale daqui para frente).</summary>
-    private async Task ChooseArtistPictureAsync(string artist, bool background)
+    /// <summary>The artist-picture sites in the user's order (all of them, the new ones last).</summary>
+    private List<string> ArtistPictureSourceOrder()
     {
+        List<string> order = config.ArtistPictureSources.Where(id => HtpcVideo.CoverSearch.ArtistSources.Contains(id)).Distinct().ToList();
+        order.AddRange(HtpcVideo.CoverSearch.ArtistSources.Where(id => !order.Contains(id)));
+        return order;
+    }
+
+    /// <summary>
+    /// Looks for pictures of the artist on the sites in the user's order (Settings: the sites can be reordered and switched
+    /// off), shows them to choose from, and keeps the chosen one. query: look with another name (typed, or the romanization)
+    /// instead of the artist's own. In the picker, the options button offers another search and the list of sites.
+    /// </summary>
+    private async Task ChooseArtistPictureAsync(string artist, bool background, string? query = null)
+    {
+        string name = string.IsNullOrWhiteSpace(query) ? artist : query.Trim();
         ShowToast(loc["picture.searching"]);
-        List<ArtistService.PictureCandidate> found;
+        List<HtpcVideo.CoverResult> results;
         try
         {
-            found = await artists.GetCandidatesAsync(artist, BioLanguage(), config.AudioDbKey);
+            HtpcVideo.VideoSettings vs = videoLibrary.Settings;
+            results = await HtpcVideo.CoverSearch.ArtistPicturesAsync(name, background, ArtistPictureSourceOrder(),
+                id => !config.ArtistPictureSourcesOff.Contains(id), config.AudioDbKey, vs.FanartKey, vs.DiscogsToken);
         }
         catch
         {
-            found = new List<ArtistService.PictureCandidate>();
+            results = new List<HtpcVideo.CoverResult>();
         }
 
+        // the small pictures first (quick to show); the full one is downloaded once chosen
+        byte[]?[] thumbs = await Task.WhenAll(results.Select(r => HtpcVideo.MetadataService.GetBytesAsync(r.ThumbUrl)));
         List<PickerItem> items = new();
-        List<ArtistService.PictureCandidate> usable = new();
-        foreach (ArtistService.PictureCandidate candidate in found)
+        List<HtpcVideo.CoverResult> usable = new();
+        for (int i = 0; i < results.Count; i++)
         {
+            if (thumbs[i] is not byte[] bytes) continue;
             try
             {
-                items.Add(new PickerItem(candidate.Label, ImageTools.DecodeUntrusted(candidate.Bytes, background ? 640 : 420)));
-                usable.Add(candidate);
+                items.Add(new PickerItem(results[i].Source + " · " + results[i].Label, ImageTools.DecodeUntrusted(bytes, background ? 640 : 420)));
+                usable.Add(results[i]);
             }
             catch
             {
@@ -536,15 +557,21 @@ public partial class MainWindow
 
         if (items.Count == 0)
         {
-            ShowToast(loc["picture.none"]);
+            ShowToast(loc.Format("picture.none_for", name));
+            ArtistPictureSearchMenu(artist, background);   // something else to look for, or other sites
             return;
         }
 
-        imagePicker.Show(loc.Format(background ? "picture.title_background" : "picture.title", artist), items, index =>
+        imagePicker.MoreOptions = () => ArtistPictureSearchMenu(artist, background);
+        imagePicker.MoreOptionsText = "☰  " + loc["picture.search_more"];
+        string title = loc.Format(background ? "picture.title_background" : "picture.title", artist);
+        if (!name.Equals(artist, StringComparison.OrdinalIgnoreCase)) title += "  ·  " + loc.Format("picture.searched_as", name);
+        imagePicker.Show(title, items, async index =>
         {
-            bool saved = background
-                ? artists.SetCustomBackground(artist, usable[index].Bytes)
-                : artists.SetCustomPicture(artist, usable[index].Bytes);
+            byte[]? full = await HtpcVideo.MetadataService.GetBytesAsync(usable[index].FullUrl) ?? thumbs[results.IndexOf(usable[index])];
+            bool saved = full != null && (background
+                ? artists.SetCustomBackground(artist, full)
+                : artists.SetCustomPicture(artist, full));
             if (!saved)
             {
                 ShowToast(loc["picture.save_failed"]);   // imagem corrompida ou arquivo em uso: nada foi alterado
@@ -558,5 +585,72 @@ public partial class MainWindow
             RefreshArtistBackground();
             if (page == ScreenId.Library) libraryScreen.DataChanged();
         }, wide: background);
+    }
+
+    /// <summary>
+    /// Other ways to find the artist's picture: another name (typed), the romanization or the name in brackets, and the
+    /// list of sites (their order, and which ones are used).
+    /// </summary>
+    private void ArtistPictureSearchMenu(string artist, bool background)
+    {
+        List<PopupItem> items = new()
+        {
+            new PopupItem
+            {
+                Label = loc["picture.search_other"],
+                Activate = () => ((IScreenHost)this).ShowTextEntry(loc["picture.search_other"].TrimEnd('…'), romanizer.TryGet(artist) ?? artist,
+                    text => _ = ChooseArtistPictureAsync(artist, background, text), null, null),
+            },
+        };
+        foreach (string other in ArtistNameCandidates(artist).Where(n => !n.Equals(artist, StringComparison.OrdinalIgnoreCase)))
+        {
+            string n = other;
+            items.Add(new PopupItem { Label = loc.Format("picture.search_as", n), Activate = () => _ = ChooseArtistPictureAsync(artist, background, n) });
+        }
+        items.Add(new PopupItem { Label = loc["picture.sources"], Activate = () => ArtistPictureSourcesMenu(() => ArtistPictureSearchMenu(artist, background)) });
+        menuPopup.Show(loc.Format(background ? "picture.title_background" : "picture.title", artist), items, 0);
+    }
+
+    /// <summary>The artist-picture sites: A switches one on or off, ← → move it up or down the list.</summary>
+    private void ArtistPictureSourcesMenu(Action? back = null, int selected = 0)
+    {
+        List<string> order = ArtistPictureSourceOrder();
+        HtpcVideo.VideoSettings vs = videoLibrary.Settings;
+        List<PopupItem> items = new();
+        for (int i = 0; i < order.Count; i++)
+        {
+            string id = order[i];
+            int index = i;
+            string? missing = id switch
+            {
+                "fanart" when vs.FanartKey.Trim().Length == 0 => loc["picture.needs_fanart"],
+                "discogs" when vs.DiscogsToken.Trim().Length == 0 => loc["picture.needs_discogs"],
+                _ => null,
+            };
+            items.Add(new PopupItem
+            {
+                Label = $"{i + 1}.  {HtpcVideo.CoverSearch.ArtistSourceNames[id]}",
+                Value = () => missing ?? loc[config.ArtistPictureSourcesOff.Contains(id) ? "value.off" : "value.on"],
+                KeepOpen = false,
+                Activate = () =>
+                {
+                    if (!config.ArtistPictureSourcesOff.Remove(id)) config.ArtistPictureSourcesOff.Add(id);
+                    config.Save();
+                    ArtistPictureSourcesMenu(back, index);
+                },
+                Change = d =>
+                {
+                    int to = Math.Clamp(index + d, 0, order.Count - 1);
+                    if (to == index) return;
+                    order.RemoveAt(index);
+                    order.Insert(to, id);
+                    config.ArtistPictureSources = order;
+                    config.Save();
+                    ArtistPictureSourcesMenu(back, to);
+                },
+            });
+        }
+        if (back != null) items.Add(new PopupItem { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = back });
+        menuPopup.Show(loc["picture.sources_title"], items, selected);
     }
 }

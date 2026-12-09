@@ -2,17 +2,35 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The Windows 10 SDK projection: the media overlay of Windows (System Media Transport Controls), see Core\MediaSession.cs -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <!-- With a Windows 10 target and no list of platforms, the build falls back to the old UWP list (win10-arm, win10-x64-aot...),
+         which .NET 8 and WPF do not have (NETSDK1082/NETSDK1083). The app is only published for 64-bit Windows. -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>HtpcPlayer</RootNamespace>
-    <AssemblyName>HtpcPlayer</AssemblyName>
+    <AssemblyName>Lyra</AssemblyName>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
-    <Product>HTPC Player</Product>
-    <Company>HTPC Player</Company>
+    <Version>2.36.0</Version>
+    <Product>Music Player</Product>
+    <!-- Só o VLC de 64 bits (o app é publicado como win-x64); economiza ~80 MB -->
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <Company>Music Player</Company>
+  </PropertyGroup>
+
+  <!-- Media Center: o mesmo programa, compilado com MOVIES (sem MusicBee; filmes, séries e animes; ícone e pasta de dados próprios).
+       build.ps1 publica com -p:MoviesBuild=true, gerando Atlas.exe na mesma pasta do Lyra.exe. -->
+  <PropertyGroup Condition="'$(MoviesBuild)' == 'true'">
+    <AssemblyName>Atlas</AssemblyName>
+    <ApplicationIcon>Assets\movies.ico</ApplicationIcon>
+    <Product>Media Center</Product>
+    <DefineConstants>$(DefineConstants);MOVIES</DefineConstants>
+    <IntermediateOutputPath>obj\movies\$(Configuration)\</IntermediateOutputPath>
   </PropertyGroup>
 
   <!-- O SDK de WPF remove System.IO dos "usings" implícitos (conflito de nome com Shapes.Path); devolvemos aqui. -->
@@ -25,25 +43,107 @@
   <ItemGroup>
     <None Update="Themes\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="Icons\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <!-- (the old YouTube plugin: built in since 2.17; an old copy of its folder left by unzipping over is not copied) -->
+    <None Remove="Plugins\youtube-mv\**" />
     <None Update="Plugins\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="Sounds\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="Languages\*.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <!-- The control API's guide travels with both apps (Music Player and Media Center are published into the same folder) -->
+    <None Include="..\docs\control-api.md" Link="Docs\Control API.md"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory><CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory></None>
   </ItemGroup>
 
   <!-- NAudio: captura do áudio do sistema (WASAPI) e FFT para o visualizador de espectro. -->
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2592.51" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
   </ItemGroup>
 
-  <!-- ImageSharp: decodificador de imagens GERENCIADO. Só as fotos de artistas (que vêm da internet) passam por ele antes do WPF,
-       para que um arquivo defeituoso não derrube o decodificador nativo do Windows (e o programa junto). As capas do MusicBee seguem o caminho normal. -->
+  <!-- TagLib#: reads and writes music tags for the player's own library (the standalone mode, without MusicBee). -->
   <ItemGroup>
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.7" />
+    <PackageReference Include="TagLibSharp" Version="2.3.0" />
+  </ItemGroup>
+
+  <!-- (ImageSharp was removed in 2.27.0: from 3.2 / 4.0 it needs a license key to build. Pictures from outside go
+       through Core/SafeDecoder.cs, on Windows' own codecs.) -->
+
+  <!-- Vídeos (filmes, séries, DVD, Blu-ray): biblioteca, sites de informações e player VLC compartilhados com o Media Center. -->
+  <ItemGroup>
+    <Compile Include="..\shared\Video\**\*.cs" LinkBase="Video" />
+    <PackageReference Include="LibVLCSharp" Version="3.9.5" />
+    <!-- With a Windows 10 target, LibVLCSharp also brings the Windows App SDK (for WinUI 3 apps). This WPF app does not use it, and
+         its build steps need Visual Studio's packaging tools (MSB4062 ExpandPriContent): it stays out entirely. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.5.240627000" ExcludeAssets="all" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.21" />
+    <!-- VLC's DVD reader (libdvdnav / libdvdread: DVD menus, VIDEO_TS folders, DVD .iso) is GPL, so it is NOT in the
+         package above. This one has VLC's GPL plugins; CopyVlcGplPlugins below puts them next to the others. -->
+    <PackageReference Include="VideoLAN.LibVLC.Windows.GPL" Version="3.0.21" />
+    <!-- Reads Kodi's video database (MyVideos*.db, Textures*.db) for "Import from Kodi". -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
   </ItemGroup>
 
   <!-- Ícone da janela (o do .exe vem de ApplicationIcon). -->
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\movies.ico" />
+    <Resource Include="Assets\lyra.png" />
+    <Resource Include="Assets\atlas.png" />
   </ItemGroup>
 
+  <!-- The changelog, built in: the "What's new" card after an update (Core/Changelog.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\CHANGELOG.md" LogicalName="CHANGELOG.md" Link="CHANGELOG.md" />
+  </ItemGroup>
+
+  <!-- VLC's GPL plugins (the DVD reader among them) into libvlc\win-x64\plugins, after building and after publishing.
+       The plugins folder is found from where libdvdnav_plugin.dll is in the package (its 64-bit copy). -->
+  <Target Name="CopyVlcGplPlugins" AfterTargets="Build;Publish">
+    <PropertyGroup>
+      <VlcGplRoot>$(NuGetPackageRoot)videolan.libvlc.windows.gpl\3.0.21\</VlcGplRoot>
+      <VlcGplDest Condition="'$(_IsPublishing)' == 'true' and '$(PublishDir)' != ''">$(PublishDir)libvlc\win-x64\plugins\</VlcGplDest>
+      <VlcGplDest Condition="'$(VlcGplDest)' == ''">$(OutDir)libvlc\win-x64\plugins\</VlcGplDest>
+    </PropertyGroup>
+    <ItemGroup>
+      <VlcDvdnavFound Include="$(VlcGplRoot)**\libdvdnav_plugin.dll" />
+      <VlcDvdnavX64 Include="@(VlcDvdnavFound)" Condition="$([System.String]::Copy('%(VlcDvdnavFound.FullPath)').Contains('64'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <VlcGplPlugins Condition="'@(VlcDvdnavX64)' != ''">%(VlcDvdnavX64.RootDir)%(VlcDvdnavX64.Directory)..\</VlcGplPlugins>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(VlcGplPlugins)' != ''">
+      <VlcGplPlugin Include="$(VlcGplPlugins)**\*.dll" />
+    </ItemGroup>
+    <Message Importance="high" Text="VLC DVD reader in the GPL package: @(VlcDvdnavFound)" />
+    <Message Importance="high" Text="VLC GPL plugins: copying @(VlcGplPlugin->Count()) files from $(VlcGplPlugins) to $(VlcGplDest)" />
+    <Copy SourceFiles="@(VlcGplPlugin)" DestinationFiles="@(VlcGplPlugin->'$(VlcGplDest)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- With a Windows 10 target, the WebView2 package also hands the compiler Microsoft.WinUI.dll (meant for WinUI apps), which
+       repeats the WebView2 types (CS0433 "exists in both"). This WPF app uses only Microsoft.Web.WebView2.Core/Wpf: WinUI's copy is
+       left out of the build and the output. -->
+  <Target Name="DropWebView2WinUI" AfterTargets="ResolveLockFileReferences;ResolvePackageAssets" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="DropWebView2WinUIResolved" AfterTargets="ResolveAssemblyReferences" BeforeTargets="FindReferenceAssembliesForReferences">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.WinUI'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Says so at build time when VLC's DVD reader did not reach the output folder (DVD menus would not work). -->
+  <Target Name="CheckVlcDvdReader" AfterTargets="CopyVlcGplPlugins">
+    <Warning Condition="!Exists('$(OutDir)libvlc\win-x64\plugins\access\libdvdnav_plugin.dll')"
+             Text="VLC's DVD reader (libvlc\win-x64\plugins\access\libdvdnav_plugin.dll) is not in $(OutDir). DVDs will not open as DVDs. Check that VideoLAN.LibVLC.Windows.GPL was restored (dotnet restore) and delete bin and obj before building again." />
+  </Target>
+  <!-- Memory: the garbage collector compacts more and keeps less spare room (a player left open for hours: less held
+       for nothing). 0 (default) to 9; 5 is a middle way that costs little time. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <RuntimeHostConfigurationOption Include="System.GC.RetainVM" Value="false" />
+  </ItemGroup>
 </Project>

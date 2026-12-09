@@ -105,7 +105,23 @@ public sealed class Romanizer
         }
     }
 
-    private string? TryGetCore(string? text)
+    /// <summary>
+    /// A lyrics line's romanization: as <see cref="TryGet"/>, but a line with Latin words in it ("君の名は I love you") is
+    /// romanized too (its Latin words kept), where a name with a Latin word already carries its Latin form.
+    /// </summary>
+    public string? TryGetLine(string? text)
+    {
+        try
+        {
+            return TryGetCore(text, mixed: true);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? TryGetCore(string? text, bool mixed = false)
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > 200) return null;
 
@@ -117,12 +133,13 @@ public sealed class Romanizer
 
         int current = Version;
         long now = Environment.TickCount64;
-        if (composed.TryGetValue(text, out (int Version, string? Value, long Until) hit)
+        string key = mixed ? "\u0002" + text : text;
+        if (composed.TryGetValue(key, out (int Version, string? Value, long Until) hit)
             && hit.Version == current && (hit.Value != null || now < hit.Until))
             return hit.Value;
 
-        string? value = Compose(text);
-        composed[text] = (current, value, now + 4000);   // sem resultado: tenta de novo em alguns segundos
+        string? value = Compose(text, true, out _, mixed);
+        composed[key] = (current, value, now + 4000);   // sem resultado: tenta de novo em alguns segundos
         if (composed.Count > 5000) composed.Clear();
         return value;
     }
@@ -231,14 +248,41 @@ public sealed class Romanizer
         Updated?.Invoke();
     }
 
+    /// <summary>
+    /// For the tag tools (any thread): the romanization of the whole name, waiting for the online lookup when one is needed
+    /// (up to about 20 seconds). The user's edit wins ("-" = none). Null = nothing to romanize (already Latin) or not found.
+    /// </summary>
+    public async Task<string?> RomanizeAsync(string? text, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 300) return null;
+        lock (gate)
+        {
+            if (custom.TryGetValue(text, out string? mine)) return mine == "-" ? null : mine;
+        }
+        for (int attempt = 0; attempt < 40; attempt++)
+        {
+            string? value = Compose(text, UseOnline, out bool missing);
+            if (value != null || !missing || !UseOnline) return value;
+            lock (gate)
+            {
+                if (Environment.TickCount64 < offlineUntil) return null;
+            }
+            await Task.Delay(500, token).ConfigureAwait(false);
+        }
+        return null;
+    }
+
     /// <summary>Grava o que ainda não foi gravado (ao fechar o programa).</summary>
     public void Flush() => SaveNow();
 
     // ================================================================ composição
 
-    private string? Compose(string text, bool allowOnline = true)
+    private string? Compose(string text, bool allowOnline = true) => Compose(text, allowOnline, out _);
+
+    private string? Compose(string text, bool allowOnline, out bool missing, bool mixed = false)
     {
-        if (!HasNonLatin(text) || HasLatinWord(text)) return null;
+        missing = false;
+        if (!HasNonLatin(text) || !mixed && HasLatinWord(text)) return null;
 
         StringBuilder sb = new();
         foreach ((Script script, string run) in Split(text))
@@ -250,7 +294,11 @@ public sealed class Romanizer
             }
 
             string? roman = RomanizeRun(run, script, allowOnline);
-            if (roman == null) return null;   // falta uma consulta online (ou a consulta está desligada)
+            if (roman == null)
+            {
+                missing = true;
+                return null;   // falta uma consulta online (ou a consulta está desligada)
+            }
             sb.Append(roman);
         }
 

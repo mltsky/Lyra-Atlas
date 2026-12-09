@@ -103,11 +103,13 @@ public partial class MainWindow
     {
         bool idle = Environment.TickCount64 - lastMouseTick > NavIdleMs && !MouseNavButton.IsMouseOver;
 
-        if (config.MouseHideIdle && idle && IsActive && !MiniFocused && lastMouseTick > long.MinValue / 4)
+        // (the pointer is hidden for the whole app: never while the desktop window is shown, it's used there)
+        bool tvInFront = IsActive && IsVisible && !DesktopVisible;
+        if (config.MouseHideIdle && idle && tvInFront && !MiniFocused && lastMouseTick > long.MinValue / 4)
         {
             if (Mouse.OverrideCursor == null) Mouse.OverrideCursor = Cursors.None;
         }
-        else if (Mouse.OverrideCursor != null && (!IsActive || !idle || !config.MouseHideIdle))
+        else if (Mouse.OverrideCursor != null && (!tvInFront || !idle || !config.MouseHideIdle))
         {
             Mouse.OverrideCursor = null;
         }
@@ -118,7 +120,7 @@ public partial class MainWindow
     /// <summary>O que o botão da tela faz agora: "back" (voltar), "menu" (abre o menu, no Tocando agora) ou null (escondido).</summary>
     private string? NavButtonMode()
     {
-        if (!config.MouseNavButton || splashActive || MiniFocused || videoOpen) return null;
+        if (!config.MouseNavButton || splashActive || MiniFocused || VideoInFront) return null;
         bool nowPlayingRoot = page == ScreenId.NowPlaying && !queuePanelOpen && !bioOpen && !InfoOpen && !ratePopupOpen
             && !menuPopup.IsOpen && !textEntry.IsOpen && !imagePicker.IsOpen && !(returnToLibrary && config.BackToLibrary);
         return nowPlayingRoot ? "menu" : "back";
@@ -185,7 +187,7 @@ public partial class MainWindow
         e.Handled = true;
         lastMouseTick = Environment.TickCount64;
 
-        if (videoOpen)
+        if (VideoInFront)
         {
             Dispatch(InputAction.Back);
             return;

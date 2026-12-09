@@ -26,7 +26,7 @@ public sealed class UiDef
     public bool EdgeFade { get; set; } = true;            // esmaece as bordas de listas e áreas rolantes cortadas (cabeçalho, rodapé)
     public int EdgeFadeSize { get; set; } = 40;           // tamanho do esmaecimento (px)
     public string HintPosition { get; set; } = "left";    // guias de botões: left | center | right
-    public string SoundPack { get; set; } = "crystal";    // pacote de sons do tema (crystal, soft, click, retro ou uma pasta)
+    public string SoundPack { get; set; } = "modern";     // the theme's sound pack (a folder in Sounds; "modern" comes with the app)
     public bool TitleFontOnScreens { get; set; }          // usa fonts.titleFamily nos títulos, abas e itens de menu de TODAS as telas
 }
 

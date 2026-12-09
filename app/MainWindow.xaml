@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctl="clr-namespace:HtpcPlayer.Controls"
-        Title="HTPC Player" Width="1280" Height="720" MinWidth="640" MinHeight="360"
+        Title="Lyra" Width="1280" Height="720" MinWidth="640" MinHeight="360"
         WindowStyle="SingleBorderWindow" ResizeMode="CanResize" Background="#111111"
         UseLayoutRounding="True" SnapsToDevicePixels="True" FocusVisualStyle="{x:Null}">
     <Grid x:Name="WindowRoot">
@@ -225,8 +225,12 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <TextBlock x:Name="SettingsTitle" Grid.Row="0" Grid.ColumnSpan="3" FontSize="42" />
+                            <!-- what the chosen setting does (its ".help" text), under the list -->
+                            <TextBlock x:Name="SettingsHelp" Grid.Row="2" Grid.Column="2" Margin="16,14,16,0" FontSize="16"
+                                       TextWrapping="Wrap" MaxHeight="90" TextTrimming="WordEllipsis" Visibility="Collapsed" />
                             <ScrollViewer x:Name="CategoryScroll" Grid.Row="1" Grid.Column="0" Margin="0,26,0,0"
                                           VerticalScrollBarVisibility="Hidden" Focusable="False">
                                 <StackPanel x:Name="CategoryList" />
@@ -352,32 +356,42 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid Grid.Row="0" Margin="20,10,20,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Border x:Name="VideoCloseButton" Grid.Column="0" Padding="14,6,16,7" CornerRadius="18" Background="#33FFFFFF" Cursor="Hand" Margin="0,0,10,0">
-                    <TextBlock x:Name="VideoCloseText" FontSize="15" Foreground="White" />
-                </Border>
-                <Border x:Name="VideoPrevButton" Grid.Column="1" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
-                    <TextBlock Text="‹" FontSize="18" Foreground="White" />
-                </Border>
-                <TextBlock x:Name="VideoTitle" Grid.Column="2" FontSize="16" Foreground="#E6FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <StackPanel x:Name="VideoHints" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,12,0" />
-                <StackPanel Grid.Column="4" Orientation="Horizontal">
-                    <Border x:Name="VideoNextButton" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
-                        <TextBlock Text="›" FontSize="18" Foreground="White" />
+            <!-- the video fills the whole screen; the bar is over it (translucent), and fades away while it plays -->
+            <Grid x:Name="VideoHost" Grid.Row="0" Grid.RowSpan="2" Background="Black" />
+            <Border x:Name="VideoBar" Grid.Row="0" Panel.ZIndex="1" VerticalAlignment="Top">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#C0000000" Offset="0" />
+                        <GradientStop Color="#70000000" Offset="0.6" />
+                        <GradientStop Color="#00000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid Margin="20,12,20,30">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="VideoCloseButton" Grid.Column="0" Padding="14,6,16,7" CornerRadius="18" Background="#33FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                        <TextBlock x:Name="VideoCloseText" FontSize="15" Foreground="White" />
                     </Border>
-                    <Border x:Name="VideoPageButton" Padding="14,6,14,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand">
-                        <TextBlock x:Name="VideoPageText" FontSize="15" Foreground="White" />
+                    <Border x:Name="VideoPrevButton" Grid.Column="1" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                        <TextBlock Text="‹" FontSize="18" Foreground="White" />
                     </Border>
-                </StackPanel>
-            </Grid>
-            <Grid x:Name="VideoHost" Grid.Row="1" Background="Black" />
+                    <TextBlock x:Name="VideoTitle" Grid.Column="2" FontSize="16" Foreground="#E6FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <StackPanel x:Name="VideoHints" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,12,0" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal">
+                        <Border x:Name="VideoNextButton" Padding="12,6,12,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand" Margin="0,0,10,0">
+                            <TextBlock Text="›" FontSize="18" Foreground="White" />
+                        </Border>
+                        <Border x:Name="VideoPageButton" Padding="14,6,14,7" CornerRadius="18" Background="#22FFFFFF" Cursor="Hand">
+                            <TextBlock x:Name="VideoPageText" FontSize="15" Foreground="White" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- Botão para o mouse: voltar (ou abrir o menu no Tocando agora). Aparece quando o mouse se mexe -->

@@ -90,6 +90,51 @@ namespace MusicBeePlugin
                         return true;
                     }
 
+                case "export_library":
+                    {
+                        // Tudo o que o MusicBee sabe de cada música (todas as tags, nota, amor, contagens e datas), para o app
+                        // importar a biblioteca para a dele. Em páginas, como get_tracks.
+                        int offset = Math.Max(0, (int)GetNumber(msg, "offset", 0));
+                        int limit = Math.Max(1, Math.Min(MaxTracksPerPage, (int)GetNumber(msg, "limit", 300)));
+                        if (GetBool(msg, "refresh") || libraryFiles == null) LoadLibraryFiles();
+
+                        List<KeyValuePair<string, MetaDataType>> fields = new List<KeyValuePair<string, MetaDataType>>();
+                        foreach (KeyValuePair<string, MetaDataType> kv in AllEditableFields())
+                        {
+                            if (kv.Key != "lyrics") fields.Add(kv);
+                        }
+
+                        List<Dictionary<string, object>> tracks = new List<Dictionary<string, object>>();
+                        int end = Math.Min(libraryFiles.Length, offset + limit);
+                        for (int i = offset; i < end; i++)
+                        {
+                            string url = libraryFiles[i];
+                            Dictionary<string, object> tags = new Dictionary<string, object>();
+                            foreach (KeyValuePair<string, MetaDataType> kv in fields)
+                            {
+                                try { tags[kv.Key] = mbApiInterface.Library_GetFileTag(url, kv.Value) ?? ""; }
+                                catch { }
+                            }
+
+                            Dictionary<string, object> t = new Dictionary<string, object>();
+                            t["url"] = url;
+                            t["tags"] = tags;
+                            t["play_count"] = SafeProperty(url, FilePropertyType.PlayCount);
+                            t["skip_count"] = SafeProperty(url, FilePropertyType.SkipCount);
+                            t["last_played"] = IsoDate(SafeProperty(url, FilePropertyType.LastPlayed));
+                            t["date_added"] = IsoDate(SafeProperty(url, FilePropertyType.DateAdded));
+                            tracks.Add(t);
+                        }
+
+                        Dictionary<string, object> m = new Dictionary<string, object>();
+                        m["type"] = "library_export";
+                        m["offset"] = offset;
+                        m["total"] = libraryFiles.Length;
+                        m["tracks"] = tracks;
+                        SendTo(client, m);
+                        return true;
+                    }
+
                 case "get_tracks_info":
                     {
                         string[] urls = GetStringList(msg, "urls");
@@ -162,18 +207,25 @@ namespace MusicBeePlugin
                         int start = Math.Max(0, (int)GetNumber(msg, "start_index", 0));
                         if (urls.Length == 0 || start >= urls.Length) { ok = false; error = "missing_urls"; return true; }
 
-                        string[] rest = new string[urls.Length - start];
-                        Array.Copy(urls, start, rest, 0, rest.Length);
-
-                        if (rest.Length == 1)
+                        if (urls.Length == 1)
                         {
-                            ok = mbApiInterface.NowPlayingList_PlayNow(rest[0]);
+                            ok = mbApiInterface.NowPlayingList_PlayNow(urls[0]);
                         }
                         else
                         {
+                            // A fila fica com a lista inteira (as faixas ANTES da escolhida também, como se o álbum já viesse
+                            // tocando) e começa na escolhida: PlayNow de uma faixa que já está na fila pula para ela.
                             mbApiInterface.NowPlayingList_Clear();
-                            ok = mbApiInterface.NowPlayingList_QueueFilesLast(rest);
-                            if (ok) ok = mbApiInterface.Player_PlayNextTrack();
+                            ok = mbApiInterface.NowPlayingList_QueueFilesLast(urls);
+                            if (ok)
+                            {
+                                if (start == 0) ok = mbApiInterface.Player_PlayNextTrack();
+                                else
+                                {
+                                    ok = mbApiInterface.NowPlayingList_PlayNow(urls[start]);
+                                    Log("play_tracks: começa na " + start + "; tocando agora a de posição " + mbApiInterface.NowPlayingList_GetCurrentIndex());
+                                }
+                            }
                         }
                         return true;
                     }
@@ -246,6 +298,16 @@ namespace MusicBeePlugin
                         // (a fila é rodada: index..fim, depois 0..index-1). Sem "keep", elas saem da lista (comportamento antigo).
                         int index = (int)GetNumber(msg, "index", -1);
                         bool keep = GetBool(msg, "keep");
+
+                        // "in_place": a fila não muda, só a faixa que toca (PlayNow de uma faixa que já está na fila pula para ela)
+                        if (GetBool(msg, "in_place"))
+                        {
+                            string target = index >= 0 ? mbApiInterface.NowPlayingList_GetListFileUrl(index) : null;
+                            if (string.IsNullOrEmpty(target)) { ok = false; error = "no_such_index"; return true; }
+                            ok = mbApiInterface.NowPlayingList_PlayNow(target);
+                            Log("queue_jump (no lugar): " + index + "; tocando agora a de posição " + mbApiInterface.NowPlayingList_GetCurrentIndex());
+                            return true;
+                        }
                         List<string> rest = new List<string>();
                         for (int i = index; index >= 0 && i < index + 5000; i++)
                         {
@@ -343,6 +405,58 @@ namespace MusicBeePlugin
                         return true;
                     }
 
+                // ---------------- Playlists made and changed from the app ----------------
+                case "playlist_create":
+                    {
+                        string name = GetString(msg, "name");
+                        if (string.IsNullOrWhiteSpace(name)) { ok = false; error = "missing_name"; return true; }
+                        string url = mbApiInterface.Playlist_CreatePlaylist("", name.Trim(), GetStringList(msg, "urls") ?? new string[0]);
+                        ok = !string.IsNullOrEmpty(url);
+                        SendPlaylistChanged(client, url);
+                        return true;
+                    }
+                case "playlist_add":
+                    {
+                        string url = GetString(msg, "url");
+                        if (url == null) { ok = false; error = "missing_url"; return true; }
+                        ok = mbApiInterface.Playlist_AppendFiles(url, GetStringList(msg, "urls") ?? new string[0]);
+                        SendPlaylistChanged(client, url);
+                        return true;
+                    }
+                case "playlist_remove":
+                    {
+                        string url = GetString(msg, "url");
+                        if (url == null) { ok = false; error = "missing_url"; return true; }
+                        List<int> indices = new List<int>(GetIntList(msg, "indices") ?? new int[0]);
+                        indices.Sort();
+                        indices.Reverse();
+                        ok = true;
+                        foreach (int index in indices) ok &= mbApiInterface.Playlist_RemoveAt(url, index);
+                        SendPlaylistChanged(client, url);
+                        return true;
+                    }
+                case "playlist_rename":
+                    {
+                        // MusicBee has no rename: a new playlist with the same songs, then the old one goes
+                        string url = GetString(msg, "url");
+                        string name = GetString(msg, "name");
+                        if (url == null || string.IsNullOrWhiteSpace(name)) { ok = false; error = "missing_url"; return true; }
+                        string[] files;
+                        if (!mbApiInterface.Playlist_QueryFilesEx(url, out files) || files == null) files = new string[0];
+                        string created = mbApiInterface.Playlist_CreatePlaylist("", name.Trim(), files);
+                        ok = !string.IsNullOrEmpty(created) && mbApiInterface.Playlist_DeletePlaylist(url);
+                        SendPlaylistChanged(client, created);
+                        return true;
+                    }
+                case "playlist_delete":
+                    {
+                        string url = GetString(msg, "url");
+                        if (url == null) { ok = false; error = "missing_url"; return true; }
+                        ok = mbApiInterface.Playlist_DeletePlaylist(url);
+                        SendPlaylistChanged(client, null);
+                        return true;
+                    }
+
                 default:
                     return false;
             }
@@ -369,6 +483,23 @@ namespace MusicBeePlugin
         }
 
         /// <summary>Duração da faixa ("3:45"), vazia se o MusicBee não souber.</summary>
+        private string SafeProperty(string url, FilePropertyType property)
+        {
+            try { return mbApiInterface.Library_GetFileProperty(url, property) ?? ""; }
+            catch { return ""; }
+        }
+
+        // As datas do MusicBee vêm no formato do Windows; o app recebe ISO 8601 (UTC).
+        private static string IsoDate(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            DateTime d;
+            if (DateTime.TryParse(text, System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.AssumeLocal, out d) ||
+                DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out d))
+                return d.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            return "";
+        }
+
         private string TrackLength(string url)
         {
             try { return mbApiInterface.Library_GetFileProperty(url, FilePropertyType.Duration) ?? ""; }
@@ -498,6 +629,14 @@ namespace MusicBeePlugin
         {
             double d;
             return TryGetDouble(msg, key, out d) ? d : fallback;
+        }
+
+        private void SendPlaylistChanged(ClientConnection client, string url)
+        {
+            Dictionary<string, object> m = new Dictionary<string, object>();
+            m["type"] = "playlist_changed";
+            m["url"] = url;
+            SendTo(client, m);
         }
 
         private static string[] GetStringList(Dictionary<string, object> msg, string key)

@@ -63,7 +63,7 @@ public static class CrashLog
             MessageBox.Show(
                 "Ocorreu um erro inesperado, mas o programa continua aberto.\n\n" + exception.GetType().Name + ": " + exception.Message +
                 "\n\nOs detalhes foram gravados em:\n" + Path_ + "\n\nEnvie esse arquivo para o suporte.",
-                "HTPC Player", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppMode.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch
         {

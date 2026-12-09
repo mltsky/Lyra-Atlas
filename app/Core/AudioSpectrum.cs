@@ -29,6 +29,45 @@ public sealed class AudioSpectrum : IDisposable
 
     public bool Running => capture != null;
 
+    // ---- the app's own sound output (Core/Audio): its sound is fed here directly (an exclusive output never reaches
+    // Windows' mix, which the loopback capture listens to)
+    private static readonly List<AudioSpectrum> live = new();
+    private static long lastFeedTick;
+
+    /// <summary>The app's own output has played lately: its sound is used, not the loopback capture's.</summary>
+    private static bool Fed => Environment.TickCount64 - Interlocked.Read(ref lastFeedTick) < 500;
+
+    /// <summary>Sound going out of the app's own output (interleaved floats).</summary>
+    public static void Feed(float[] buffer, int offset, int count, int channels, int rate)
+    {
+        Interlocked.Exchange(ref lastFeedTick, Environment.TickCount64);
+        AudioSpectrum[] now;
+        lock (live) now = live.ToArray();
+        foreach (AudioSpectrum s in now) s.Take(buffer, offset, count, Math.Max(1, channels), rate);
+    }
+
+    private void Take(float[] buffer, int offset, int count, int channels, int rate)
+    {
+        lock (feedGate)
+        {
+            sampleRate = rate;
+            int frames = count / channels;
+            for (int f = 0; f < frames; f++)
+            {
+                float sum = 0;
+                for (int c = 0; c < channels; c++) sum += buffer[offset + f * channels + c];
+                samples[filled++] = sum / channels;
+                if (filled < FftSize) continue;
+                Analyze();
+                Array.Copy(samples, FftSize / 2, samples, 0, FftSize / 2);
+                filled = FftSize / 2;
+            }
+        }
+    }
+
+    private readonly object feedGate = new();
+    private int loopbackRate = 48000;
+
     public AudioSpectrum()
     {
         for (int i = 0; i < FftSize; i++)
@@ -44,10 +83,11 @@ public sealed class AudioSpectrum : IDisposable
         {
             capture = new WasapiLoopbackCapture();
             channels = Math.Max(1, capture.WaveFormat.Channels);
-            sampleRate = capture.WaveFormat.SampleRate;
+            sampleRate = loopbackRate = capture.WaveFormat.SampleRate;
             is16Bit = capture.WaveFormat.BitsPerSample == 16;
             capture.DataAvailable += OnData;
             capture.StartRecording();
+            lock (live) live.Add(this);
             return true;
         }
         catch
@@ -65,6 +105,7 @@ public sealed class AudioSpectrum : IDisposable
 
     public void Stop()
     {
+        lock (live) live.Remove(this);
         WasapiLoopbackCapture? c = capture;
         capture = null;
         if (c == null) return;
@@ -92,6 +133,13 @@ public sealed class AudioSpectrum : IDisposable
 
     private void OnData(object? sender, WaveInEventArgs e)
     {
+        if (Fed) return;   // (the app's own output feeds it)
+        lock (feedGate) OnLoopback(e);
+    }
+
+    private void OnLoopback(WaveInEventArgs e)
+    {
+        sampleRate = loopbackRate;
         // Normalmente o loopback do Windows é float de 32 bits (intercalado); aceita também 16 bits
         int sampleBytes = is16Bit ? 2 : 4;
         int frameBytes = sampleBytes * channels;

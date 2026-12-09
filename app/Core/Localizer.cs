@@ -30,6 +30,8 @@ public sealed class Localizer
         }
     }
 
+    public bool Has(string key) => current.ContainsKey(key) || fallback.ContainsKey(key);
+
     /// <summary>Só rótulos curtos (não frases, avisos nem textos de ajuda).</summary>
     private static string CapitalizeLabel(string key, string text)
     {

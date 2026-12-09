@@ -12,6 +12,11 @@ public enum InputAction
     GoNowPlaying, GoLibrary, GoPlaylists, GoQueue, GoSettings,
     QueueAdd, RemoveItem,
     Options, PlayNext, OpenMainMenu, ToggleBan, TrackOptions, Search, MiniPlayer, ToggleFavoriteAlbum,
+    GoVideos,   // the Videos page (on an artist's page: that artist's videos)
+    DesktopMode,        // the desktop mode (the window for the mouse); from it, back to the TV mode
+    TvMode,             // the TV mode (from the desktop mode or the mini player)
+    SearchLyricsToggle, // in a search field: search the music ↔ the lyrics
+    ScanLibrary,        // the desktop mode: look for new music in the library's folders
 }
 
 /// <summary>
@@ -61,6 +66,10 @@ public sealed class InputMap
         [InputAction.Search] = new[] { "Ctrl+F", "F7" },
         [InputAction.MiniPlayer] = new[] { "F10" },
         [InputAction.ToggleFavoriteAlbum] = new[] { "Shift+F" },
+        [InputAction.GoVideos] = new[] { "F8" },
+        [InputAction.DesktopMode] = new[] { "F12" },
+        [InputAction.SearchLyricsToggle] = new[] { "Ctrl+L" },
+        [InputAction.ScanLibrary] = new[] { "F5" },   // (F5 is the queue in the TV mode; this one is the desktop mode's)
     };
 
     private static readonly Dictionary<InputAction, string[]> DefaultPads = new()

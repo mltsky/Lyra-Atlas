@@ -98,7 +98,7 @@ public sealed class MiniBioPage : MiniPage
         try
         {
             string language = Host.Config.Language == "auto" ? Host.Loc.Language : Host.Config.Language;
-            ArtistData? data = await Host.Artists.GetAsync(artist, language, Host.Config.AudioDbKey);
+            ArtistData? data = await Host.Artists.GetAsync(ArtistService.BioName(artist), language, Host.Config.AudioDbKey);
             if (mine != version) return;
 
             body.Text = string.IsNullOrWhiteSpace(data?.Bio) ? Host.Loc["bio.none"] : data!.Bio!;

@@ -27,7 +27,7 @@ public partial class MainWindow
         {
             if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
             e.Handled = true;
-            InstallAddons(paths);
+            DropFiles(paths);   // (music to the new-music folder, add-ons installed)
         };
     }
 
@@ -84,17 +84,22 @@ public partial class MainWindow
                 Activate = ToggleBanCurrent,
             },
             new PopupItem { Label = loc["library.album_favorite"], Activate = ToggleFavoriteAlbumPlaying },
+            new PopupItem { Label = loc["eq.title"], Value = () => (config.EqEnabled ? loc["value.on"] : loc["value.off"]) + "  ›", IsGroup = true, Activate = () => Dispatcher.BeginInvoke(new Action(OpenEqualizerMenu)) },
         };
+        if (VideoBehindItem() is PopupItem behind) items.Insert(0, behind);   // (a music video playing behind: back to it)
 
         PluginContext context = new()
         {
             Place = "nowplaying", Title = track.Title, Artist = track.Artist, AlbumArtist = track.AlbumArtist,
-            Album = track.Album, Year = track.Year, Genre = track.Genre, Path = track.Url,
+            Album = track.Album, Year = track.Year, Genre = track.Genre, Path = track.Url, Seconds = state.DurationMs / 1000,
         };
+        // the music video (built in: also without the YouTube plugin)
+        if (((Screens.IScreenHost)this).MusicVideoItem(context) is PopupItem watch) items.Add(watch);
         items.AddRange(PluginItems(context));
         if (AlbumLookup(track) is AlbumInfo album) items.AddRange(PluginItems(PluginContext.FromAlbum(album)));
         string artist = TrackArtistName(track);
         if (!string.IsNullOrWhiteSpace(artist)) items.AddRange(PluginItems(PluginContext.FromArtist(artist)));
+        items.AddRange(LinkedVideoItems(track));   // the linked music video / live show / DVD: last
 
         menuPopup.Show(track.Title, items);
     }
@@ -427,5 +432,12 @@ public partial class MainWindow
         {
             CrashLog.Write("abrir pasta de add-ons", ex);
         }
+    }
+
+    PopupItem? Screens.IScreenHost.MusicVideoItem(PluginContext song)
+    {
+        if (AppMode.Movies || !WebView2Available()) return null;
+        if (PluginService.ActionsFor(song).Any(x => x.Action.Type.Equals("video", StringComparison.OrdinalIgnoreCase) && x.Plugin.Enabled)) return null;
+        return new PopupItem { Label = loc["video.watch"], Activate = () => _ = StartYoutubeAsync(song) };
     }
 }

@@ -6,12 +6,12 @@ using System.Text;
 namespace HtpcPlayer.Core;
 
 /// <summary>
-/// Uma única janela do player por vez. Abrir o programa de novo (ex.: <c>HtpcPlayer.exe --toggle-mini</c>, de um atalho, do Game Bar ou de um script)
+/// Uma única janela do player por vez. Abrir o programa de novo (ex.: <c>Lyra.exe --toggle-mini</c>, de um atalho, do Game Bar ou de um script)
 /// entrega os argumentos ao que já está aberto, por um canal local (named pipe), e termina.
 /// </summary>
 public static class SingleInstance
 {
-    private const string PipeName = "HtpcPlayer.Commands";
+    private static string PipeName => AppMode.Id + ".Commands";
     private const char Separator = '\u001f';   // separa os argumentos na mensagem (um argumento pode ter espaços)
 
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);

@@ -16,8 +16,9 @@ public partial class MainWindow
         if (appClosing) return;
         if (tray == null)
         {
-            tray = new TrayIcon(loc["menu.title"]);
-            tray.Clicked += () => Dispatcher.BeginInvoke(new Action(ShowMain));
+            tray = new TrayIcon(AppMode.Movies ? AppMode.Name : loc["menu.title"]);
+            // a click: the mode used last (the desktop window, or the TV window)
+            tray.Clicked += () => Dispatcher.BeginInvoke(new Action(() => { if (preferDesktop) ShowDesktop(); else ShowMain(); }));
             tray.RightClicked += () => Dispatcher.BeginInvoke(new Action(ShowTrayMenu));
         }
         tray.Show();
@@ -56,6 +57,7 @@ public partial class MainWindow
 
         menu.Items.Add(Item(loc["tray.open_main"], ShowMain));
         menu.Items.Add(Item(loc["tray.open_mini"], () => ShowMini()));
+        menu.Items.Add(Item(loc["tray.open_desktop"], ShowDesktop));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(loc["menu.exit"], () => ((IScreenHost)this).ExitApp()));
 

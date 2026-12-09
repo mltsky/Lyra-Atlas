@@ -6,3 +6,4 @@ artifacts/
 # MusicBee's own plugin API file: downloaded by build.ps1, not redistributed here
 plugin/MusicBeeInterface.cs
 build-app.log
+build-movies.log

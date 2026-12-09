@@ -17,12 +17,28 @@ public partial class App : Application
     /// </summary>
     protected override void OnStartup(StartupEventArgs e)
     {
-        instanceMutex = new Mutex(true, "HtpcPlayer.SingleInstance", out bool first);
-        if (!first && SingleInstance.Send(e.Args))
+        // opened again by the app itself (after "Restore a backup"): first the old one closes
+        foreach (string arg in e.Args)
+            if (arg.StartsWith("--wait-pid=", StringComparison.OrdinalIgnoreCase) && int.TryParse(arg[11..], out int pid))
+            {
+                try { using System.Diagnostics.Process old = System.Diagnostics.Process.GetProcessById(pid); old.WaitForExit(30000); }
+                catch { /* already closed */ }
+            }
+        instanceMutex = new Mutex(true, AppMode.Id + ".SingleInstance", out bool first);
+        if (!first)
         {
-            Shutdown(0);
-            return;
+            // (Explorer opening several songs starts one Lyra per song, all at once: the first is still starting and not
+            // listening yet, so the others keep trying a while before giving up)
+            bool sent = false;
+            for (int attempt = 0; attempt < 10 && !sent; attempt++) sent = SingleInstance.Send(e.Args, 1500);
+            if (sent)
+            {
+                Shutdown(0);
+                return;
+            }
         }
+        // a restore asked for: done now, before the settings and the library are read
+        if (!AppMode.Movies) LibraryBackup.ApplyPending();
         base.OnStartup(e);
     }
 

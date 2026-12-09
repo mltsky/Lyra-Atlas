@@ -225,7 +225,7 @@ public partial class MainWindow
     private string? holdSource;
     private bool holdFired;
 
-    private bool CanHoldLyrics() => page == ScreenId.NowPlaying && !videoOpen && !ratePopupOpen && !menuPopup.IsOpen && !imagePicker.IsOpen && !queuePanelOpen && !InfoOpen && capture == null;
+    private bool CanHoldLyrics() => page == ScreenId.NowPlaying && !VideoInFront && !ratePopupOpen && !menuPopup.IsOpen && !imagePicker.IsOpen && !queuePanelOpen && !InfoOpen && capture == null;
 
     // ---- segurar o botão de favoritar: bane a faixa selecionada (ou a que toca)
     private readonly DispatcherTimer favHoldTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
@@ -234,7 +234,7 @@ public partial class MainWindow
 
     private bool CanHoldFavorite()
     {
-        if (!config.FavoriteHoldBans || capture != null || videoOpen || textEntry.IsOpen || menuPopup.IsOpen || imagePicker.IsOpen || ratePopupOpen || bioOpen || InfoOpen) return false;
+        if (!config.FavoriteHoldBans || capture != null || VideoInFront || textEntry.IsOpen || menuPopup.IsOpen || imagePicker.IsOpen || ratePopupOpen || bioOpen || InfoOpen) return false;
         if (MiniFocused) return miniWindow != null && !miniWindow.Panel.Entry.IsOpen && !miniWindow.Panel.Popup.IsOpen;
         return true;
     }
@@ -336,11 +336,36 @@ public partial class MainWindow
             items.Add(new PopupItem { Label = loc["sync.menu_edit"], Activate = () => ((IScreenHost)this).EditSyncedLyrics() });
             items.Add(new PopupItem { Label = loc["sync.menu_resync"], Activate = () => ((IScreenHost)this).ResyncLyrics() });
         }
+        // lyrics from the internet, and sharing these (Music Player's own engine)
+        if (!AppMode.Movies && client.IsLocal && state.Track?.Url is string trackUrl && trackUrl.Length > 0)
+        {
+            items.Add(new PopupItem
+            {
+                Label = loc["lyr.find_one"],
+                Activate = () =>
+                {
+                    ShowToast(loc["lyr.searching"]);
+                    client.Send(new { cmd = "lyrics_search", url = trackUrl });
+                },
+            });
+            if (lyrics is { Lines.Count: > 0 })
+                items.Add(new PopupItem { Label = loc["lyr.share"], Activate = () => AskShareLyrics(trackUrl) });
+        }
         return items;
     }
 
     private List<PopupItem> LyricsOptionItemsCore() => new()
     {
+        // romanized lyrics: off → under each line → only them (← →), and keeping them (A)
+        new PopupItem
+        {
+            Label = loc["settings.romanize_lyrics"],
+            Value = RomanLyricsValue,
+            KeepOpen = true,
+            Change = d => { CycleRomanLyrics(d); config.Save(); },
+            Activate = () => Dispatcher.BeginInvoke(new Action(RomanLyricsSaveMenu)),
+            Detail = loc["roman.lyrics_menu_help"],
+        },
         new PopupItem
         {
             Label = loc["settings.lyrics_style"],
@@ -422,11 +447,58 @@ public partial class MainWindow
     private void Dispatch(InputAction action)
     {
         if (capture != null) return;
+        if (BookletTakes(action)) return;   // (a booklet open over everything)
+        if (WhatsNewTakes(action)) return;   // ("What's new" over everything)
 
-        // Mini player: o mesmo atalho abre e fecha; com o foco nele, teclado e controle vão para o painel
+        // Filme / DVD tocando (VLC): é modal; só a tela cheia continua funcionando
+        if (moviePlayer is { IsOpen: true, InBackground: false })
+        {
+            if (action == InputAction.ToggleWindowMode) SetFullscreen(!isFullscreen);
+            else if (action == InputAction.DesktopMode) ShowDesktop();   // (the video goes on in the desktop mode's Videos tab)
+            else HandleMovieAction(action);
+            return;
+        }
+
+        // a video playing in the background: play/pause (and the media keys' volume) are the video's.
+        // (LB/RB stay with the screens: tabs, songs.)
+        if (VideoInBackground && !MiniVisible
+            && action is (InputAction.PlayPause or InputAction.VolumeUp or InputAction.VolumeDown or InputAction.ToggleMute)
+            && VideoPlayerAction(action))
+            return;
+
+        // Media Center: sem MusicBee, os atalhos das telas de música não fazem nada
+        if (AppMode.Movies && (action is InputAction.MiniPlayer or InputAction.GoLibrary or InputAction.GoPlaylists or InputAction.GoQueue
+            || (action == InputAction.Search && page != ScreenId.Videos)))
+            return;
+
+        // the modes' shortcuts (Settings › Controls; the desktop mode's settings › Keys)
+        if (action == InputAction.DesktopMode)
+        {
+            ShowDesktop();
+            return;
+        }
+        // (each mode's shortcut goes to that mode only: pressed in it again, nothing happens; no going back and forth)
+        if (action == InputAction.TvMode)
+        {
+            if (MiniFocused || (MiniVisible && !IsVisible))
+            {
+                // a video in the mini mode: to the TV mode's video player (setting), else the TV mode's main menu
+                bool video = config.MiniVideoToTv && moviePlayer is { IsOpen: true, InBackground: true };
+                ((IScreenHost)this).OpenMainFromMini();
+                if (video)
+                {
+                    moviePlayer.BringBack();
+                    RefreshHints();
+                }
+                else Navigate(ScreenId.Menu);
+            }
+            return;
+        }
+
+        // Mini player: opens it (pressed in it, nothing: closing it is the TV or desktop shortcut's, or its own button)
         if (action == InputAction.MiniPlayer)
         {
-            ToggleMini();
+            if (!MiniVisible || miniClosing) ShowMini(focus: true);
             return;
         }
 
@@ -443,7 +515,7 @@ public partial class MainWindow
         }
 
         // Vídeo aberto (plugin): é modal
-        if (videoOpen)
+        if (VideoInFront)
         {
             HandleVideoAction(action);
             return;
@@ -483,14 +555,20 @@ public partial class MainWindow
         {
             case InputAction.Menu: ToggleSettings(); return;
             case InputAction.OpenMainMenu: ToggleMenu(); return;
-            case InputAction.GoNowPlaying: Navigate(ScreenId.NowPlaying); return;
+            case InputAction.GoNowPlaying: Navigate(HomeScreen); return;
             case InputAction.GoLibrary: Navigate(ScreenId.Library); return;
             case InputAction.GoPlaylists:
                 Navigate(ScreenId.Library);
-                libraryScreen.ShowTab(3);   // as playlists agora são uma aba da biblioteca
+                libraryScreen.ShowPlaylists();   // as playlists agora são uma aba da biblioteca (da categoria Moderna)
                 return;
             case InputAction.GoQueue: Navigate(ScreenId.Queue); return;
             case InputAction.GoSettings: Navigate(ScreenId.Settings); return;
+            case InputAction.GoVideos:
+                // on an artist's page: that artist's videos; anywhere else: the Videos page
+                if (page == ScreenId.Library && libraryScreen.ArtistOnPage is string pageArtist && ((IScreenHost)this).ArtistVideoCount(pageArtist) > 0)
+                    ((IScreenHost)this).OpenArtistVideos(pageArtist);
+                else Navigate(ScreenId.Videos);
+                return;
         }
 
         switch (page)
@@ -628,6 +706,12 @@ public partial class MainWindow
 
     private void ActivateButton(int index)
     {
+        // a video playing in the background: the video button opens it again
+        if (VideoInBackground && index == 7)
+        {
+            ShowVideoFull();
+            return;
+        }
         switch (index)
         {
             case 0:
@@ -853,11 +937,13 @@ public partial class MainWindow
     {
         HintBar.Children.Clear();
         HintBar.Visibility = config.ShowHints ? Visibility.Visible : Visibility.Collapsed;
+        // once the guides are in place: smaller when they don't fit the screen
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(FitHintBar));
         if (!config.ShowHints) return;
 
         if (capture is InputAction waiting)
         {
-            HintText(loc.Format("controls.press", loc["action." + waiting]));
+            HintText(loc.Format("controls.press", ActionLabel(waiting)));
             return;
         }
 
@@ -879,6 +965,8 @@ public partial class MainWindow
             case ScreenId.Settings:
                 HintNav("hint.move");
                 HintAction(InputAction.Accept, inOptions ? "hint.apply" : "hint.open");
+                HintAction(InputAction.Search, "hint.search");
+                if (SettingsStyle == "cards" && CardTabs().Count > 1) HintAction(InputAction.PrevTrack, "hint.settings_pages");   // LB / RB: the submenus as tabs
                 HintAction(InputAction.Back, "hint.back");
                 break;
             case ScreenId.Controls:
@@ -1054,7 +1142,7 @@ public partial class MainWindow
 
     private void CycleBackground(int delta)
     {
-        string?[] options = { null, "blur", "artist", "colors", "solid" };
+        string?[] options = AppMode.Movies ? new string?[] { null, "blur", "colors", "solid" } : new string?[] { null, "blur", "artist", "colors", "solid" };
         int current = Array.IndexOf(options, config.BackgroundMode);
         config.BackgroundMode = options[Wrap(Math.Max(current, 0), options.Length, delta)];
         ApplyBackground();
@@ -1087,13 +1175,26 @@ public partial class MainWindow
     private readonly List<BindingRow> bindingRows = new();
     private int bindingIndex;
 
+    /// <summary>Media Center: shortcuts of the music screens (no use there), left out of the controls page.</summary>
+    private static readonly HashSet<InputAction> MusicOnlyActions = new()
+    {
+        InputAction.DesktopMode, InputAction.SearchLyricsToggle, InputAction.ScanLibrary,
+        InputAction.MiniPlayer, InputAction.GoLibrary, InputAction.GoPlaylists, InputAction.GoQueue, InputAction.ToggleFavoriteAlbum,
+        InputAction.ToggleBan, InputAction.RateTrack, InputAction.QueueAdd, InputAction.PlayNext, InputAction.RemoveItem,
+    };
+
+    /// <summary>An action's name; Media Center names some for videos ("Video options" instead of "Track options").</summary>
+    private string ActionLabel(InputAction action) =>
+        AppMode.Movies && loc.Has("action.m." + action) ? loc["action.m." + action] : loc["action." + action];
+
     private void BuildControlsPage()
     {
         bindingRows.Clear();
         ControlsList.Children.Clear();
 
         foreach (InputAction action in Enum.GetValues<InputAction>())
-            AddBindingRow(new BindingRow { Action = action });
+            if (!(AppMode.Movies && MusicOnlyActions.Contains(action)))
+                AddBindingRow(new BindingRow { Action = action });
         AddBindingRow(new BindingRow { Action = null });
 
         RefreshControlsPage();
@@ -1152,7 +1253,7 @@ public partial class MainWindow
 
             if (row.Action is InputAction action)
             {
-                row.Label.Text = loc["action." + action];
+                row.Label.Text = ActionLabel(action);
                 foreach (string key in input.KeysOf(action))
                 {
                     FrameworkElement glyph = ButtonGlyph.ForKey(key, GlyphSize(24));

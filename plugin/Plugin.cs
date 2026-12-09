@@ -229,7 +229,7 @@ namespace MusicBeePlugin
                 info["host"] = "127.0.0.1";
                 info["port"] = settings.Port;
                 info["token"] = settings.Token;
-                info["plugin_version"] = "1.0.0";
+                info["plugin_version"] = "2.36.0";
                 info["log_dir"] = dataDir;
                 info["written_at"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
 
@@ -397,7 +397,7 @@ namespace MusicBeePlugin
             Dictionary<string, object> m = new Dictionary<string, object>();
             m["type"] = "hello";
             m["protocol"] = ProtocolVersion;
-            m["plugin_version"] = "1.0.0";
+            m["plugin_version"] = "2.36.0";
             m["musicbee_api_revision"] = mbApiInterface.ApiRevision;
             m["musicbee_interface_version"] = mbApiInterface.InterfaceVersion;
             return m;

@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     private int loveVersion;
 
     /// <summary>Aparece em Configurações e no diagnóstico (F9): serve para conferir qual versão está rodando.</summary>
-    public const string BuildId = "1.0.0";
+    public const string BuildId = "2.36.0";
 
     private bool? titleCompact;
     private int titleVersion;
@@ -86,6 +86,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        if (AppMode.Movies)
+        {
+            Title = AppMode.Name;
+            try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/movies.ico")); } catch { /* sem ícone */ }
+        }
 
         config.TryApplyBridgeFile();
         Localizer.Capitalize = config.UiCapitalize;
@@ -93,6 +98,7 @@ public partial class MainWindow : Window
         theme = themes.Get(config.Theme);
         input = new InputMap(config);
         ApplySavedWindowState();
+        PrepareHiddenStart();
 
         client = new BridgeClient(config);
         client.MessageReceived += m => Dispatcher.InvokeAsync(() => OnMessage(m));
@@ -120,25 +126,32 @@ public partial class MainWindow : Window
         VolumeTrackHost.MouseLeftButtonDown += OnVolumeClick;
 
         Loaded += OnLoaded;
+        HangWatch.Start(Dispatcher);   // a frozen screen leaves a note in crash.log (and resources every 30 min in trace.log)
         Closing += (_, _) =>
         {
             appClosing = true;
             miniHotkey.Dispose();
             tray?.Dispose();
             miniWindow?.Close();
+            SaveDesktopOnExit();   // (before the window state: it is saved with it)
             SaveWindowState();
+            config.Save();
             QuitMusicBeeIfWanted();
         };
         Closed += (_, _) =>
         {
             spectrum?.Dispose();
             romanizer.Flush();
+            translator.Flush();
             sound.Dispose();
             focusGuard.Stop();
             CompositionTarget.Rendering -= OnRendering;
             tick.Stop();
             gamepad.Stop();
             input.SaveTo(config);
+            StopMediaSession();
+            StopRemoteApi();
+            StopPhoneRemote();
             client.Dispose();
             config.Save();
         };
@@ -146,13 +159,19 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        AddTaskbarButtons(this);
         CrashLog.Mark("janela carregada");
         InitScreens();
         AttachEdgeFades();
         InitRomanization();
+        InitMemoryTrim();
+        Controls.MiniLyricsView.Scale = config.MiniLyricsScale;
+        library.SetCategory(config.LibraryCategory);
+        HtpcPlayer.Screens.SelectionMark.Motion = config.SelectionMotion;   // the selections' motion, for the whole app   // the library opens on the category shown last
         InitMouse();
         InitAddons();
         InitVideo();
+        InitMovies();
 
         // Com o mouse: clicar no nome do artista abre/fecha a biografia; clicar na tela "Tocando agora" com ela aberta fecha.
         ArtistText.Cursor = Cursors.Hand;
@@ -172,24 +191,41 @@ public partial class MainWindow : Window
         RefreshAll();
         ApplyStartScreen();
         ApplySpectrum();
-        StartSplash();
+        if (startHidden) SplashLayer.Visibility = Visibility.Collapsed;   // hidden in the tray: no splash screen
+        else StartSplash();
         // ao abrir, a janela vem para a frente (sem precisar de alt+tab); de novo logo depois, caso algo roube o foco
-        Dispatcher.BeginInvoke(new Action(() => { if (!MiniVisible && WindowState != WindowState.Minimized) ForceForeground(); }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        Task.Delay(700).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => { if (!IsActive && WindowState != WindowState.Minimized && !MiniVisible) ForceForeground(); })));
-        if (config.SoundStartup) sound.Play(UiSound.Startup);
+        Dispatcher.BeginInvoke(new Action(() => { if (!startHidden && !MiniVisible && WindowState != WindowState.Minimized) ForceForeground(); }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Task.Delay(700).ContinueWith(_ => Dispatcher.BeginInvoke(new Action(() => { if (!startHidden && !IsActive && WindowState != WindowState.Minimized && !MiniVisible) ForceForeground(); })));
+        if (config.SoundStartup && !startHidden) sound.Play(UiSound.Startup);
 
-        client.Start();
+        if (!AppMode.Movies) client.Start();   // o Media Center não usa o MusicBee
+        InitMediaSession();                      // what is playing, shared with Windows and other apps
+        InitRemoteApi();                         // the control API for other apps (Game Bar widgets, scripts...)
+        InitPhoneRemote();                       // the phone remote on the home network (off until turned on)
         gamepad.Mode = config.ControllerMode;
         gamepad.WindowActive = IsActive;
         gamepad.Start();
         tick.Tick += (_, _) => OnTick();
         tick.Start();
-        CompositionTarget.Rendering += OnRendering;
+        // (the progress bar's smooth frame only while the window is seen: a hidden window keeps nothing ticking)
+        IsVisibleChanged += (_, _) =>
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            if (IsVisible) CompositionTarget.Rendering += OnRendering;
+        };
+        if (IsVisible) CompositionTarget.Rendering += OnRendering;
 
-        if (config.Fullscreen) { config.Fullscreen = false; SetFullscreen(true); }
+        if (config.Fullscreen)
+        {
+            if (startHidden) pendingFullscreen = true;   // when the window is first shown
+            else { config.Fullscreen = false; SetFullscreen(true); }
+        }
+        if (startHidden) Dispatcher.BeginInvoke(new Action(FinishHiddenStart), System.Windows.Threading.DispatcherPriority.Loaded);
         Focus();
         InitMini();
-        _ = StartupAsync();
+        if (!AppMode.Movies) _ = StartupAsync();
+        ScheduleStandaloneSetup();
+        ScheduleAutoBackups();
     }
 
     // ================================================================ MusicBee
@@ -197,6 +233,7 @@ public partial class MainWindow : Window
     private async Task StartupAsync()
     {
         await Task.Delay(500); // deixa a janela terminar de aparecer
+        if (client.WantsLocal) return;   // standalone: the app plays by itself (MusicBee is only opened to import its library)
         if (!config.LaunchMusicBee || MusicBeeLauncher.IsRunning()) return;
 
         string? exe = MusicBeeLauncher.FindExecutable(config.MusicBeePath);
@@ -245,6 +282,68 @@ public partial class MainWindow : Window
     }
 
     // ================================================================ estado da janela
+
+    // ---- opening hidden in the tray (--tray, or Settings › General › Start hidden in the tray): the window is made off screen
+    //      (it has to load: everything starts with it), then hidden, with the tray icon to bring it back. No splash screen.
+    private bool startHidden;
+    private bool pendingFullscreen;
+    private Rect hiddenRestore;
+    private WindowState hiddenRestoreState;
+
+    private static readonly string[] HiddenArgs = { "--tray", "--hidden", "--minimized", "--start-hidden", "--hide", "--hide-main" };
+
+    private void PrepareHiddenStart()
+    {
+        string[] args = Environment.GetCommandLineArgs().Skip(1).Select(a => a.Trim().ToLowerInvariant()).ToArray();
+        bool asked = args.Any(a => HiddenArgs.Contains(a));
+        bool shown = args.Any(a => a is "--show" or "--show-main" or "--main" or "--main-here" or "--bring-main" or "--mini" or "--show-mini" or "--mini-here" or "--bring-mini" or "--mini-only" or "--toggle-mini" || a.StartsWith("--search"));
+        startHidden = (asked || config.StartInTray) && !args.Any(a => a is "--show" or "--show-main" or "--main" or "--main-here" or "--bring-main");
+        // opening in the desktop mode (asked, or the setting): the TV window stays hidden, no splash screen
+        bool desktopAsked = args.Any(a => (a.StartsWith("--desktop") && !a.StartsWith("--desktop-look")) || a == "--show-desktop");
+        bool desktopSetting = args.Length == 0 && (config.DesktopStart switch { "always" => true, "never" => false, _ => config.DesktopOnStart });
+        if ((desktopAsked || desktopSetting) && config.DesktopSkipSplash && !args.Any(a => a is "--show" or "--show-main" or "--main" or "--main-here" or "--bring-main"))
+        {
+            startHidden = true;
+            shown = false;
+            asked = true;
+            if (config.DesktopSmallSplash) ShowDesktopSplash();
+        }
+        if (!startHidden) return;
+        if (shown && !asked) { startHidden = false; return; }   // the setting, but a mini player asked for: as before
+        Rect work = SystemParameters.WorkArea;
+        double left = double.IsNaN(Left) ? work.Left + (work.Width - Width) / 2 : Left;
+        double top = double.IsNaN(Top) ? work.Top + (work.Height - Height) / 2 : Top;
+        hiddenRestore = new Rect(left, top, Width, Height);
+        hiddenRestoreState = WindowState;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        WindowState = WindowState.Normal;
+        Left = -32000;
+        Top = -32000;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        CrashLog.Mark("abrindo escondido na bandeja");
+    }
+
+    private void FinishHiddenStart()
+    {
+        Hide();
+        Left = hiddenRestore.Left;
+        Top = hiddenRestore.Top;
+        WindowState = hiddenRestoreState;
+        ShowInTaskbar = true;
+        ShowActivated = true;
+        EnsureTray();
+        startHidden = false;
+    }
+
+    /// <summary>The window comes out of the tray for the first time: what waited for it (full screen).</summary>
+    private void AfterShownFromTray()
+    {
+        if (!pendingFullscreen) return;
+        pendingFullscreen = false;
+        config.Fullscreen = false;
+        SetFullscreen(true);
+    }
 
     private void ApplySavedWindowState()
     {
@@ -509,6 +608,8 @@ public partial class MainWindow : Window
             view.Start();
             sparkleShown = view;
         }
+        ApplyMiniSparkles();
+        desktopWindow?.ApplyEffects();
 
         if (fx.ShimmerTitle)
         {
@@ -520,6 +621,16 @@ public partial class MainWindow : Window
         {
             Shimmer.Remove(TitleText);
         }
+    }
+
+    /// <summary>The mini player's particles: the same as the main window's, when Mini player › Particles is on.</summary>
+    private void ApplyMiniSparkles()
+    {
+        if (miniWindow == null) return;
+        EffectsDef fx = T.Effects;
+        bool on = config.MiniParticles && (config.Sparkles ?? fx.Sparkles);
+        miniWindow.SetSparkles(on, fx.SparkleCount, SparkleColor(fx), fx.SparkleSize, fx.SparkleSpeed, fx.SparkleOpacity,
+            config.SparkleStyle ?? fx.SparkleStyle, fx.SparkleLayer.Equals("back", StringComparison.OrdinalIgnoreCase));
     }
 
     private Color SparkleColor(EffectsDef fx) => fx.SparkleColor.ToLowerInvariant() switch
@@ -599,7 +710,7 @@ public partial class MainWindow : Window
         buttonHosts.Clear();
 
         List<string> kinds = new() { "lyrics", "shuffle", "prev", "play", "next", "repeat", "favorite_off" };
-        if (config.NowPlayingVideoButton && AnyVideoAction()) kinds.Add("video");
+        if (VideoInBackground || (config.NowPlayingVideoButton && AnyVideoAction())) kinds.Add("video");   // the background video: full screen
         for (int i = 0; i < kinds.Count; i++)
         {
             int index = i;
@@ -718,14 +829,15 @@ public partial class MainWindow : Window
 
     private void UpdateAccent()
     {
+        ImageStats? shownStats = videoStats ?? stats;   // a video open: its poster's colors
         Color fallback = Col(T.Colors.FallbackAccent);
-        if (stats == null)
+        if (shownStats == null)
             accent = fallback;
         else if (config.AccentFromAlbum)
-            accent = ColorTools.Pastel(stats.Accent);   // a cor da capa, só que mais suave e clara (pastel), em qualquer tema
+            accent = ColorTools.Pastel(shownStats.Accent);   // a cor da capa, só que mais suave e clara (pastel), em qualquer tema
         else
             accent = T.Colors.Accent.Equals("auto", StringComparison.OrdinalIgnoreCase)
-                ? stats.Accent
+                ? shownStats.Accent
                 : ThemeService.ParseColor(T.Colors.Accent, fallback);
 
         AnimateColor(accentBrush, accent, 400);
@@ -742,7 +854,7 @@ public partial class MainWindow : Window
         string mode = BackgroundMode();
         bool artistMode = mode == "artist";
         bool imageMode = mode == "blur" || artistMode;
-        double luminance = stats?.Luminance ?? 0.5;
+        double luminance = ThemeStats?.Luminance ?? 0.5;
         double dim;
 
         BgImage.Visibility = imageMode ? Visibility.Visible : Visibility.Collapsed;
@@ -779,7 +891,7 @@ public partial class MainWindow : Window
         }
         else if (mode == "colors")
         {
-            if (stats != null) BgColors.SetBrush(ColorsBrush(stats.Palette, b.ColorsDarken));
+            if (ThemeStats is ImageStats shown) BgColors.SetBrush(ColorsBrush(shown.Palette, b.ColorsDarken));
             else BgColors.SetBrush(Solid(b.SolidColor));
             dim = b.ColorsDim;
         }
@@ -796,14 +908,14 @@ public partial class MainWindow : Window
     /// <summary>Refaz o desfoque (em segundo plano) quando a intensidade muda; a imagem pronta só é trocada no fim.</summary>
     private async void RebuildBlur()
     {
-        if (blurSource == null) return;
+        if (ThemeBlur == null) return;
 
         int radius = config.BlurRadius ?? T.Background.BlurRadius;
         if (radius == blurBuiltRadius) return;
         blurBuiltRadius = radius;
 
         int version = ++blurVersion;
-        BlurSource source = blurSource;
+        BlurSource source = ThemeBlur;
         try
         {
             ImageSource blurred = await Task.Run(() => ImageTools.Blur(source, radius));
@@ -815,17 +927,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private static LinearGradientBrush ColorsBrush(Color[] palette, double darken)
-    {
-        return new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new GradientStop(ImageTools.Darken(palette[0], darken), 0.0),
-                new GradientStop(ImageTools.Darken(palette[1], darken * 0.9), 0.55),
-                new GradientStop(ImageTools.Darken(palette[2], darken * 0.7), 1.0),
-            },
-            new Point(0, 0), new Point(1, 1));
-    }
+    // (the "Album colors" background: soft glows of the cover's colors, or the straight gradient — Settings › Appearance)
+    private static Brush ColorsBrush(Color[] palette, double darken) => ColorScape.Make(palette, darken);
 
     private void ConfigureLyrics()
     {
@@ -914,13 +1017,16 @@ public partial class MainWindow : Window
         connected = isConnected;
         WatchPluginHello(isConnected);
         if (isConnected) library.ConnectionEstablished();
+        // the library starts loading as soon as there's something to load it from (not when a screen first wants it)
+        if (isConnected && !AppMode.Movies) library.EnsureLoaded(client);
+        if (isConnected && client.IsLocal && config.EqEnabled) SendEq();   // (the app's own player starts without it)
         else library.ConnectionLost();
         UpdateStatus();
     }
 
     private void UpdateStatus()
     {
-        if (connected) { StatusText.Text = ""; return; }
+        if (connected || AppMode.Movies) { StatusText.Text = ""; return; }   // Media Center has no MusicBee to wait for
 
         if (config.Invalid) StatusText.Text = loc.Format("status.config_error", AppConfig.ConfigPath);
         else if (string.IsNullOrEmpty(config.Token)) StatusText.Text = loc["status.waiting"];
@@ -929,23 +1035,34 @@ public partial class MainWindow : Window
 
     private void OnMessage(JsonElement m)
     {
+        PhoneReplyArrived(m);   // an answer a phone remote waits for (MainWindow.PhoneRemote.cs)
         switch (m.Str("type"))
         {
             case "state":
                 {
+                    System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
                     string? previousUrl = state.Track?.Url;
+                    TrackInfo? previousTrack = state.Track;
+                    bool wasPlaying = state.IsPlaying;
                     double keepVolume = state.Volume;
                     state.ApplyState(m);
+                    if (!wasPlaying && state.IsPlaying) OnMusicStarted();   // music and a video never play together
+                    UpdateMediaSession();
+                    RefreshTaskbarButtons();
+                    PushRemoteState(force: false);
                     if (volumeTimer.IsEnabled) state.Volume = keepVolume;   // não deixa o estado do servidor brigar com a rampa
                     bool trackChanged = state.Track?.Url != previousUrl;
                     if (trackChanged) OnTrackChanged();
-                    RefreshTrackText();
+                    // (the song's texts only when the song or its details changed: every state message — a pause, the
+                    // volume, the position — redid them, several times a second while songs were being picked)
+                    if (trackChanged || !Equals(previousTrack, state.Track)) RefreshTrackText();
                     RefreshControls();
                     RefreshProgress();
                     RefreshVolume();
                     RefreshStars();
                     if (ratePopupOpen) RefreshRatePopup();
                     AfterState(trackChanged);
+                    if (took.ElapsedMilliseconds > 120) CrashLog.Mark($"slow: state message took {took.ElapsedMilliseconds} ms (song changed: {trackChanged})");
                     break;
                 }
             case "position":
@@ -954,6 +1071,8 @@ public partial class MainWindow : Window
                 break;
             case "artwork":
                 _ = SetArtworkAsync(m.Str("data"));
+                OnArtworkForSession(m.Str("data"));
+                OnArtworkForRemote(m.Str("data"));
                 break;
             case "lyrics":
                 OnLyrics(m);
@@ -969,6 +1088,10 @@ public partial class MainWindow : Window
                 break;
             case "playlist_tracks":
                 OnPlaylistTracksMessage(m);
+                break;
+            case "playlist_changed":
+                libraryScreen.OnPlaylistChanged(m.Str("url"));
+                desktopWindow?.OnPlaylistChanged(m.Str("url"));
                 break;
             case "queue":
                 OnQueueMessage(m);
@@ -986,7 +1109,8 @@ public partial class MainWindow : Window
                 OnPluginHello(m);
                 break;
             default:
-                OnTagMessage(m.Str("type"), m);   // edição de tags, capas e desfazer
+                if (!OnLocalMessage(m.Str("type"), m))   // only the app's own engine sends these
+                    OnTagMessage(m.Str("type"), m);   // edição de tags, capas e desfazer
                 break;
             case "event":
                 OnEventMessage(m.Str("name"));
@@ -994,6 +1118,7 @@ public partial class MainWindow : Window
             case "ack":
                 // O plugin recusou o comando (ex.: MusicBee não aceitou o repeat ou o favorito):
                 // avisa na tela e pede o estado real, desfazendo qualquer mudança otimista.
+                if (!m.Bool("ok") && ToolsAckFailed(m.Str("cmd") ?? "", m.Str("error") ?? "")) break;   // the tag tools say it their way
                 if (!m.Bool("ok") && m.Str("cmd") != "get_lyrics" && m.Str("cmd") != "get_cover")
                 {
                     ShowToast(loc.Format("toast.command_failed", m.Str("cmd") ?? "?", m.Str("error") ?? "?"));
@@ -1013,6 +1138,7 @@ public partial class MainWindow : Window
         shownRating = -1;
         LyricsPanel.SetDocument(null, loc["np.no_lyrics"]);
         RequestLyrics();
+        EqForTrack();
     }
 
     private void RequestLyrics()
@@ -1030,8 +1156,12 @@ public partial class MainWindow : Window
             candidates.Add((c.Str("source") ?? "", c.Str("text") ?? ""));
 
         lyrics = LyricsParser.ParseBest(candidates);
+        LyricsRoman.UseSong(state.Track?.Url, lyrics);   // (its saved romanization, song.romanized.lrc)
         LyricsPanel.SetDocument(lyrics, loc["np.no_lyrics"]);
+        LyricsPanel.RefreshRoman();
         RefreshControls();
+        // the phone remote shows them too (lyrics downloaded for a song that had none come this way)
+        phoneServer?.Broadcast("lyrics", JsonSerializer.Serialize(new { url = state.Track?.Url ?? "" }));
     }
 
     private async Task SetArtworkAsync(string? base64)
@@ -1075,10 +1205,12 @@ public partial class MainWindow : Window
         blurBuiltRadius = source == null ? -1 : radius;
 
         Cover.Source = full;
+        RefreshTaskbarCard();   // (the taskbar preview's card shows the new cover)
         SaveSplashCover(full);
         if (config.SplashBackground == "artist") _ = SaveSplashArtistAsync(state.Track?.Artist);
         menuScreen?.PlayingChanged();   // o cartão do menu mostra a capa nova
-        if (!ArtistFramesActive) BgImage.Source = blurred;
+        if (!ArtistFramesActive && !videoTheme) BgImage.Source = blurred;   // (a video open: its cover stays the background)
+        if (videoTheme) blurBuiltRadius = config.BlurRadius ?? T.Background.BlurRadius;   // ApplyBackground must not blur the song's over it
         UpdateAccent();
         ApplyBackground();
 
@@ -1109,7 +1241,7 @@ public partial class MainWindow : Window
 
     private void RefreshTrackText()
     {
-        TrackInfo? t = state.Track;
+        TrackInfo? t = NpTrack;
         CrashLog.Mark("faixa: " + (t?.Artist ?? "-") + " - " + (t?.Title ?? "-"));
         if (t == null)
         {
@@ -1137,7 +1269,7 @@ public partial class MainWindow : Window
         Color off = cDim;
         Color normal = cText;
 
-        playIcon.SetKind(state.IsPlaying ? "pause" : "play");
+        playIcon.SetKind(NpPlaying ? "pause" : "play");
         foreach (int i in new[] { 2, 3, 4 }) SetIconColor((UiIcon)buttonHosts[i].Child, normal);
 
         SetIconColor(shuffleIcon, state.Shuffle ? on : off);
@@ -1188,8 +1320,8 @@ public partial class MainWindow : Window
     /// <summary>Textos de tempo (10x por segundo).</summary>
     private void RefreshProgress()
     {
-        double duration = state.DurationMs;
-        double position = state.PositionMs;
+        double duration = NpDuration;
+        double position = NpPosition;
         if (duration > 0) position = Math.Min(position, duration);
 
         ElapsedText.Text = FormatTime(position);
@@ -1199,8 +1331,8 @@ public partial class MainWindow : Window
     /// <summary>Barra e bolinha do progresso, a cada quadro (60 fps), para o movimento ser contínuo.</summary>
     private void UpdateProgressVisual()
     {
-        double duration = state.DurationMs;
-        double ratio = duration > 0 ? Math.Clamp(state.PositionMs / duration, 0, 1) : 0;
+        double duration = NpDuration;
+        double ratio = duration > 0 ? Math.Clamp(NpPosition / duration, 0, 1) : 0;
 
         // Passos de meio pixel: evita pedir um novo layout a cada quadro sem mudança visível.
         double width = Math.Round(ProgressHost.ActualWidth * ratio * 2) / 2;
@@ -1268,8 +1400,16 @@ public partial class MainWindow : Window
 
     private void OnTick()
     {
+        // the sparkles rest while nobody can see them: minimized, or a video in front of everything
+        if (sparkleShown != null)
+            sparkleShown.Paused = WindowState == WindowState.Minimized || (moviePlayer.IsOpen && !moviePlayer.InBackground) || VideoInFront;
+        if (miniWindow != null) miniWindow.SparklesPaused = !miniWindow.IsVisible || miniWindow.VideoMode;
         UpdatePopupBlur();
         UpdateSplash();
+        TickDesktopSplash();
+        CheckWhatsNew();
+        // (hidden — the desktop mode or the tray —: nothing on it to draw)
+        if (!IsVisible) return;
         RefreshProgress();
         RefreshVolume();
 
@@ -1446,7 +1586,7 @@ public partial class MainWindow : Window
 
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen || textEntry.IsOpen || imagePicker.IsOpen || videoOpen) return;
+        if (page != ScreenId.NowPlaying || ratePopupOpen || menuPopup.IsOpen || textEntry.IsOpen || imagePicker.IsOpen || VideoInFront) return;
 
         if (InfoOpen)
         {
@@ -1561,6 +1701,7 @@ public partial class MainWindow : Window
     {
         if (!config.ShowToasts) return;
         if (MiniVisible) miniWindow!.Panel.ShowMessage(text);   // o mini player tem o próprio aviso
+        if (DesktopVisible && config.DesktopToasts) desktopWindow!.ShowMessage(text);   // the desktop window too (unless turned off)
         StatusText.Text = text;
         toastTimer.Stop();
         toastTimer.Tick -= OnToastTick;

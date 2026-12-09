@@ -48,4 +48,8 @@ JSON messages. Full list with examples is in the plugin history ([docs/legacy/pl
 
 `get_tags` returns the editable tags plus read-only `properties` (kind, format, size, channels, sample rate, bitrate, duration, play/skip counts, last played, date added/modified), which the app's file-info panel shows.
 
-The plugin reports its version in `hello` and `state`; the app warns when it is older than 1.0.0.
+`export_library` (plugin 2.0.0) pages through everything MusicBee knows about each song, for the [standalone player's import](standalone.md): `{"cmd":"export_library","offset":0,"limit":500}` → `library_export {offset, total, tracks:[{url, tags:{every editable field, custom fields included}, play_count, skip_count, last_played, date_added}]}` (dates in ISO 8601, UTC).
+
+The app's own engine (the standalone mode) answers the same commands with the same messages, so the screens work the same with either. It adds `scan_library`, `sync_musicbee {method}` and the `local_notice` / `sync_done` messages.
+
+The plugin reports its version in `hello` and `state`; the app warns when it is older than 1.0.0 (MusicBee mode only).

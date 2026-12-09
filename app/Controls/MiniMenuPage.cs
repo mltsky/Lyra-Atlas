@@ -23,6 +23,7 @@ public sealed class MiniMenuPage : MiniPage
     private readonly TextBlock hint = new() { FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
     private int selected;
     private TrackInfo? shownTrack;
+    private readonly StackPanel now = new() { Margin = new Thickness(8, 4, 8, 10) };
 
     public override string TitleKey => "menu.title";
 
@@ -32,14 +33,26 @@ public sealed class MiniMenuPage : MiniPage
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        entries.Add(new Entry("menu.now_playing", () => Shell.GoHome()));
-        entries.Add(new Entry("menu.library", () => Shell.Navigate(MiniPageId.Library)));
-        entries.Add(new Entry("mini.menu_main", () => Host.OpenMainFromMini(), () => Host.Config.MiniShowMainEntry));
+        if (AppMode.Movies)
+        {
+            // Media Center: no songs, no library of tracks: what's on, the app, its settings
+            entries.Add(new Entry("mini.m_now_watching", () => Shell.GoHome()));
+            entries.Add(new Entry("mini.m_open", () => Host.OpenMainFromMini()));
+        }
+        else
+        {
+            entries.Add(new Entry("menu.now_playing", () => Shell.GoHome()));
+            entries.Add(new Entry("menu.library", () => Shell.Navigate(MiniPageId.Library)));
+            entries.Add(new Entry("menu.lyrics", () => Shell.Navigate(MiniPageId.Lyrics)));
+            if (Host is Desktop.IDesktopHost desk && Host.Config.MiniShowDesktop) entries.Add(new Entry("menu.desktop", desk.OpenDesktop));   // the window for the mouse
+            // the videos (music videos, concerts, music DVDs) in the mini player too, when there are any
+            entries.Add(new Entry("menu.videos", () => Shell.Navigate(MiniPageId.VideoLibrary), () => Host.MiniVideoLibrary is { Items.Count: > 0 }));
+            entries.Add(new Entry("mini.menu_main", () => Host.OpenMainFromMini(), () => Host.Config.MiniShowMainEntry));
+        }
         entries.Add(new Entry("menu.settings", () => Shell.Navigate(MiniPageId.Settings)));
         entries.Add(new Entry("menu.exit", () => Host.ExitApp()));
 
-        // "Tocando agora" em miniatura no topo
-        StackPanel now = new() { Margin = new Thickness(8, 4, 8, 10) };
+        // "Tocando agora" em miniatura no topo (Settings › Mini player: can be hidden)
         now.Children.Add(nowTitle);
         now.Children.Add(nowArtist);
         SetRow(now, 0);
@@ -49,11 +62,11 @@ public sealed class MiniMenuPage : MiniPage
         {
             int index = i;
             TranslateTransform shift = new();
-            TextBlock label = new() { FontSize = 22, VerticalAlignment = VerticalAlignment.Center, RenderTransform = shift };
+            TextBlock label = new() { FontSize = AppMode.Movies ? 19 : 22, VerticalAlignment = VerticalAlignment.Center, RenderTransform = shift };
             Border row = new()
             {
                 Child = label,
-                Padding = new Thickness(16, 10, 16, 10),
+                Padding = AppMode.Movies ? new Thickness(16, 7, 16, 7) : new Thickness(16, 10, 16, 10),
                 Margin = new Thickness(0, 0, 0, 3),
                 Cursor = Cursors.Hand,
                 Background = Brushes.Transparent,
@@ -118,6 +131,7 @@ public sealed class MiniMenuPage : MiniPage
         hint.Foreground = style.DimBrush;
         hint.Text = Host.Loc["mini.hold_hint"];
         hint.Visibility = Host.Config.MiniHoldBackForMain ? Visibility.Visible : Visibility.Collapsed;
+        now.Visibility = Host.Config.MiniMenuShowsTrack ? Visibility.Visible : Visibility.Collapsed;
         for (int i = 0; i < rows.Count; i++)
         {
             rows[i].Label.FontFamily = style.TitleFont;
@@ -130,6 +144,13 @@ public sealed class MiniMenuPage : MiniPage
 
     public override void Tick()
     {
+        if (AppMode.Movies)
+        {
+            BackgroundVideoState? video = Host.BackgroundVideo;
+            nowTitle.Text = video?.Title ?? Host.Loc["mini.m_nothing"];
+            nowArtist.Text = video == null ? "" : Host.Loc["mini.m_now_watching"];
+            return;
+        }
         TrackInfo? track = Host.CurrentTrack;
         if (ReferenceEquals(track, shownTrack)) return;
         shownTrack = track;
@@ -172,7 +193,7 @@ public sealed class MiniMenuPage : MiniPage
                 Shell.OpenSearch();
                 return true;
             case InputAction.Back:
-                Host.HideMiniPlayer();   // círculo/B: só esconde o mini player (o programa continua na bandeja)
+                Shell.GoHome();   // B: back to Now Playing (the window stays; its ✕ or the menu's Exit close it)
                 return true;
         }
         return false;

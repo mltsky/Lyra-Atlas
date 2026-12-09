@@ -5,6 +5,8 @@ public sealed partial class LibraryService
 {
     // O primeiro campo é o padrão de cada aba. Na segunda ordenação, "none" desliga.
     public static readonly string[] ArtistSortFields = { "name", "albums", "tracks" };
+    public static readonly string[] ComposerSortFields = { "name", "born", "albums", "tracks" };
+    public static readonly string[] WorkSortFields = { "artist", "title", "composed", "form", "recordings" };
     public static readonly string[] AlbumSortFields = { "artist", "title", "year", "type", "tracks" };
     public static readonly string[] TrackSortFields = { "title", "artist", "album", "year", "rating", "genre" };
 
@@ -43,21 +45,25 @@ public sealed partial class LibraryService
 
     // ---------------------------------------------------------------- artistas
 
-    private static Comparison<ArtistEntry> ArtistField(string field) => field switch
+    private Comparison<ArtistEntry> ArtistField(string field) => field switch
     {
+        "born" => (a, b) => (a.Born > 0 ? a.Born : 9999).CompareTo(b.Born > 0 ? b.Born : 9999),
         "albums" => (a, b) => a.Albums.Count.CompareTo(b.Albums.Count),
         "tracks" => (a, b) => a.TrackCount.CompareTo(b.TrackCount),
         _ => (a, b) => Cmp.Compare(a.Name, b.Name),
     };
 
     public IReadOnlyList<ArtistEntry> GetArtists(string first, bool firstDesc, string second = "none", bool secondDesc = false) =>
-        Cached($"artists|{first}|{firstDesc}|{second}|{secondDesc}",
-            () => SortBy(artists, ArtistField, first, firstDesc, second, secondDesc, (a, b) => Cmp.Compare(a.Name, b.Name)));
+        Cached($"artists|{artistSource}|{first}|{firstDesc}|{second}|{secondDesc}",
+            () => SortBy(ArtistPool, ArtistField, first, firstDesc, second, secondDesc, (a, b) => Cmp.Compare(a.Name, b.Name)));
 
     // ---------------------------------------------------------------- álbuns
 
-    private static Comparison<AlbumInfo> AlbumField(string field) => field switch
+    private Comparison<AlbumInfo> AlbumField(string field) => field switch
     {
+        "composed" => (a, b) => ((DetailsOf(a)?.FirstYear is int x && x > 0) ? x : 9999).CompareTo((DetailsOf(b)?.FirstYear is int y && y > 0) ? y : 9999),
+        "form" => (a, b) => Array.IndexOf(FormOrder, a.IsWork ? a.Group : "other").CompareTo(Array.IndexOf(FormOrder, b.IsWork ? b.Group : "other")),
+        "recordings" => (a, b) => a.DiscCount.CompareTo(b.DiscCount),
         "title" => (a, b) => Cmp.Compare(BlankLast(a.Title), BlankLast(b.Title)),
         "year" => (a, b) => string.CompareOrdinal(BlankLast(a.Year), BlankLast(b.Year)),
         "type" => (a, b) => Cmp.Compare(BlankLast(a.ReleaseType), BlankLast(b.ReleaseType)),
@@ -66,8 +72,8 @@ public sealed partial class LibraryService
     };
 
     public IReadOnlyList<AlbumInfo> GetAlbums(string first, bool firstDesc, string second = "none", bool secondDesc = false) =>
-        Cached($"albums|{first}|{firstDesc}|{second}|{secondDesc}",
-            () => SortBy(albums, AlbumField, first, firstDesc, second, secondDesc, (a, b) =>
+        Cached($"albums|{albumSource}|{first}|{firstDesc}|{second}|{secondDesc}",
+            () => SortBy(AlbumPool, AlbumField, first, firstDesc, second, secondDesc, (a, b) =>
             {
                 int c = Cmp.Compare(a.Artist, b.Artist);
                 if (c != 0) return c;
@@ -96,8 +102,8 @@ public sealed partial class LibraryService
     };
 
     public IReadOnlyList<LibTrack> GetTracks(string first, bool firstDesc, string second = "none", bool secondDesc = false) =>
-        Cached($"tracks|{first}|{firstDesc}|{second}|{secondDesc}",
-            () => SortBy(tracks, TrackField, first, firstDesc, second, secondDesc, (a, b) =>
+        Cached($"tracks|{category}|{first}|{firstDesc}|{second}|{secondDesc}",
+            () => SortBy(tracksSorted, TrackField, first, firstDesc, second, secondDesc, (a, b) =>
             {
                 int c = Cmp.Compare(a.DisplayTitle, b.DisplayTitle);
                 return c != 0 ? c : Cmp.Compare(a.Artist, b.Artist);

@@ -99,10 +99,13 @@ public sealed class PluginContext
     public string Year { get; init; } = "";
     public string Genre { get; init; } = "";
     public string Path { get; init; } = "";
+    /// <summary>The song's length in seconds (0 = unknown): helps pick its music video.</summary>
+    public double Seconds { get; init; }
 
     public static PluginContext FromTrack(LibTrack t, string place = "track") => new()
     {
         Place = place, Title = t.Title, Artist = t.Artist, AlbumArtist = t.AlbumArtist, Album = t.Album, Year = t.Year, Genre = t.Genre, Path = t.Url,
+        Seconds = YoutubeSearch.ParseLength(t.Length),
     };
 
     public static PluginContext FromAlbum(AlbumInfo a) => new() { Place = "album", Artist = a.Artist, AlbumArtist = a.Artist, Album = a.Title, Year = a.Year };
@@ -170,6 +173,7 @@ public static class PluginService
     /// <summary>Lê de novo as pastas Plugins (ao lado do programa e em %AppData%). A do usuário substitui a de mesmo id.</summary>
     public static void Reload()
     {
+        AddonManager.RemoveObsoletePlugins();
         Dictionary<string, PluginInfo> found = new(StringComparer.OrdinalIgnoreCase);
         foreach ((string root, bool bundled) in new[] { (AddonManager.BundledRoot(AddonKind.Plugin), true), (AddonManager.UserRoot(AddonKind.Plugin), false) })
         {
@@ -178,7 +182,9 @@ public static class PluginService
             {
                 PluginManifest? manifest = ReadManifest(folder);
                 if (manifest == null || string.IsNullOrWhiteSpace(manifest.Id) || !IsCompatible(manifest)) continue;
+                if (AddonManager.ObsoletePlugins.Contains(manifest.Id) || AddonManager.ObsoletePlugins.Contains(System.IO.Path.GetFileName(folder))) continue;
                 if (AddonManager.IsHidden(AddonKind.Plugin, System.IO.Path.GetFileName(folder))) continue;
+                if (AppMode.Movies && (AddonManager.MusicOnlyPlugins.Contains(manifest.Id) || AddonManager.MusicOnlyPlugins.Contains(System.IO.Path.GetFileName(folder)))) continue;
                 found[manifest.Id] = new PluginInfo(manifest, folder, bundled);
             }
         }

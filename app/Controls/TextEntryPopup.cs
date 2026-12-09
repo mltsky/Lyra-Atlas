@@ -39,6 +39,123 @@ public sealed class TextEntryPopup : Grid
     private readonly WrapPanel guide = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly List<List<(Border Box, TextBlock Label, string Token)>> keys = new();
 
+    // an optional switch beside the title (Search lyrics ↔ Search music): RT, Tab or a click
+    private readonly Grid titleRow = new();
+    private readonly Border toggleChip = new() { Cursor = Cursors.Hand, Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel toggleInside = new() { Orientation = Orientation.Horizontal };
+    private Func<string>? toggleLabel, toggleTitle;
+    private Action? toggleRun;
+
+    /// <summary>The switch beside the title for this text box (gone when it closes).</summary>
+    public void SetToggle(Func<string> label, Action run, Func<string>? title = null)
+    {
+        toggleLabel = label;
+        toggleRun = run;
+        toggleTitle = title;
+        RefreshToggle();
+    }
+
+    private void RefreshToggle()
+    {
+        bool on = IsOpen && toggleLabel != null && toggleRun != null;
+        toggleChip.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on) return;
+        if (toggleTitle != null) titleText.Text = toggleTitle();
+        ScreenTheme style = host.Style;
+        toggleInside.Children.Clear();
+        if (host.HintGlyph(InputAction.SeekForward, compact ? 16 : 22) is FrameworkElement glyph)
+        {
+            glyph.Margin = new Thickness(0, 0, 6, 0);
+            toggleInside.Children.Add(glyph);
+        }
+        toggleInside.Children.Add(new TextBlock
+        {
+            Text = toggleLabel!(),
+            FontSize = compact ? 12 : 16,
+            FontFamily = style.Font,
+            Foreground = style.TextBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        toggleChip.Child = toggleInside;
+        toggleChip.Padding = compact ? new Thickness(8, 3, 8, 3) : new Thickness(12, 5, 12, 5);
+        toggleChip.CornerRadius = new CornerRadius(style.Def.RowRadius);
+        toggleChip.BorderThickness = new Thickness(1);
+        toggleChip.BorderBrush = style.AccentBrush;
+        toggleChip.Background = new SolidColorBrush(Color.FromArgb(0x26, style.Accent.R, style.Accent.G, style.Accent.B));
+    }
+
+    private void RunToggle()
+    {
+        if (!IsOpen || toggleRun == null) return;
+        toggleRun();
+        RefreshToggle();
+        AskSuggestions();   // the other kind of suggestions (the library's names ↔ the lyrics' words)
+    }
+
+    // ---- autofill: suggestions above the keys (↑ from the top row reaches them, ← → choose, A takes one; or a click)
+    private readonly WrapPanel suggestRow = new() { Visibility = Visibility.Collapsed };
+    private readonly List<(Border Box, TextBlock Label, string Word)> chips = new();
+    private Action<string, Action<IReadOnlyList<string>>>? suggestProvider;
+    private Func<string, string, string>? suggestApply;
+    private bool inSuggest;
+    private int suggestIndex;
+
+    /// <summary>
+    /// Suggestions for what is typed: <paramref name="provider"/> answers (now or later) with up to a few; <paramref name="apply"/>
+    /// makes the new text from the text and the suggestion taken. Gone when the box closes.
+    /// </summary>
+    public void SetSuggestions(Action<string, Action<IReadOnlyList<string>>> provider, Func<string, string, string> apply)
+    {
+        suggestProvider = provider;
+        suggestApply = apply;
+        AskSuggestions();
+    }
+
+    private void AskSuggestions()
+    {
+        if (!IsOpen || suggestProvider == null) { ShowSuggestions(Array.Empty<string>()); return; }
+        string asked = input.Text;
+        suggestProvider(asked, list => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsOpen && input.Text == asked) ShowSuggestions(list);
+        })));
+    }
+
+    private void ShowSuggestions(IReadOnlyList<string> words)
+    {
+        suggestRow.Children.Clear();
+        chips.Clear();
+        foreach (string word in words.Where(w => w.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(compact ? 4 : 7))
+        {
+            string w = word;
+            TextBlock label = new() { Text = w, FontSize = compact ? 12 : 17, FontFamily = host.Style.Font, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = compact ? 150 : 300 };
+            Border box = new()
+            {
+                Child = label,
+                Padding = compact ? new Thickness(8, 3, 8, 3) : new Thickness(14, 6, 14, 6),
+                Margin = new Thickness(0, 0, compact ? 6 : 10, compact ? 6 : 10),
+                CornerRadius = new CornerRadius(host.Style.Def.RowRadius),
+                Cursor = Cursors.Hand,
+            };
+            box.MouseLeftButtonUp += (_, e) => { e.Handled = true; TakeSuggestion(w); };
+            suggestRow.Children.Add(box);
+            chips.Add((box, label, w));
+        }
+        suggestRow.Visibility = chips.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (chips.Count == 0) inSuggest = false;
+        suggestIndex = Math.Clamp(suggestIndex, 0, Math.Max(0, chips.Count - 1));
+        UpdateSelection();
+    }
+
+    private void TakeSuggestion(string word)
+    {
+        if (!IsOpen || suggestApply == null) return;
+        input.Text = suggestApply(input.Text, word);
+        input.CaretIndex = input.Text.Length;
+        inSuggest = false;
+        UpdateSelection();
+    }
+
     private Action<string>? accepted;
     private Action<string>? changed;
     private Action? cancelled;
@@ -73,6 +190,7 @@ public sealed class TextEntryPopup : Grid
         input.TextChanged += (_, _) =>
         {
             if (!suppress) changed?.Invoke(input.Text);
+            AskSuggestions();
         };
 
         inputBox.Child = input;
@@ -80,8 +198,21 @@ public sealed class TextEntryPopup : Grid
         inputBox.Margin = compact ? new Thickness(0, 8, 0, 10) : new Thickness(0, 14, 0, 18);
 
         titleText.FontSize = compact ? 15 : 22;
-        stack.Children.Add(titleText);
+        titleText.VerticalAlignment = VerticalAlignment.Center;
+        titleText.Margin = new Thickness(0, 0, compact ? 8 : 16, 0);
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.Children.Add(titleText);
+        Grid.SetColumn(toggleChip, 1);
+        titleRow.Children.Add(toggleChip);
+        toggleChip.MouseLeftButtonUp += (_, e) => { e.Handled = true; RunToggle(); };
+        input.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Tab && toggleRun != null) { e.Handled = true; RunToggle(); }
+        };
+        stack.Children.Add(titleRow);
         stack.Children.Add(inputBox);
+        stack.Children.Add(suggestRow);
         stack.Children.Add(keyRows);
         stack.Children.Add(guide);
 
@@ -110,6 +241,15 @@ public sealed class TextEntryPopup : Grid
         changed = onChanged;
         cancelled = onCancel;
         titleText.Text = title;
+        toggleLabel = null;
+        toggleTitle = null;
+        toggleRun = null;
+        toggleChip.Visibility = Visibility.Collapsed;
+        suggestProvider = null;
+        suggestApply = null;
+        inSuggest = false;
+        suggestIndex = 0;
+        ShowSuggestions(Array.Empty<string>());
 
         suppress = true;
         input.Text = initial;
@@ -153,6 +293,9 @@ public sealed class TextEntryPopup : Grid
         return BottomLayout ? h : 46;
     }
 
+    /// <summary>How far the popup already reaches past its panel (the mini player: out to the card's edge).</summary>
+    public double Bleed { get; set; }
+
     private bool Flush => compact && host.Config.MiniKeyboardFlush;
 
     /// <summary>Teclas esticadas na largura toda: layout "bottom" da tela ou o mini encostado nas laterais.</summary>
@@ -173,7 +316,9 @@ public sealed class TextEntryPopup : Grid
             panel.CornerRadius = new CornerRadius(host.Style.Def.PanelRadius, host.Style.Def.PanelRadius, 0, 0);
             stack.Margin = compact ? new Thickness(10, 10, 10, 12) : new Thickness(60, 18, 60, 22);
             // mini encostado: cancela a margem de 18 px do painel e vai até as bordas da janela
-            panel.Margin = Flush ? new Thickness(-18, 0, -18, -18) : new Thickness(0);
+            // (flush with the card's edge: the popup itself may already reach it, Bleed; the rest from here)
+            double reach = Math.Max(0, 18 - Bleed);
+            panel.Margin = Flush ? new Thickness(-reach, 0, -reach, -reach) : new Thickness(0);
             if (Flush) panel.CornerRadius = new CornerRadius(0);
         }
         else
@@ -333,9 +478,18 @@ public sealed class TextEntryPopup : Grid
                 (Border box, TextBlock label, string token) = keys[r][c];
                 bool on = r == row && c == col;
                 bool active = token == "⇧" && Upper;
+                on &= !inSuggest;
                 box.Background = on ? selectedFill : active ? host.Style.AccentBrush : Special.Contains(token) ? specialFill : keyFill;
                 label.Foreground = on || active ? selectedText : keyText;
             }
+        }
+        for (int i = 0; i < chips.Count; i++)
+        {
+            bool on = inSuggest && i == suggestIndex;
+            chips[i].Box.Background = on ? selectedFill : specialFill;
+            chips[i].Box.BorderThickness = new Thickness(1);
+            chips[i].Box.BorderBrush = on ? selectedFill : host.Style.AccentBrush;
+            chips[i].Label.Foreground = on ? selectedText : keyText;
         }
     }
 
@@ -346,6 +500,13 @@ public sealed class TextEntryPopup : Grid
     {
         switch (action)
         {
+            // the suggestions, above the top row of keys
+            case InputAction.Up when inSuggest: break;
+            case InputAction.Down when inSuggest: inSuggest = false; UpdateSelection(); break;
+            case InputAction.Left when inSuggest: suggestIndex = (suggestIndex - 1 + chips.Count) % chips.Count; UpdateSelection(); break;
+            case InputAction.Right when inSuggest: suggestIndex = (suggestIndex + 1) % chips.Count; UpdateSelection(); break;
+            case InputAction.Accept when inSuggest: if (suggestIndex < chips.Count) TakeSuggestion(chips[suggestIndex].Word); break;
+            case InputAction.Up when row == 0 && chips.Count > 0: inSuggest = true; UpdateSelection(); break;
             case InputAction.Up: MoveRow(-1); break;
             case InputAction.Down: MoveRow(1); break;
             case InputAction.Left: MoveCol(-1); break;
@@ -357,6 +518,7 @@ public sealed class TextEntryPopup : Grid
             case InputAction.RemoveItem: Insert(" "); break;               // Y / triângulo
             case InputAction.PrevTrack: input.CaretIndex = Math.Max(0, input.CaretIndex - 1); break;    // LB
             case InputAction.SeekBack: CycleShift(); break;                 // LT: maiúscula → caps lock → desliga
+            case InputAction.SeekForward: RunToggle(); break;                // RT: the switch beside the title (search lyrics ↔ music)
             case InputAction.NextTrack: input.CaretIndex = Math.Min(input.Text.Length, input.CaretIndex + 1); break;   // RB
             case InputAction.RateTrack: input.CaretIndex = 0; break;                        // L3: início do texto
             case InputAction.ToggleFavorite: input.CaretIndex = input.Text.Length; break;   // R3: fim do texto
@@ -497,6 +659,12 @@ public sealed class TextEntryPopup : Grid
         accepted = null;
         changed = null;
         cancelled = null;
+        toggleLabel = null;
+        toggleTitle = null;
+        toggleRun = null;
+        suggestProvider = null;
+        suggestApply = null;
+        inSuggest = false;
         Keyboard.ClearFocus();
         Window.GetWindow(this)?.Focus();
         Closed?.Invoke();

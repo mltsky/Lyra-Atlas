@@ -99,6 +99,28 @@ public static class ImageTools
         }
     }
 
+    /// <summary>A picture of our own (a poster...): the quick way, or (refused or failed: an odd header, CMYK...) the safe one.</summary>
+    /// <summary>A picture's size in pixels, read from its header (0×0 if it can't be read).</summary>
+    public static (int Width, int Height) SizeOf(byte[] bytes)
+    {
+        try
+        {
+            using MemoryStream ms = new(bytes);
+            BitmapDecoder d = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+            return d.Frames.Count > 0 ? (d.Frames[0].PixelWidth, d.Frames[0].PixelHeight) : (0, 0);
+        }
+        catch
+        {
+            return (0, 0);
+        }
+    }
+
+    public static BitmapImage DecodeAny(byte[] bytes, int pixelWidth)
+    {
+        try { return Decode(bytes, pixelWidth); }
+        catch { return DecodeUntrusted(bytes, pixelWidth); }
+    }
+
     public static BitmapImage Decode(byte[] bytes, int pixelWidth)
     {
         // Cabeçalho estranho (enorme, 12 bits, CMYK): recusa com uma exceção comum em vez de arriscar o decodificador nativo

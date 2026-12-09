@@ -7,19 +7,19 @@ A plugin is a folder with a **`plugin.json`**. It does not contain code: it decl
 
 ```json
 {
-  "id": "youtube-mv",
-  "name": "YouTube music video",
+  "id": "genius-search",
+  "name": "Genius search",
   "version": "1.0.0",
   "author": "You",
-  "description": "Adds a menu item that opens a YouTube search.",
+  "description": "Adds a menu item that opens the song on Genius.",
   "minAppVersion": "1.0.0",
   "actions": [
     {
-      "id": "watch",
-      "title": { "en": "Watch music video on YouTube", "pt-BR": "Assistir ao clipe no YouTube" },
+      "id": "open",
+      "title": { "en": "Open on Genius", "pt-BR": "Abrir no Genius" },
       "places": ["track", "nowplaying"],
       "type": "openUrl",
-      "url": "https://www.youtube.com/results?search_query={artist}+{title}+official+music+video",
+      "url": "https://genius.com/search?q={artist}+{title}",
       "requires": ["title"]
     }
   ]
@@ -27,6 +27,8 @@ A plugin is a folder with a **`plugin.json`**. It does not contain code: it decl
 ```
 
 Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it onto the player.
+
+(The old built-in **YouTube music video** plugin, `youtube-mv`, is gone: music videos are built in since 2.17. Its folder is deleted when the app starts, and a plugin with that id is not loaded.)
 
 ## Manifest
 
@@ -70,11 +72,11 @@ In `openUrl` the value is URL-encoded; add `:raw` (`{title:raw}`) to avoid that.
 
 `video` and `webview` use the **Microsoft WebView2 runtime** (included in Windows 11 and in current Windows 10; otherwise install the "Evergreen" runtime from Microsoft). If it is missing, or the mini player is in use, the action quietly opens the same search in your **default browser** instead.
 
-While a video is open: **A / Enter** play-pause, **← →** seek 10 s, **↑ ↓** volume of the video, **LB / RB** (Page Up / Down) other search result, **Options** switch between the embedded player and the full YouTube page (some label-owned videos refuse to be embedded), **B / Esc** close. With the mouse, use the buttons in the top bar. The music in MusicBee is paused while the video plays and resumes when you close it (Settings → Add-ons → *Pause the music while a video plays*).
+While a video is open: **A / Enter** play-pause, **← →** seek 10 s, **↑ ↓** volume of the video, **LB / RB** (Page Up / Down) other search result, **Options** switch between the embedded player and the full YouTube page (some label-owned videos refuse to be embedded), **B / Esc** close. With the mouse, use the buttons in the top bar. The video replaces the music as what is playing: the music stops when the video starts, and starting music closes the video.
 
 ## User settings that affect plugins
 
-Settings → Add-ons → *Videos*: **Video button on Now Playing** (a button in the control row that plays the first video action), **Plugin menu text** (original / short), **Video search text** (default `{artist} {title} official music video`; fields `{artist} {title} {album} {year}`), and pausing the music while a video plays. Each action of a plugin can be switched off in Plugins → the plugin → *Menu items*.
+Settings → Add-ons → *Videos*: **Video button on Now Playing** (a button in the control row that plays the first video action), **Plugin menu text** (original / short), **Video search text** (default `{artist} {title} official music video`; fields `{artist} {title} {album} {year}`). Each action of a plugin can be switched off in Plugins → the plugin → *Menu items*.
 
 ## Tips
 

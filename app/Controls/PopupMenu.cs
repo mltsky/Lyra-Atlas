@@ -33,6 +33,9 @@ public sealed class PopupItem
 
     /// <summary>Item que abre um submenu (categoria).</summary>
     public bool IsGroup { get; init; }
+
+    /// <summary>A line about the item, shown under the list while it is chosen (a search result's year, platforms, plot...).</summary>
+    public string Detail { get; init; } = "";
 }
 
 /// <summary>
@@ -50,7 +53,8 @@ public sealed class PopupMenu : Grid
     private readonly Border blurBack = new() { IsHitTestVisible = false };
     private readonly Border tint = new() { IsHitTestVisible = false };
     private readonly StackPanel stack = new();
-    private readonly ScaleTransform scale = new(0.94, 0.94);
+    private readonly TextBlock detailText = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 96, TextTrimming = TextTrimming.WordEllipsis, IsHitTestVisible = false };
+    private readonly TranslateTransform scale = new(0, 14);   // (it rises in: no zoom)
     private readonly List<(Border Row, TextBlock Label, TextBlock Value)> rows = new();
     private readonly List<(HalfStar[]? Label, HalfStar[]? Value)> starControls = new();
     private List<PopupItem> items = new();
@@ -98,6 +102,9 @@ public sealed class PopupMenu : Grid
         stack.Children.Add(titleText);
         stack.Children.Add(titleRule);
         stack.Children.Add(scroll);
+        detailText.FontSize = compact ? 12.5 : 16;
+        detailText.Margin = new Thickness(4, compact ? 8 : 12, 4, 0);
+        stack.Children.Add(detailText);
         Grid layers = new();
         layers.Children.Add(blurBack);
         layers.Children.Add(tint);
@@ -203,8 +210,7 @@ public sealed class PopupMenu : Grid
             RevealSelected();
         }), System.Windows.Threading.DispatcherPriority.Loaded);
         BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160)));
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        scale.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     public void Close()
@@ -250,15 +256,19 @@ public sealed class PopupMenu : Grid
             value.Foreground = on ? style.AccentBrush : style.SecondaryBrush;
             value.Visibility = item.Value == null ? Visibility.Collapsed : Visibility.Visible;
 
-            // item que abre um submenu: com o destaque ligado fica em cor de destaque, negrito e recuado, sem a seta
+            // an item that opens a sub-menu: an arrow always; with the highlight on (Settings › General), also the accent
+            // color, bold and a little to the right, like the settings' sub-menus
             bool group = item.IsGroup || (item.Activate != null && value.Text == "›");
             bool marker = group && host.Config.SettingsGroupMarker;
             label.FontWeight = marker ? FontWeights.SemiBold : FontWeights.Normal;
             label.Margin = new Thickness(marker ? 12 : 0, 0, 0, 0);
-            if (marker)
+            if (group)
             {
-                value.Visibility = Visibility.Collapsed;
-                if (!on) label.Foreground = style.AccentBrush;
+                if (value.Text.Length == 0 || item.Value == null) value.Text = "›";
+                else if (!value.Text.EndsWith('›')) value.Text += "  ›";
+                value.Visibility = Visibility.Visible;
+                value.Foreground = style.AccentBrush;
+                if (marker && !on) label.Foreground = style.AccentBrush;
             }
 
             (HalfStar[]? labelStars, HalfStar[]? valueStars) = starControls[i];
@@ -273,6 +283,12 @@ public sealed class PopupMenu : Grid
 
             style.Mark.Apply(row, null, on, lead: 14, radius: style.Def.RowRadius);
         }
+        // the chosen item's line about it (only when some item has one: the card keeps its height while moving)
+        bool details = items.Any(i => i.Detail.Length > 0);
+        detailText.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
+        detailText.Text = details && selected < items.Count ? items[selected].Detail : "";
+        detailText.Foreground = style.SecondaryBrush;
+        detailText.MinHeight = details ? detailText.FontSize * 2.8 : 0;
         RevealSelected();
     }
 
@@ -322,6 +338,53 @@ public sealed class PopupMenu : Grid
         if (IsOpen) Restyle();
     }
 
+    // ---- fast scrolling in long lists (artists, videos...): LB / RB (Page Up / Page Down), or ← → on rows without a
+    //      value, jump to the first row of the previous / next letter; the letter shows for a moment
+
+    private bool LongList => items.Count > 14;
+
+    /// <summary>A row's letter: its first letter or digit (after "✓", spaces and symbols), in capitals; # for digits.</summary>
+    private static string Initial(PopupItem item)
+    {
+        foreach (char c in item.Label)
+        {
+            if (char.IsLetter(c)) return char.ToUpperInvariant(c).ToString();
+            if (char.IsDigit(c)) return "#";
+        }
+        return "";
+    }
+
+    private void JumpLetter(int direction)
+    {
+        bool Jumpable(int i) => !items[i].IsBack && Initial(items[i]).Length > 0;
+        string here = Initial(items[selected]);
+        int i = selected;
+        if (direction > 0)
+        {
+            // forward: the first row whose letter differs from this one
+            do i++; while (i < items.Count && (!Jumpable(i) || Initial(items[i]) == here));
+            if (i >= items.Count) return;
+        }
+        else
+        {
+            // back: the start of this letter, or (already there) the start of the previous one
+            int start = selected;
+            while (start > 0 && Jumpable(start - 1) && Initial(items[start - 1]) == here) start--;
+            if (start < selected) i = start;
+            else
+            {
+                i = start - 1;
+                while (i >= 0 && !Jumpable(i)) i--;
+                if (i < 0) return;
+                string previous = Initial(items[i]);
+                while (i > 0 && Jumpable(i - 1) && Initial(items[i - 1]) == previous) i--;
+            }
+        }
+        selected = Math.Clamp(i, 0, items.Count - 1);
+        string letter = Initial(items[selected]);
+        if (letter.Length > 0) host.ShowToast(letter);
+    }
+
     /// <summary>Menu modal: consome qualquer ação enquanto aberto.</summary>
     public bool HandleAction(InputAction action)
     {
@@ -338,11 +401,23 @@ public sealed class PopupMenu : Grid
                 Restyle();
                 break;
             case InputAction.Left:
-                items[selected].Change?.Invoke(-1);
+                if (items[selected].Change == null && LongList) JumpLetter(-1);   // long lists: ← → jump a letter
+                else items[selected].Change?.Invoke(-1);
                 Restyle();
                 break;
             case InputAction.Right:
-                items[selected].Change?.Invoke(1);
+                if (items[selected].Change == null && LongList) JumpLetter(1);
+                else items[selected].Change?.Invoke(1);
+                Restyle();
+                break;
+            case InputAction.PrevTrack:   // LB / Page Up: the previous letter (or a page up in short lists)
+                if (LongList) JumpLetter(-1);
+                else selected = 0;
+                Restyle();
+                break;
+            case InputAction.NextTrack:   // RB / Page Down: the next letter
+                if (LongList) JumpLetter(1);
+                else selected = items.Count - 1;
                 Restyle();
                 break;
             case InputAction.Accept:

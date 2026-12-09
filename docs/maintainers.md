@@ -6,7 +6,7 @@
 cd htpc-player
 git init -b main            # skip if the folder already has a .git
 git add .
-git commit -m "HTPC Player 1.0.0"
+git commit -m "Lyra 1.0.0"
 git tag v1.0.0
 gh auth login               # once
 gh repo create htpc-player --private --source . --remote origin --push

@@ -6,10 +6,17 @@ using System.Text.Json;
 
 namespace HtpcPlayer.Core;
 
-/// <summary>Cliente WebSocket do plugin "HTPC Bridge" do MusicBee, com reconexão automática.</summary>
+/// <summary>
+/// The link to the player engine. In the standalone mode (the default) the engine is the app's own
+/// (<see cref="Local.LocalBridge"/>, inside the app); in the MusicBee mode it is MusicBee, through the "HTPC Bridge" plugin
+/// (a WebSocket that reconnects by itself). Both answer the same commands with the same messages, so the screens do not
+/// know which one is behind.
+/// </summary>
 public sealed class BridgeClient : IDisposable
 {
     private readonly AppConfig config;
+    private readonly bool musicBeeOnly;
+    private Local.LocalBridge? local;
     private readonly SemaphoreSlim sendLock = new(1, 1);
     private CancellationTokenSource? cts;
     private ClientWebSocket? socket;
@@ -19,7 +26,13 @@ public sealed class BridgeClient : IDisposable
     public event Action<JsonElement>? MessageReceived;
     public event Action<bool>? ConnectionChanged;
 
-    public bool IsConnected => socket?.State == WebSocketState.Open;
+    public bool IsConnected => local != null ? local.Running : socket?.State == WebSocketState.Open;
+
+    /// <summary>The app's own engine is the one playing (standalone mode).</summary>
+    public bool IsLocal => local != null;
+
+    /// <summary>Which engine <see cref="Start"/> uses: the app's own unless the settings say MusicBee.</summary>
+    public bool WantsLocal => !musicBeeOnly && !string.Equals(config.PlayerMode, "musicbee", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Conexão de baixa latência. O servidor (HttpListener dentro do MusicBee) envia várias mensagens pequenas em
@@ -53,13 +66,23 @@ public sealed class BridgeClient : IDisposable
         },
     });
 
-    public BridgeClient(AppConfig config)
+    /// <param name="musicBeeOnly">Always MusicBee's plugin, whatever the mode (used to import MusicBee's library).</param>
+    public BridgeClient(AppConfig config, bool musicBeeOnly = false)
     {
         this.config = config;
+        this.musicBeeOnly = musicBeeOnly;
     }
 
     public void Start()
     {
+        if (WantsLocal)
+        {
+            local = new Local.LocalBridge(config);
+            local.MessageReceived += m => MessageReceived?.Invoke(m);
+            local.Start();
+            SetConnected(true);
+            return;
+        }
         cts = new CancellationTokenSource();
         CancellationToken ct = cts.Token;
         _ = Task.Run(() => RunAsync(ct));
@@ -89,8 +112,12 @@ public sealed class BridgeClient : IDisposable
             }
             finally
             {
-                socket = null;
-                SetConnected(false);
+                // after Stop() (switching to the app's own engine) the new engine owns the "connected" state
+                if (!ct.IsCancellationRequested)
+                {
+                    socket = null;
+                    SetConnected(false);
+                }
             }
 
             try { await Task.Delay(2000, ct).ConfigureAwait(false); }
@@ -138,8 +165,39 @@ public sealed class BridgeClient : IDisposable
         ConnectionChanged?.Invoke(value);
     }
 
+    /// <summary>Stops the engine in use and starts the one the settings ask for now (after switching between standalone and MusicBee).</summary>
+    public void Restart()
+    {
+        Stop();
+        Start();
+    }
+
+    private void Stop()
+    {
+        Local.LocalBridge? engine = local;
+        local = null;
+        if (engine != null)
+        {
+            engine.Dispose();
+            SetConnected(false);
+        }
+        if (cts != null)
+        {
+            try { cts.Cancel(); } catch { }
+            try { socket?.Abort(); } catch { }
+            socket = null;
+            cts = null;
+            SetConnected(false);
+        }
+    }
+
     public async Task<bool> SendAsync(object payload)
     {
+        if (local is Local.LocalBridge engine)
+        {
+            engine.Handle(JsonSerializer.SerializeToElement(payload));
+            return true;
+        }
         ClientWebSocket? ws = socket;
         if (ws == null || ws.State != WebSocketState.Open) return false;
 
@@ -167,6 +225,8 @@ public sealed class BridgeClient : IDisposable
 
     public void Dispose()
     {
+        try { local?.Dispose(); } catch { }
+        local = null;
         try { cts?.Cancel(); } catch { }
         try { socket?.Abort(); } catch { }
     }

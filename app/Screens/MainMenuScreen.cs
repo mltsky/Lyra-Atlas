@@ -15,19 +15,36 @@ namespace HtpcPlayer.Screens;
 /// direto, e um cartão à direita mostra o que está tocando. Triângulo (Y) vai direto ao "Tocando agora".
 /// O fundo pode ser o do player, fotos de artistas que se revezam ou um mosaico de capas gerado da biblioteca.
 /// </summary>
-public sealed class MainMenuScreen : ScreenPage
+/// <summary>A home screen with the "hold Back for the mini player" bar.</summary>
+public interface IHoldBar
 {
-    private sealed record Entry(string TitleKey, ScreenId? Target, InputAction? Shortcut, bool IsSearch = false);
+    void BeginHoldVisual(int ms);
+    void EndHoldVisual();
+}
 
-    private readonly List<Entry> entries = new()
-    {
-        new("menu.now_playing", ScreenId.NowPlaying, InputAction.GoNowPlaying),
-        new("menu.library", ScreenId.Library, InputAction.GoLibrary),
-        new("menu.search", ScreenId.Library, InputAction.Search, IsSearch: true),
-        new("menu.queue", ScreenId.Queue, InputAction.GoQueue),
-        new("menu.settings", ScreenId.Settings, InputAction.GoSettings),
-        new("menu.exit", null, null),
-    };
+public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
+{
+    private sealed record Entry(string TitleKey, ScreenId? Target, InputAction? Shortcut, bool IsSearch = false, bool IsYoutube = false);
+
+    private readonly List<Entry> entries = AppMode.Movies
+        ? new List<Entry>
+        {
+            // Media Center: a biblioteca de vídeos no lugar das telas de música
+            new("menu.movies_library", ScreenId.Videos, InputAction.GoNowPlaying),
+            new("menu.settings", ScreenId.Settings, InputAction.GoSettings),
+            new("menu.exit", null, null),
+        }
+        : new List<Entry>
+        {
+            new("menu.now_playing", ScreenId.NowPlaying, InputAction.GoNowPlaying),
+            new("menu.library", ScreenId.Library, InputAction.GoLibrary),
+            new("menu.search", ScreenId.Library, InputAction.Search, IsSearch: true),
+            new("menu.videos", ScreenId.Videos, null),
+            new("menu.youtube", null, null, IsYoutube: true),
+            new("menu.queue", ScreenId.Queue, InputAction.GoQueue),
+            new("menu.settings", ScreenId.Settings, InputAction.GoSettings),
+            new("menu.exit", null, null),
+        };
 
     private readonly PageBackdrop backdrop = new();
     private readonly DispatcherTimer backgroundTimer = new();
@@ -44,6 +61,8 @@ public sealed class MainMenuScreen : ScreenPage
     private readonly List<ContentControl> shortcuts = new();
     private readonly TextBlock header = new() { FontSize = 20 };
     private StackPanel listPanel = null!;
+    // the list inside it: shrinks to fit when its items are taller than the screen (else the top one was cut)
+    private Viewbox listHost = null!;
     private readonly List<Grid> rowGrids = new();
     private bool rightLayout;
     private HorizontalAlignment listSide = HorizontalAlignment.Left;   // orientação do texto do menu (para o degradê e a bolinha)
@@ -82,8 +101,9 @@ public sealed class MainMenuScreen : ScreenPage
 
         StackPanel list = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 520 };
         listPanel = list;
-        Grid.SetRow(list, 1);
-        root.Children.Add(list);
+        listHost = new Viewbox { Child = list, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        Grid.SetRow(listHost, 1);
+        root.Children.Add(listHost);
 
         for (int i = 0; i < entries.Count; i++)
         {
@@ -147,6 +167,7 @@ public sealed class MainMenuScreen : ScreenPage
         root.Children.Add(card);
 
         Children.Add(root);
+        BuildStyles(root);   // the hub and the top shelf (MainMenuScreen.Styles.cs)
 
         holdBar.RenderTransform = holdScale;
         Children.Add(holdBar);
@@ -156,6 +177,7 @@ public sealed class MainMenuScreen : ScreenPage
     public override void OnShow()
     {
         visible = true;
+        allAlbums.Clear();   // the shelves pick again (the library may have changed)
         Restyle();
         UpdateSelection(animate: false);
         StartBackground();
@@ -165,6 +187,7 @@ public sealed class MainMenuScreen : ScreenPage
     {
         visible = false;
         backgroundTimer.Stop();
+        progressTimer.Stop();
         backgroundVersion++;
     }
 
@@ -173,6 +196,12 @@ public sealed class MainMenuScreen : ScreenPage
     public override void DataChanged()
     {
         RefreshCard();
+        // the library loaded (or changed): the hub's and the top shelf's albums again
+        if (HomeStyle != "list" && Host.Library.Loaded && allAlbums.Count == 0)
+        {
+            allAlbums = CollectAlbums();
+            ApplyHomeStyle();
+        }
         // A biblioteca terminou de carregar: o fundo que dependia dela pode começar
         if (visible && Host.Library.Loaded && Host.Config.MenuBackground != "default") StartBackground();
     }
@@ -258,7 +287,11 @@ public sealed class MainMenuScreen : ScreenPage
         ScreenTheme style = Host.Style;
         TrackInfo? track = Host.CurrentTrack;
         card.Visibility = track == null || !style.Def.MenuCard ? Visibility.Collapsed : Visibility.Visible;
-        if (track == null) return;
+        if (track == null)
+        {
+            RefreshStyledNowPlaying();   // (hub, top shelf: a video playing shows there)
+            return;
+        }
 
         cardLabel.Text = Host.MenuText(L("menu.now_playing"));
         cardLabel.Foreground = style.DimBrush;
@@ -267,9 +300,10 @@ public sealed class MainMenuScreen : ScreenPage
         NameText.Set(cardArtist, track.Artist, RomanPlace.NowPlaying, Host, 0.8);
         cardArtist.Foreground = style.SecondaryBrush;
         cardImage.Source = Host.CurrentCover;
+        RefreshStyledNowPlaying();
     }
 
-    private string TitleText() => Host.Config.MenuTitle switch
+    private string TitleText() => AppMode.Movies && Host.Config.MenuTitle != "hidden" ? AppMode.Name : Host.Config.MenuTitle switch
     {
         "music" => L("menu.title_music"),
         "musicbee" => L("menu.title_musicbee"),
@@ -278,7 +312,8 @@ public sealed class MainMenuScreen : ScreenPage
 
     /// <summary>"Buscar" e "Fila" podem ser escondidos do menu (Configurações → Menu principal). Os atalhos continuam valendo.</summary>
     private bool EntryVisible(int i) =>
-        !(entries[i].IsSearch && !Host.Config.MenuShowSearch) && !(entries[i].TitleKey == "menu.queue" && !Host.Config.MenuShowQueue);
+        !(entries[i].IsSearch && !Host.Config.MenuShowSearch) && !(entries[i].TitleKey == "menu.queue" && !Host.Config.MenuShowQueue)
+        && !(entries[i].IsYoutube && !Host.Config.MenuShowYoutube);
 
     /// <summary>O próximo item visível, andando na direção dada (circular).</summary>
     private int Step(int from, int direction)
@@ -326,13 +361,14 @@ public sealed class MainMenuScreen : ScreenPage
             _ => HorizontalAlignment.Left,
         };
         listPanel.HorizontalAlignment = horizontal;
+        listHost.HorizontalAlignment = horizontal;
         header.HorizontalAlignment = horizontal;
         listSide = horizontal;
 
         // Texto à direita: o menu vai para o canto direito da tela, com a barra de seleção na borda direita de cada linha
         // (o cartão do que está tocando passa para a esquerda)
         rightLayout = align == "right";
-        Grid.SetColumn(listPanel, rightLayout ? 1 : 0);
+        Grid.SetColumn(listHost, rightLayout ? 1 : 0);
         Grid.SetColumn(card, rightLayout ? 0 : 1);
         card.HorizontalAlignment = HorizontalAlignment.Left;
         card.Margin = rightLayout ? new Thickness(0, 0, 60, 0) : new Thickness(60, 0, 0, 0);
@@ -376,6 +412,7 @@ public sealed class MainMenuScreen : ScreenPage
         if (!EntryVisible(selected)) selected = Step(selected, 1);   // o item escolhido foi escondido
         RefreshCard();
         UpdateSelection(animate: false);
+        ApplyHomeStyle();
 
         // Mudou o tipo de fundo nas configurações enquanto o menu estava aberto
         if (visible && backgroundMode != Host.Config.MenuBackground) StartBackground();
@@ -405,12 +442,14 @@ public sealed class MainMenuScreen : ScreenPage
     {
         Entry entry = entries[selected];
         if (entry.IsSearch) Host.StartSearch();
+        else if (entry.IsYoutube) Host.OpenYoutube();
         else if (entry.Target is ScreenId target) Host.Navigate(target);
         else Host.ExitApp();
     }
 
     public override bool HandleAction(InputAction action)
     {
+        if (HomeStyle != "list") return HandleStyledAction(action);
         switch (action)
         {
             case InputAction.Up:
@@ -424,8 +463,8 @@ public sealed class MainMenuScreen : ScreenPage
             case InputAction.Accept:
                 Activate();
                 return true;
-            case InputAction.ToggleLyrics:    // triângulo / Y: atalho para o "Tocando agora"
-                Host.Navigate(ScreenId.NowPlaying);
+            case InputAction.ToggleLyrics:    // triângulo / Y: atalho para o "Tocando agora" (no Media Center, para a biblioteca)
+                Host.Navigate(AppMode.Movies ? ScreenId.Videos : ScreenId.NowPlaying);
                 return true;
         }
         return false;
@@ -442,6 +481,7 @@ public sealed class MainMenuScreen : ScreenPage
                 (InputAction.Back, "hint.back"),
             };
             if (Host.Config.MenuHoldForMini) hints.Add((InputAction.Back, "hint.hold_mini"));   // segurar o mesmo botão
+            if (HomeStyle == "shelf") hints.Insert(0, (InputAction.PrevTrack, "hint.home_menu"));   // LB / RB: the menu across the top
             return hints;
         }
     }

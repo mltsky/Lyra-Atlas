@@ -17,7 +17,7 @@ MusicBee is under `Program Files` and you installed for the current user only. R
 The plugin writes MusicBee's *Love* flag. If it does not change, send `%AppData%\MusicBee\HtpcBridge\log.txt` (it logs each attempt).
 
 ## Half-star album ratings
-MusicBee's own "Album Rating" tag is not read. The album rating shown is the one you set in HTPC Player, or the average of the track ratings.
+MusicBee's own "Album Rating" tag is not read. The album rating shown is the one you set in Lyra, or the average of the track ratings.
 
 ## Artist photo or biography missing
 They come from TheAudioDB (with Deezer and Wikipedia as backups) and need internet the first time for each artist; lesser-known artists may have none. *Settings → Advanced → Clear cover and artist cache* forces a new lookup. The image **gallery** is saved after its first download; delete `%AppData%\HtpcPlayer\Gallery\<artist folder>` to fetch it again.
@@ -26,7 +26,7 @@ They come from TheAudioDB (with Deezer and Wikipedia as backups) and need intern
 The app asks Windows to bring itself to the front on start and when returning from the mini player. If another app is stealing focus, click the taskbar entry once; please report it.
 
 ## Crashes and diagnostics
-Unexpected errors are written to `%AppData%\HtpcPlayer\crash.log` and the app tries to keep running. *Settings → Advanced → Show developer options* reveals the data-folder button. `F9` shows a diagnostics overlay (layout and lyrics state) that is useful in bug reports together with a screenshot.
+Unexpected errors are written to `%AppData%\HtpcPlayer\crash.log` and the app tries to keep running. If the app freezes, `crash.log` gets a *hang watch* note with its last steps and its memory and handles. `trace.log` in the same folder logs those numbers every 30 minutes. Send both files with a freeze report. *Settings → Advanced → Show developer options* reveals the data-folder button. `F9` shows a diagnostics overlay (layout and lyrics state) that is useful in bug reports together with a screenshot.
 
 ## Controller not detected
 Settings → Controls and Guides → *Controller type*: try *XInput*. PlayStation controllers need Steam Input or DS4Windows (they present as an Xbox controller). The button guide style can be forced to PlayStation.

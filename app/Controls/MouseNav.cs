@@ -39,7 +39,8 @@ public static class MouseNav
             lastResult = true;
             return true;
         }
-        lastResult = Math.Abs(p.X - lastX) + Math.Abs(p.Y - lastY) >= 1;
+        // in long: the first position (int.MinValue) made Math.Abs overflow
+        lastResult = Math.Abs((long)p.X - lastX) + Math.Abs((long)p.Y - lastY) >= 1;
         lastX = p.X;
         lastY = p.Y;
         return lastResult;

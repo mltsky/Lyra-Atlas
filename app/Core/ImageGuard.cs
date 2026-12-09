@@ -31,6 +31,13 @@ public static class ImageGuard
         return $"formato desconhecido ({b.Length} bytes)";
     }
 
+    /// <summary>A JPEG's or PNG's size from its header (no decoder involved). false: another format, or no size found.</summary>
+    public static bool TrySize(byte[] b, out int width, out int height)
+    {
+        if (TryJpeg(b, out width, out height, out _, out _, out _)) return true;
+        return TryPng(b, out width, out height, out _, out _, out _);
+    }
+
     /// <summary>false se o cabeçalho mostra algo que o decodificador não aguenta com segurança.</summary>
     public static bool IsSafe(byte[] b, out string reason)
     {
@@ -131,10 +138,15 @@ public static class ImageGuard
     /// Lê e decodifica SEM marcador nem quarentena. É o caminho das fotos de artistas (lidas por um decodificador gerenciado, que não consegue
     /// derrubar o programa) e das capas: antes, um fechamento qualquer deixava marcadores que bloqueavam, por engano, fotos boas para sempre.
     /// </summary>
+    private static readonly HashSet<string> traced = new(StringComparer.OrdinalIgnoreCase);
+
     public static T? ReadFile<T>(string path, Func<byte[], T> decode, bool trace) where T : class
     {
         byte[] bytes = File.ReadAllBytes(path);
-        if (trace)
+        // (each file in the trace once a session: the same photos were written down every time a list showed them)
+        bool first;
+        lock (traced) first = traced.Add(path);
+        if (trace && first)
             CrashLog.Mark("imagem: " + Path.GetFileName(Path.GetDirectoryName(path)) + "/" + Path.GetFileName(path) + "  " + Describe(bytes));
         return decode(bytes);
     }

@@ -2,6 +2,8 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using HtpcPlayer.Core.Local;
+
 namespace HtpcPlayer.Core;
 
 /// <summary>Configuração do usuário, em %AppData%\HtpcPlayer\config.json.</summary>
@@ -18,6 +20,152 @@ public sealed class AppConfig
     public string LaunchMode { get; set; } = "minimized"; // minimized | hidden | normal
     public string MusicBeePath { get; set; } = "";
 
+    // ---- Player engine: the app's own (standalone, the default) or MusicBee through its plugin
+    public string PlayerMode { get; set; } = "standalone";   // standalone | musicbee
+    public bool StandaloneSetupDone { get; set; }             // the first-run offer (import from MusicBee, folders) was answered
+    public List<string> MusicFolders { get; set; } = new();   // folders the standalone library scans (besides MusicBee's files)
+    public bool ScanOnStart { get; set; } = true;             // look for new, changed and removed files when the app opens
+    public bool MusicBeeImportPlaylists { get; set; } = true; // MusicBee's playlists come in with its library (off: only the songs)
+    public bool MusicBeeSyncOnStart { get; set; } = true;     // bring in what is new in MusicBee when the app opens (after one import)
+    public string MusicBeeSyncMethod { get; set; } = "export"; // export (MusicBee's XML export, or MusicBee itself if it is open) | launch (opens MusicBee hidden, syncs, closes it)
+    public string MusicBeeXmlPath { get; set; } = "";         // "" = found by itself (iTunes Music Library.xml in MusicBee's library folder)
+    public bool MusicBeeImported { get; set; }                // a MusicBee library was imported at least once
+    public string ReplayGain { get; set; } = "none";          // none | track | album (standalone engine)
+    public List<string> CustomTags { get; set; } = new();     // tags of one's own (Settings › Tags and files › Custom tags)
+    public double ReplayGainPreamp { get; set; }               // dB added to the ReplayGain
+    public double ReplayGainDefault { get; set; } = -7;        // dB for songs without ReplayGain tags
+    public bool ReplayGainPeakProtect { get; set; } = true;    // never louder than the song's peak allows (no clipping)
+
+    // ---- Settings › Sound (the app's own player)
+    public string AudioDriver { get; set; } = "vlc";           // vlc | vlc_directsound | vlc_waveout | wasapi | wasapi_exclusive | asio | directsound | waveout
+    public string? AudioDevice { get; set; }                   // the device's id ("" / null: the default)
+    public int AudioBits { get; set; } = 32;                   // 16 | 24 | 32 (floating point)
+    public int AudioSampleRate { get; set; }                   // 0: each song's (exclusive, ASIO) or the device's; or a fixed rate
+    public int AudioResampleQuality { get; set; } = -1;        // -1: VLC's own; 0..4 SoX quick..very high
+    public int AudioBufferMs { get; set; } = 300;
+    public bool AudioLoadToMemory { get; set; }
+    public string AudioChannels { get; set; } = "auto";        // auto | stereo | mono
+    public string AudioUpmix { get; set; } = "off";            // off | quad | 5.1 | 7.1
+    public double CrossfadeSec { get; set; }                   // 0: off
+    public bool CrossfadeKeepAlbums { get; set; } = true;      // an album's songs in a row are not cross-faded
+    public bool CrossfadeOnSkip { get; set; }
+    public bool VolumeLog { get; set; }                        // the volume slider along a logarithmic curve
+    public bool RemoteApi { get; set; } = true;               // control API for other apps on this computer only (http://127.0.0.1:port/api)
+    public int RemoteApiPort { get; set; } = AppMode.Movies ? 8976 : 8975;   // Media Center has its own port (both can run at once)
+    public string RemoteApiToken { get; set; } = "";          // "" = none (only this computer can reach it anyway)
+    public bool PhoneRemote { get; set; }                     // the phone remote (Android app) on the home network: off until turned on
+    public int PhoneRemotePort { get; set; } = 8977;          // its port (the phone finds the computer by itself on UDP 8978)
+    public List<PairedPhone> PairedPhones { get; set; } = new();   // phones paired with a code (only a hash of each one's key is kept)
+    public bool ShareNowPlaying { get; set; } = true;         // what is playing goes to Windows' media overlay, media keys and other apps
+    public Dictionary<string, string> TagFieldNames { get; set; } = new(); // own tag names for disc_name, release_type, media_type, label, mood, publisher
+
+    // ---- Tags and files (Music Player's own engine)
+    public List<string>? UnwantedTags { get; set; }            // tag fields removed by "Clean the tags" (null = TagTools.DefaultUnwanted)
+    public List<string> UnwantedTagsExtra { get; set; } = new(); // fields the user added to the list (shown beside the common ones)
+    public string CleanAuto { get; set; } = "new";             // off | new (new music: the new-music folder and MusicBrainz) | edited (also every song saved in the tag editor)
+    public bool CleanId3v1 { get; set; } = true;               // the old ID3v1 tag goes too
+    public bool TidyYear { get; set; } = true;                 // the year as 4 digits (2016-05-13 → 2016)
+    public bool TidySpaces { get; set; } = true;               // "_" and "%20" become spaces
+    public bool TidyCaseWords { get; set; } = true;            // Feat → feat, Vs → vs, Dj → DJ, Mc → MC
+    public bool TidyPublisherToLabel { get; set; } = true;     // the publisher becomes the label (when there is no label)
+    public bool TidyTrimSpaces { get; set; } = true;           // no double spaces, nothing at the ends
+    public bool TidyTrackNumbers { get; set; } = true;         // track and disc numbers without leading zeros ("03" → "3")
+    public bool TidyReleaseType { get; set; } = true;          // release types capitalized (album → Album, ep → EP, dj-mix → DJ-mix)
+    public string OrganizePattern { get; set; } = @"%albumartist%\%album%\$num(%track%,2). %title%";
+    public List<string> OrganizePatterns { get; set; } = new(); // the user's own patterns (beside TagTools.Patterns)
+    public string OrganizeRoot { get; set; } = "";             // "" = the first music folder
+    public bool OrganizeMove { get; set; } = true;             // move the files (off: copy them, the originals stay)
+    public bool OrganizeCleanFolders { get; set; } = true;     // folders left empty (or with only pictures and .cue/.log/.m3u) are deleted
+    public bool OrganizeAfterEdit { get; set; }                // a song saved in the tag editor goes to its place by itself
+    public bool MbConfirm { get; set; } = true;                // MusicBrainz: show what it found and the changes first (off: the best match is applied by itself, when sure)
+    public bool MbCover { get; set; } = true;                  // the cover from the Cover Art Archive (when the song has none, or always with MbCoverReplace)
+    public bool MbCoverReplace { get; set; }
+    public bool MbFullDate { get; set; }                       // the full release date (2016-02-14) instead of only the year
+    public bool MbOriginalYear { get; set; } = true;           // the year of the first release (not of this edition)
+    public bool MbGenres { get; set; } = true;                 // the genres MusicBrainz users gave the album (when the song has none)
+    public bool MbArtistCredits { get; set; } = true;          // the artist as credited ("Kanye West feat. Rihanna"), not only the main one
+    public bool MbIds { get; set; }                            // write the MusicBrainz IDs (MUSICBRAINZ_ALBUMID...) into the files
+    public List<string> MbFields { get; set; } = new() { "title", "artist", "album", "album_artist", "year", "track_no", "disc_no", "label", "release_type", "media_type", "disc_name", "genre" };
+    public string InboxFolder { get; set; } = "";              // the new-music folder ("" = none)
+    public bool InboxWatch { get; set; } = true;               // watch it while the app is open (off: only "Look now" and when the app opens)
+    public bool InboxMusicBrainz { get; set; } = true;         // new music is looked up on MusicBrainz (automatic, only sure matches)
+    public bool InboxOrganize { get; set; } = true;
+    // ---- library categories: modern (the default), classical, soundtracks
+    public Dictionary<string, string> FolderCategories { get; set; } = new(StringComparer.OrdinalIgnoreCase);   // music folder → classical | soundtracks
+    public Dictionary<string, string> CategoryRoots { get; set; } = new();     // classical | soundtracks → where organized music goes ("" = its first folder)
+    public Dictionary<string, string> CategoryPatterns { get; set; } = new();  // classical | soundtracks → naming pattern
+    public Dictionary<string, List<FieldRule>> CategoryRules { get; set; } = new();   // classical | soundtracks → their own field rules (modern: OrganizeRules)
+    public Dictionary<string, string> CategoryInbox { get; set; } = new();     // classical | soundtracks → its new music folder
+    public List<string>? UnwantedTagsClassical { get; set; }   // null = the modern list without the fields classical music uses
+    public string LibraryTriggers { get; set; } = "category";
+    public string LibraryCategory { get; set; } = "modern";
+    public string ComposerPeriod { get; set; } = "all";
+    public Dictionary<string, TabView> TabViews { get; set; } = new();   // each tab's own view ("classical/library.works", and its pages: ".../artistalbums")
+    public List<string> HiddenTabs { get; set; } = new() { "classical/library.tracks", "soundtracks/library.st_composers" };   // library tabs turned off ("category/tab")
+    public string PillStyle { get; set; } = "highlight";      // the library's category and period buttons: highlight (the lists' selection style) | a selection style | text
+    public string PillColor { get; set; } = "category";       // category (each one's color) | text | accent | #RRGGBB
+    public string ReviewButtonStyle { get; set; } = "highlight";   // the review's main button (Add now): same choices
+    public string ReviewButtonColor { get; set; } = "category";
+    public bool LibrarySearchBackground { get; set; } = true;   // the search button's background (off: only the magnifier and the text)
+    public Dictionary<string, string> LastTabs { get; set; } = new();   // each category's last tab ("classical" → "library.works")
+    public string LibrarySearchButton { get; set; } = "bar";  // a search for the mouse at the top right of the library: bar | icon | off
+    public string? DiscogsToken { get; set; }                  // Discogs' personal token (its search needs one; discogs.com › Settings › Developers)
+    public bool WorkInfo { get; set; } = true;
+    // ---- soundtracks found and filled in by themselves
+    public bool AutoSoundtracks { get; set; } = true;          // songs that look like soundtracks (release type, genre, album name) are in Soundtracks
+    public bool AutoClassical { get; set; }                    // songs of the Classical genre (or with a work) are in Classical
+    public bool SoundtrackLookup { get; set; } = true;         // each soundtrack's game, movie or show, its year and franchise, looked up online
+    public bool SoundtrackCovers { get; set; } = true;         // and their covers (and the franchises' pictures)
+    public bool SoundtrackDescriptions { get; set; } = true;   // and their descriptions
+    public bool SoundtrackWriteTags { get; set; }              // up to 2.0.14 (now SoundtrackStore = "tags")
+    public string? SoundtrackStore { get; set; } = "folder";    // where what is found (and changed by hand) is kept: folder (soundtrack.json in the album's folder) | app | tags
+    public string? RawgKey { get; set; }                        // rawg.io › API (free key): games' names, years, descriptions, backgrounds
+    public string? ScreenScraperDevId { get; set; }             // screenscraper.fr: a developer account (asked on its forum)
+    public string? ScreenScraperDevPassword { get; set; }
+    public string? ScreenScraperUser { get; set; }              // your own account (more requests a day), optional
+    public string? ScreenScraperPassword { get; set; }
+    public string? TvdbKey { get; set; }                        // TheTVDB, Fanart.tv, OMDb: shared with Media Center (and the Videos' settings)
+    public string? TvdbPin { get; set; }
+    public string? FanartKey { get; set; }
+    public string? OmdbKey { get; set; }
+    public Dictionary<string, List<string>> SoundtrackSourceOrder { get; set; } = new();   // games, movies, shows, anime, franchises → their sources in order
+    public List<string> SoundtrackSourcesOff { get; set; } = new();                       // "games:rawg"
+    public bool CategoryCaps { get; set; }                     // the category and period names in capitals
+    public bool CategoryTextColors { get; set; } = true;       // names and lines in their category's color (off: the theme's); the marks of where you are keep it
+    public bool SettingsSearchCategory { get; set; } = true;   // "Search" first in the settings' list (off: only the button and Ctrl+F)
+    public string SoundtrackPictures { get; set; } = "title";  // the titles' and franchises' pictures: title (the game's, movie's... cover) | album (the album's)
+    public string? IgdbClientId { get; set; }                  // IGDB (games, franchises): a Twitch app's client ID and secret
+    public string? IgdbClientSecret { get; set; }
+    public string? SteamGridDbKey { get; set; }                // SteamGridDB (game covers)
+    public string? TmdbKey { get; set; }                       // TMDB (movies; empty: the Videos' key)                 // works' dates, catalogue numbers and descriptions (MusicBrainz, Wikidata, Wikipedia)        // the composers' period filter (all, baroque, classical, romantic...)    // the category the library shows (remembered)  // LT / RT in the library: category (switch) | letters (jump by letter)
+    public bool MbClassical { get; set; } = true;              // MusicBrainz fills composer, work, movement and conductor
+    public bool InboxReview { get; set; } = true;              // new music waits in the review (off: it is processed by itself, as before)
+    public string RemovedFolder { get; set; } = "";   // where albums moved out of the library go ("": "Removed from library" beside the first music folder)
+    public string InboxRefused { get; set; } = "move";         // refused releases: leave (stay, not offered again) | move (to the folder's "_Refused") | recycle (Recycle Bin)
+    public string OpenFolderWith { get; set; } = "explorer";   // "Open the file's folder": explorer (Windows) | app (the app's own file browser)            // new music goes into the library's folders (off: it stays, only cleaned and added)
+    // ---- lyrics from the internet (Music Player's own engine)
+    public bool LyricsDownload { get; set; } = true;           // a song that starts without lyrics gets them in the background
+    public string LyricsSaveAs { get; set; } = "lrc";          // lrc (a .lrc next to the song; .txt for plain text) | embed (in the song's lyrics tag) | both
+    public List<string> LyricsSources { get; set; } = new(LyricsFinder.AllSources);   // the order they are tried in
+    public List<string> LyricsSourcesOff { get; set; } = new();
+    public bool LyricsPreferSynced { get; set; } = true;
+    public bool LyricsAutoToast { get; set; }                  // a message when lyrics fetched by themselves were (or weren't) found (searching by hand always says)
+    public string LyricsSkipGenres { get; set; } = "Classical; Instrumental";   // songs of these genres are not looked up by themselves
+    public int LyricsRetryDays { get; set; } = 30;             // a song nothing was found for is tried again after this many days (0 = never)
+    public bool InboxLyrics { get; set; } = true;
+    /// <summary>New music with a MusicBrainz release gets its booklet scans from the Cover Art Archive (a "Booklet" folder).</summary>
+    public bool InboxBooklets { get; set; } = true;              // new music gets its lyrics too
+    public List<FieldRule> OrganizeRules { get; set; } = FieldRule.Defaults();   // extras for fields in file names ("Album" → "Studio Albums")
+    // names in other forms (written into the tags by "Clean the tags", and after MusicBrainz)
+    public string NamesArtist { get; set; } = "keep";          // keep | romanized | translated (translated falls back to the romanization)
+    public string NamesTitle { get; set; } = "keep";
+    public string NamesAlbum { get; set; } = "keep";
+    public bool NamesAlbumArtistOriginal { get; set; } = true; // when the artist changes form, the album artist keeps (or gets) the original name
+    public bool NamesSort { get; set; }                        // artist sort and album artist sort = their Latin forms
+    public bool NamesKeepInTags { get; set; }                  // the title's romanization in ROMANIZED and its translation in TRANSLATED
+    public string TranslateLanguage { get; set; } = "en";      // what "translated" means: en, pt, es, ja... ("app" = the app's language)
+    public bool TranslateLatin { get; set; }                   // names already in Latin letters are translated too (off: only other scripts)
+
     // ---- Janela
     public bool Fullscreen { get; set; }
     public bool RememberWindow { get; set; } = true;
@@ -33,18 +181,24 @@ public sealed class AppConfig
     public string IconPack { get; set; } = "";
     public string MenuFont { get; set; } = "";            // "" = a do tema; vale para menus, biblioteca e configurações
     public string LyricsFont { get; set; } = "";          // "" = a do tema
+    /// <summary>The "Album colors" background: soft glows ("glow") or a straight gradient ("gradient").</summary>
+    public string ColorsStyle { get; set; } = "glow";
+    /// <summary>How its colors are picked from the cover: "palette", "main", "vivid", "deep".</summary>
+    public string ColorsPick { get; set; } = "palette";
     public string? BackgroundMode { get; set; }           // blur | colors | solid
     public int? BlurRadius { get; set; }
     public double DimBoost { get; set; }                  // somado ao escurecimento do tema (-0.4 a +0.4)
     public int? CoverRadius { get; set; }                 // cantos da capa do álbum
     public bool? RoundBars { get; set; }                  // barras de progresso/volume arredondadas
     public double? ScreenDim { get; set; }                // escurecimento atrás das telas cheias (null = o do tema)
+    public string? ClassicalArtistShape { get; set; }          // Classical's composers and performers: their own picture shape (null: the general one)
     public string ArtistShape { get; set; } = "circle";   // circle | squircle | rounded (foto do artista)
     public int ArtistRotateSeconds { get; set; } = 15;    // troca de foto no fundo "artista"
     public bool ShowVolume { get; set; } = true;
     public string RatingMode { get; set; } = "popup";     // popup | inline
     public bool ShowHints { get; set; } = true;
     public bool ShowSplash { get; set; } = true;
+    public bool StartInTray { get; set; }                  // abrir escondido na bandeja (sem tela de abertura); também com --tray
     public bool MinimizeToTray { get; set; }               // minimizar o player principal esconde a janela e deixa um ícone na bandeja
     public string SplashTitle { get; set; } = "";          // vazio = o nome do programa
     public string SplashBackground { get; set; } = "color"; // color | cover (última capa tocada) | artist (última foto de artista) | collage (último mosaico do menu)
@@ -55,6 +209,11 @@ public sealed class AppConfig
     public string SplashGoodbye { get; set; } = "";        // vazio = "Até logo"
     public bool ExitSplash { get; set; } = true;          // tela de despedida com fade ao sair do player principal
     public string StartScreen { get; set; } = "menu";      // menu | nowplaying
+    public string MoviesStartScreen { get; set; } = "home";   // Media Center: home | library
+    public bool MoviesHomeTitle { get; set; } = true;          // Media Center' home: the app's name at the top
+    public string MoviesShelfStyle { get; set; } = "standard"; // standard | bold (bigger posters with their titles, on a panel)
+    public string MoviesPillStyle { get; set; } = "solid";     // the chosen button on the home screen: solid | glass (see-through)
+    public List<string> MoviesHiddenHome { get; set; } = new(); // home screen buttons turned off (library, favorites, movies, search, exit...)
     public bool UppercaseMenus { get; set; }               // menu principal, categorias e títulos em MAIÚSCULAS
     public bool UppercaseTabs { get; set; }                // abas da biblioteca em MAIÚSCULAS
     public string QueueAddMode { get; set; } = "ask";      // ask | next | last
@@ -123,18 +282,30 @@ public sealed class AppConfig
     public string KeyboardCapitalize { get; set; } = "off"; // off | words (toda palavra) | second (palavras depois da primeira)
     public bool KeyboardTopFade { get; set; }               // a borda de cima do teclado some em degradê
     public bool MiniDebug { get; set; }                     // tela de diagnóstico no mini (para capturas)
+    public bool GenresTab { get; set; }                     // the Genres tab of the modern library (TV mode), with its sub-genres
     public bool FavoritesTab { get; set; } = true;         // aba "Favoritos" (álbuns favoritos) na biblioteca
     public string AlbumFilter { get; set; } = "all";       // all | favorites | rated: filtra a aba Álbuns e a busca
     public bool? AlbumTrackCovers { get; set; }            // capa em cada linha da lista de faixas do álbum
 
     public int? LibraryCoverRadius { get; set; }           // canto das capas na biblioteca (null = tema)
     public string TrackPlayMode { get; set; } = "from_here";  // from_here | only_track: o que A faz numa faixa da lista
+    public string SelectionMotion { get; set; } = "off";      // off | pulse | wave | sweep: the selection marks and card outlines moving
+    public bool MiniParticles { get; set; } = true;            // the mini player shows the particles too (when the theme or the settings have them)
     public string? HighlightStyle { get; set; }               // estilo da marca de seleção (null = o do tema)
     public string? SparkleStyle { get; set; }                 // sparkle | bokeh | stars | dust (null = o do tema)
     public bool PluginShortTitles { get; set; }               // usa o título curto dos itens de plugin ("Watch Music Video")
     public string? VideoSearchQuery { get; set; }             // texto de busca do vídeo (null = o padrão). Campos: {artist} {title} {album} {year}
-    public bool NowPlayingVideoButton { get; set; }           // botão de vídeo na fileira de controles do Tocando agora
+    public bool NowPlayingVideoButton { get; set; } = true;          // botão de vídeo na fileira de controles do Tocando agora
     public bool VideoPausesMusic { get; set; } = true;        // pausa a música enquanto um vídeo (plugin) toca dentro do player
+    public bool YoutubeSmartMatch { get; set; } = true;       // music video: the results scored (artist's channel, "official video", length...); unsure: the top 3 to choose
+    public bool YoutubeRememberPicks { get; set; } = true;    // the video chosen for a song plays next time (youtube-picks.json)
+    public bool YoutubeUseTvApp { get; set; } = true;         // music videos play in YouTube's TV app (false: the embedded player)
+    public bool YoutubeTvAdBlock { get; set; } = true;        // YouTube's TV app without the ads
+    public bool MenuShowYoutube { get; set; } = true;         // "YouTube" (the TV app) in the main menu
+    public string? LastSeenVersion { get; set; }              // the version last started: a newer one shows "What's new"
+    public string ResumeSong { get; set; } = "paused";        // the app's own engine at the start: the song where it was (paused | play | off: from its start)
+    public bool ShowWhatsNew { get; set; } = true;            // "What's new" after an update
+    public bool VideoButtonMigrated { get; set; }             // 2.15: the Now Playing video button turned on once (it's built in now)
     public bool MouseHoverSelect { get; set; } = true;        // passar o mouse seleciona o item
     public bool MouseHideIdle { get; set; } = true;           // esconde o ponteiro depois de alguns segundos parado
     public bool MouseNavButton { get; set; } = true;          // botão de voltar/menu na tela quando o mouse se mexe
@@ -164,6 +335,16 @@ public sealed class AppConfig
     public bool MiniTopmost { get; set; } = true;              // sempre por cima das outras janelas
     public double? MiniLeft { get; set; }                      // canto superior esquerdo do cartão (null = canto inferior direito da tela)
     public double? MiniTop { get; set; }
+    public string MiniPivot { get; set; } = "bottom-right";    // the point that stays put when the mini player changes size (9 points)
+    public bool MiniRelative { get; set; }                     // place and size follow the screen's resolution (instead of exact units)
+    public double? MiniRelX { get; set; }                      // the pivot's place, as a share of the screens (0 to 1), for MiniRelative
+    public double? MiniRelY { get; set; }
+    public double? MiniRefHeight { get; set; }                 // the screen's height when MiniRelative was turned on (the size is kept in proportion)
+    public bool MiniAllDesktops { get; set; }                  // the mini player follows to every virtual desktop
+    public bool MiniOpenNoFocus { get; set; }                  // opened from outside (command line, control API): without taking the keyboard
+    public bool MiniResizeEdges { get; set; }                  // the card's edges can be dragged to resize it (it keeps its shape)
+    public bool MiniCtrlResize { get; set; } = true;           // Ctrl + / Ctrl - / Ctrl 0 resize the mini player
+    public bool MiniBorder { get; set; }                       // the thin light line around the card
     public string MiniHotkey { get; set; } = "Ctrl+Alt+M";
     public string MiniBackground { get; set; } = "cover";      // cover (capa desfocada) | colors (cores do álbum) | artist (foto do artista) | none
     public double MiniDim { get; set; } = 0.55;                // quanto escurecer o fundo (0 a 0,9)
@@ -171,20 +352,202 @@ public sealed class AppConfig
     public double MiniAnimSpeed { get; set; } = 1.0;           // 0,5 (lento) a 2,5 (rápido)
     public bool MiniShowPin { get; set; } = true;             // o alfinete de "sempre por cima" no cabeçalho
     public bool MiniShowName { get; set; } = true;            // o nome ("Mini player" / da página) no cabeçalho
+    public bool MiniMenuShowsTrack { get; set; } = true;     // the playing song (title, artist) at the top of the mini player's menu
+    public bool MiniEpisodesWide { get; set; } = true;       // Media Center: the mini mode's episodes in their own shape (wide pictures), as in the library
+    public bool MiniStartsOnVideo { get; set; }               // Media Center: the mini mode opens on the video playing (not on Now watching)
     public bool MiniHidesMain { get; set; } = true;           // ao abrir o mini player, esconde o player principal
     public bool MiniReturnsToMain { get; set; }               // ao fechar o mini player, volta ao principal (sempre; senão só se ele estava em foco)
     public bool MiniLyricsOverlay { get; set; }               // a letra aparece SOBRE a capa (com um escurecimento transparente), em vez de escondê-la
     public bool MiniLyricsSingleLine { get; set; }         // letra de uma linha só (embaixo do volume e sobre a capa)
     public bool MiniLyricsItalic { get; set; }             // letra em itálico no mini player
+    public bool MiniLyricsThree { get; set; }              // the mini player's Lyrics page: only three lines (before, sung, next)
+
+    // ---- the desktop mode (the window for the mouse)
+    public string DesktopTheme { get; set; } = "app";      // app (the app's theme, over the cover blurred) | dark | light
+    public string DesktopCategory { get; set; } = "modern";
+    public double DesktopFilterWidth { get; set; } = 250;  // the filter column's width
+    public string DesktopFilterKind { get; set; } = "artists";   // artists (composers, franchises) | genres
+    /// <summary>The desktop library's letter bar: "albums" (beside them), "artists" (beside the artists' panel) or "off".</summary>
+    public string DesktopLetterBar { get; set; } = "albums";
+    /// <summary>The desktop library's left panel: a search icon beside its tabs (to find a name in it).</summary>
+    public bool DesktopFilterSearch { get; set; } = true;
+    /// <summary>The desktop mode's short messages (a song added, a setting saved...) at the bottom of its window.</summary>
+    public bool DesktopToasts { get; set; } = true;
+    /// <summary>Music dropped on a window waits in the review (which opens) instead of going straight into the library.</summary>
+    public bool DropReview { get; set; }
+    /// <summary>"Recently added" and "Top 25 most played" kept up to date by themselves (off: left as they are).</summary>
+    public bool AutoPlaylists { get; set; } = true;
+    /// <summary>How many songs "Recently added" holds.</summary>
+    public int AutoRecentCount { get; set; } = 100;
+    /// <summary>The control panel's volume bar always shown (off: it slides out under the mouse).</summary>
+    public bool DesktopVolumeShown { get; set; }
+    /// <summary>A disc's chapter name in the control panel, at the right edge of the seek bar's line.</summary>
+    public bool DesktopChapterName { get; set; } = true;
+    /// <summary>The review's "move into place as they're added", as last chosen.</summary>
+    public bool ReviewOrganize { get; set; }
+    /// <summary>The desktop library's left panel shown (off: the albums take the whole width; the panel's button brings it back).</summary>
+    public bool DesktopLeftPanel { get; set; } = true;
+    /// <summary>The taskbar's preview shows the playing song's card (cover, title, artist, album) instead of the window.</summary>
+    public bool TaskbarCard { get; set; } = true;
+
+    // ---- the quick search (a bar over everything, from a shortcut)
+    public string QuickSearchHotkey { get; set; } = "Ctrl+Alt+Space";
+    public string QuickSearchSize { get; set; } = "medium";      // small | medium | large
+    public bool QuickSearchTopmost { get; set; } = true;
+    public string QuickSearchCorners { get; set; } = "round";    // round | square
+    public string QuickSearchBlur { get; set; } = "light";       // off | light | strong
+    public double QuickSearchDim { get; set; } = 0.45;           // how dark the screen behind gets
+    /// <summary>The desktop mode's side panels hide when the mouse leaves them and come back at the window's edge.</summary>
+    public bool DesktopPanelsOnHover { get; set; }
+    /// <summary>How long (seconds) a side panel stays after the mouse leaves it (shown on hover).</summary>
+    public double DesktopPanelsHideSeconds { get; set; } = 0.35;
+    /// <summary>The open album: its cover beside the songs.</summary>
+    public bool DesktopAlbumCover { get; set; } = true;
+    /// <summary>The open album: its genre where the rating was (the rating moves after the title).</summary>
+    public bool DesktopAlbumGenre { get; set; }
+    /// <summary>The open album: under its genre, smaller, its secondary genres (the genre tag's names after the first comma).</summary>
+    public bool DesktopSecondaryGenres { get; set; } = true;
+    /// <summary>The left panel's genres: only each album's first genre (off: every genre of its genre tag).</summary>
+    public bool DesktopGenreFirstOnly { get; set; }
+    /// <summary>A genre's description (Wikipedia, or written) in a bubble when the mouse stays on it in the left panel.</summary>
+    public bool DesktopGenreInfo { get; set; } = true;
+    /// <summary>The open album's line shows its media (CD, Vinyl, Digital…) after its type.</summary>
+    public bool DesktopShowMedia { get; set; }
+    /// <summary>An artist's biography in a bubble when the mouse stays on them in the left panel.</summary>
+    public bool DesktopArtistBio { get; set; } = true;
+    /// <summary>Classical's Works view in the desktop library: a text list grouped by composer (instead of covers).</summary>
+    public bool DesktopWorksList { get; set; } = true;
+    /// <summary>Genres with their sub-genres (the desktop library's Genre tab: a genre opens to show the ones under it).</summary>
+    public bool DesktopGenreTree { get; set; } = true;
+    /// <summary>The desktop Now Playing's biography, a soundtrack playing: the game, film or show it's from (else the artist).</summary>
+    public bool DesktopBioTitle { get; set; } = true;
+    /// <summary>Lyrics in another script (Japanese, Korean, Russian...): each line's romanization, small, under it.</summary>
+    public bool RomanizeLyrics { get; set; }
+    /// <summary>Romanized lyrics: only the romanization shown, not the line in its own script (every mode).</summary>
+    public bool RomanizeLyricsOnly { get; set; }
+    /// <summary>The romanization's size under a line, beside the line's own (0.4 to 1).</summary>
+    public double RomanizeLyricsSize { get; set; } = 0.62;
+    /// <summary>Each genre's parent chosen by hand (genre → parent; "" = top level). The others are guessed.</summary>
+    public Dictionary<string, string> GenreParents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string DesktopSort { get; set; } = "artist";
+    /// <summary>The desktop albums' second sort (within the first: "none", or a field), and its direction.</summary>
+    public string DesktopSort2 { get; set; } = "none";
+    public bool DesktopSort2Desc { get; set; }    // the albums: artist | title | year | type | tracks
+    public bool DesktopSortDesc { get; set; }
+    public bool DesktopClassicalWorks { get; set; }        // classical: the works in place of the albums
+    public double? DesktopLeft { get; set; }
+    public double? DesktopTop { get; set; }
+    public double DesktopWidth { get; set; }
+    public double DesktopHeight { get; set; }
+    public bool DesktopMaximized { get; set; }
+    public bool DesktopOnStart { get; set; }
+    public string DesktopView { get; set; } = "library";   // library | nowplaying
+    public string DesktopNowTab { get; set; } = "lyrics";  // Now playing: lyrics | bio
+    public bool DesktopQueueOpen { get; set; } = true;     // the queue at the right
+    public double DesktopQueueWidth { get; set; } = 330;
+    public string DesktopSideTab { get; set; } = "queue";  // the side panel: queue | playlists
+    public bool DesktopCoverBehind { get; set; } = true;   // the app's look: the song's cover blurred behind the window
+    /// <summary>The desktop mode's picture behind: the song's cover ("cover") or the artist's picture ("artist").</summary>
+    public string DesktopBackdropSource { get; set; } = "cover";
+    /// <summary>How blurred the desktop mode's picture behind is, 0 (sharp) to 100.</summary>
+    public double DesktopBlurAmount { get; set; } = 60;
+    public string DesktopCoverSize { get; set; } = "medium";
+    public double DesktopZoom { get; set; } = 1.0;   // Ctrl + / Ctrl − (and Ctrl + wheel): the covers and posters bigger or smaller (0.6 to 1.8)   // the wall's covers: small | medium | large
+    public string DesktopAlbumClick { get; set; } = "open";    // a click on a cover: open (a double click plays) | play (a double click opens)
+    public bool DesktopPlayingMark { get; set; } = true;   // the album playing marked on its cover
+    public double DesktopLyricsSize { get; set; } = 20;
+    public bool DesktopLyricsItalic { get; set; }
+    public string DesktopStart { get; set; } = "last";     // open in the desktop mode at startup: last (if closed in it) | always | never
+    public string DesktopClose { get; set; } = "auto";
+    // (2.4)
+    public bool DesktopTabCard { get; set; } = true;       // the chosen view tab on a card (off: bold and underlined only)
+    public bool DesktopCaps { get; set; }                  // the tabs and categories in capitals
+    public bool DesktopGlow { get; set; }                  // a glow on what is chosen or playing
+    public bool DesktopQueueLibrary { get; set; } = true;  // the side panel shown with the library
+    public bool DesktopQueueNow { get; set; }              // ... and with Now playing
+    public bool DesktopCaptionYear { get; set; } = true;   // under a cover: the year
+    public bool DesktopCaptionType { get; set; }           // under a cover: the release type
+    public string DesktopAlbumGap { get; set; } = "normal";    // tight | normal | wide
+    public string DesktopDetailCover { get; set; } = "left";   // an opened album's cover: left | right
+    public bool DesktopShowMediaType { get; set; }         // an opened album: its type (game, movie, EP...) at the right
+    public string DesktopRoman { get; set; } = "below";    // songs' romanized or translated names: below | after | off
+    public bool DesktopArtistPics { get; set; } = true;    // the filter column's pictures
+    public string DesktopArtistShape { get; set; } = "circle"; // circle | squircle
+    public string DesktopArtistPicSize { get; set; } = "medium"; // small | medium | large
+    public bool DesktopFilterCounts { get; set; }          // how many albums, beside each name
+    public List<string> DesktopFilterTabs { get; set; } = new();   // the filter column's tabs besides the artists: tags (genre, year...)
+    public bool DesktopLyricsThree { get; set; }           // Now playing: only three lines of the lyrics
+    public bool DesktopSmallSplash { get; set; } = true;   // starting in the desktop mode: a small square splash in the middle of the screen
+    public bool DesktopSkipSplash { get; set; } = true;    // starting in the desktop mode: no splash screen
+    // (2.5)
+    public bool DesktopTrackDot { get; set; } = true;      // an opened album: the dot between a song's number and its title
+    public Dictionary<string, List<string>> DesktopFilterTabsBy { get; set; } = new();   // the filter column's tabs, per category
+    public Dictionary<string, string> DesktopFilterKindBy { get; set; } = new();         // the tab shown, per category
+    public bool DesktopLyricsWhite { get; set; }           // Now playing: the line sung in white (else the accent)
+    public bool DesktopLyricsGlow { get; set; }            // ... glowing
+    public bool DesktopParticles { get; set; } = true;     // the theme's particles (sparkles, bokeh...) in the desktop window
+    public bool DesktopTint { get; set; }                  // the song's cover's colors mixed over the look
+    public string DesktopCorners { get; set; } = "soft";   // square | soft | round
+    public string DesktopSpectrum { get; set; } = "off";   // the visualizer: off | bottom | full (behind everything)
+    public string DesktopSpectrumStyle { get; set; } = "bars";
+    public string DesktopSpectrumColors { get; set; } = "accent";
+    public double DesktopSpectrumOpacity { get; set; } = 0.35;
+    public double DesktopSpectrumHeight { get; set; } = 140;
+    public bool DesktopMixMigrated { get; set; }           // (2.5: the blurred cover once only for the app's look)
+    public string DesktopSettingsTab { get; set; } = "look";
+    // (2.5, second part)
+    public bool DesktopReflection { get; set; } = true;    // an opened album: its cover's reflection below it
+    public bool DesktopAlbumLyrics { get; set; } = true;   // an opened album: the line sung, under the song playing
+    public bool DesktopHighRes { get; set; }               // the wall's covers in high resolution
+    public bool DesktopLines { get; set; } = true;         // faint lines between the panels (moving as the selection motion)
+    public bool DesktopBarColors { get; set; } = true;     // the playback bar in the cover's colors
+    public string DesktopTypeJump { get; set; } = "artist_album";   // letters typed in the library: the artist's first album | an artist (filter) | an album
+    public bool DesktopStrongNumbers { get; set; }
+    public bool DesktopGlassBlur { get; set; } = true;     // the cards (settings, menus, editors) blur what's behind them; off: they only darken it
+    public bool DesktopVideosByArtist { get; set; }        // the Videos tab: music videos, live shows and DVDs grouped by artist
+    public List<string> AlbumVideoExcluded { get; set; } = new();   // "artist|album|video id": videos marked "not part of this album"
+    public bool DesktopTheater { get; set; }               // the Videos tab: theater mode (black around a video playing, no colors)
+    public string VideoResumeAsk { get; set; } = "ask";    // a video watched halfway: "ask" (continue or from the start), "resume", "start"
+    public bool DesktopVideoHideBar { get; set; }          // the Videos tab: the playback bar hidden
+    public bool DesktopShowLoved { get; set; } = true;
+    /// <summary>The playback bar in light, pastel tones of the cover's colors (dark text), in any look.</summary>
+    public bool DesktopBarLight { get; set; }
+    public bool DesktopBarBright { get; set; }             // the playback bar's colors brighter (still saturated)
+    public bool DesktopAltCovers { get; set; } = true;     // an opened album: the other pictures in its folder (not the booklet's)
+    // the equalizer (the app's own player; with MusicBee only on and off, its own equalizer)
+    public string AlbumVideosBackup { get; set; } = "";   // the video library's backup made before the albums' videos were moved (to undo it)
+    public bool EqEnabled { get; set; }
+    public double EqPreamp { get; set; }
+    public double[] EqBands { get; set; } = new double[10];
+    public string EqPreset { get; set; } = "flat";                                   // the preset chosen (its key; "" = changed by hand)
+    public Dictionary<string, double[]> EqUserPresets { get; set; } = new();         // presets of your own: preamp then 10 bands
+    public Dictionary<string, string> EqAlbumPresets { get; set; } = new();          // an album → its preset
+    public bool EqAuto { get; set; } = true;                                          // switch to an album's preset when it plays
+    public string EqDefaultPreset { get; set; } = "";                                // for albums without one ("" = keep the current)     // an opened album: a loved song's heart always shown
+    public bool DesktopBarLyrics { get; set; }             // the playback bar: the line sung, beside the song
+    public bool DesktopJumpMigrated { get; set; }         // (2.6.1: typing jumps to the artist's first album)         // an opened album: clearer song numbers
+    public bool DesktopDeepColors { get; set; } = true;    // the light look: the opened album and the playback bar still in the cover's deep colors
+    public bool MiniShowDesktop { get; set; } = true;      // the mini player's menu: "Desktop mode"     // the close button: auto (as the TV window: "minimize to the tray") | exit | tray               // the app was closed in the desktop mode: it opens in it
     public bool MiniProgressDot { get; set; } = true;      // bolinha no fim da barra de progresso
     public bool MiniVolumePercent { get; set; }            // mostra a porcentagem do volume
     public bool MiniLyricsBelow { get; set; }              // lista de letras rolando abaixo da barra de volume
     public bool MiniNextCover { get; set; } = true;        // capa no cartão "A seguir"
     public string MiniNextBackground { get; set; } = "glass";   // glass | match | black
+    /// <summary>The TV mode's shortcut while a video plays in the mini mode: on, the video goes on in the TV mode's player; off, the TV mode's main menu.</summary>
+    /// <summary>Classical's third tab in the mini player (and the phone): the periods (each with its composers) instead of the works.</summary>
+    public bool ClassicalPeriodsTab { get; set; }
+    public bool MiniVideoToTv { get; set; }
+        public double MiniVideoScale { get; set; } = 1.0;      // the floating video's size (the mini player as a video), apart from the card's
     public double MiniScale { get; set; } = 1.0;           // tamanho da janela (0,6 a 1,8)
     public bool MiniShowMainEntry { get; set; } = true;    // "Abrir o player principal" no menu do mini
     public bool MiniHoldBackForMain { get; set; } = true;  // segurar "voltar" abre o player principal
     public bool MiniVolumeAlways { get; set; }                // a barra de volume fica sempre visível no "Tocando agora" do mini player
+    /// <summary>The mini player's Now Playing: the line sung and the next one under the volume bar (with the cover shown).</summary>
+    public bool MiniLyricsSnippet { get; set; } = true;
+    /// <summary>The mini player's lyrics: their size, as a share of the usual (0,7 to 1,6).</summary>
+    public double MiniLyricsScale { get; set; } = 1.0;
+    /// <summary>The mini player's blurred background: how strong the blur is, as a share of the usual (0,25 to 2).</summary>
+    public double MiniBlur { get; set; } = 1.0;
     public bool MiniLyrics { get; set; }                    // a letra no lugar da capa     // atalho global (vale mesmo em segundo plano); vazio = sem atalho
     // Menu principal e destaque
     public bool MenuShowSearch { get; set; } = true;           // "Buscar" no menu principal
@@ -194,7 +557,9 @@ public sealed class AppConfig
     public bool SoftwareRendering { get; set; }                // desenha pela CPU em vez da placa de vídeo (vale ao reiniciar)
     public bool? EdgeFade { get; set; }                        // esmaece o que é cortado nas bordas das listas (null = o do tema)
     public int? EdgeFadeSize { get; set; }
+    public bool EdgeBlur { get; set; }                         // what the edges cut also goes out of focus (with the fade)
     public string? HintPosition { get; set; }                  // left | center | right
+    public bool HintFit { get; set; } = true;                  // the button guide gets smaller when it is wider than the screen
     public string ControllerMode { get; set; } = "auto";       // auto | xinput | directinput (PlayStation e genéricos)
     public bool RememberTabSelection { get; set; } = true; // lembra o artista/álbum aberto ao trocar de aba
 
@@ -202,13 +567,33 @@ public sealed class AppConfig
     public string? MenuAlign { get; set; }                 // left | center | right (null = tema)
     public string MenuTitle { get; set; } = "htpc";        // htpc | music | musicbee | hidden
     public string MenuBackground { get; set; } = "default"; // default | artists | collage
+    public string? JellyfinUrl { get; set; }     // Jellyfin / Emby server (for the import): its address, an API key, the user (empty: the first administrator)
+    public string? JellyfinKey { get; set; }
+    public string? JellyfinUser { get; set; }
+    public string? PlexUrl { get; set; }         // Plex server: its address and the X-Plex-Token
+    public string? PlexToken { get; set; }
+    public Dictionary<string, string> ImportedPlayers { get; set; } = new();   // other players imported from (itunes, mediamonkey…) → when
+    public string HomeStyle { get; set; } = "list";          // the home screen: list (the classic menu) | hub (tiles and shelves) | shelf (the menu across the top)
+    public bool SoundtrackCoversRechecked { get; set; }      // 2.0.24: the soundtrack albums' cached covers dropped once (they could be the game's art)
+    public string SettingsSearchButton { get; set; } = "bar";   // the settings' search at the top right, for the mouse: bar | icon | off
+    // ---- library backups (Settings › Player and library › Backups)
+    public string BackupAuto { get; set; } = "daily";        // off | daily | weekly
+    public int BackupKeep { get; set; } = 10;                 // the automatic ones kept (the ones made by hand stay)
+    public bool BackupBeforeImport { get; set; } = true;      // one before importing from MusicBee or another player
+    public bool BackupPictures { get; set; }                  // the artists' pictures and the soundtrack art too (bigger)
+    public string BackupFolder { get; set; } = "";            // "" = LibraryBackups in the app's data folder
+    public bool SettingsShowPath { get; set; } = true;     // the new settings styles: "Settings › Appearance › Library" as the title (off: just "Settings")
+    public string SettingsStyle { get; set; } = "list";      // the settings screen: list (two columns) | tiles | preview (one list and a live preview) | cards (a rail and cards)
     public bool ShowBuildTag { get; set; } = true;         // mostra a versão no título das configurações
 
     // Fundos das páginas da biblioteca
     public string ArtistPageBackground { get; set; } = "photo";   // off | photo
     public string AlbumPageBackground { get; set; } = "cover";    // off | cover | colors
+    public bool AlbumPageHqCover { get; set; } = true;            // the album page loads the cover in high quality (1200 px)
 
     // Biografia
+    /// <summary>The artist pictures' sources (site and kind) shown in the gallery.</summary>
+    public bool GallerySource { get; set; } = true;
     public bool ShowBioSource { get; set; } = true;
 
     // Letras
@@ -226,11 +611,16 @@ public sealed class AppConfig
     public double SpectrumOpacity { get; set; } = 0.55;
     public int SpectrumBands { get; set; } = 48;
     public int SpectrumHeight { get; set; } = 180;
+    public double SpectrumGain { get; set; } = 1;                // both modes: how tall for the same sound
+    public double SpectrumFall { get; set; } = 0.88;             // both modes: how slowly the bars come down
+    public bool SpectrumPeaks { get; set; }                      // both modes: the recent tops marked
     public bool SpectrumOnMenu { get; set; }                     // também no menu principal
 
     public string PluginLogDir { get; set; } = "";         // pasta do log do plugin (vem do bridge.json)
     public bool OpenNowPlayingOnPlay { get; set; } = true; // ao escolher música na biblioteca, abre o "Tocando agora"
-    public string AudioDbKey { get; set; } = "";          // chave pessoal do TheAudioDB (opcional)
+    public string AudioDbKey { get; set; } = "";
+    public List<string> ArtistPictureSources { get; set; } = new();      // the order of the artist-picture sites ("" = the default)
+    public List<string> ArtistPictureSourcesOff { get; set; } = new();   // the ones switched off          // chave pessoal do TheAudioDB (opcional)
     public string ButtonStyle { get; set; } = "xbox";     // xbox | playstation
     public string ButtonColors { get; set; } = "color";   // color | mono (guias de botão sem cor)
     public double GlyphScale { get; set; } = 0.9;         // tamanho dos guias de botão (0.6 a 1.4)
@@ -262,7 +652,7 @@ public sealed class AppConfig
     };
 
     public static string DataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HtpcPlayer");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppMode.Id);
 
     public static string ConfigPath => Path.Combine(DataDir, "config.json");
     public static string BridgeFilePath => Path.Combine(DataDir, "bridge.json");
@@ -273,7 +663,17 @@ public sealed class AppConfig
         {
             try
             {
-                return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), Options) ?? new AppConfig();
+                AppConfig loaded = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), Options) ?? new AppConfig();
+                loaded.Keys.Pull();   // TheAudioDB's key, shared with Media Center (HtpcShared\keys.json)
+                if (loaded.SoundtrackWriteTags) { loaded.SoundtrackStore = "tags"; loaded.SoundtrackWriteTags = false; }   // 2.0.14's "write into the tags"
+                // the folders' categories: any letter case finds them (as when they were set), and the log says what was read
+                loaded.FolderCategories = new Dictionary<string, string>(loaded.FolderCategories ?? new(), StringComparer.OrdinalIgnoreCase);
+                loaded.CategoryRoots ??= new();
+                loaded.CategoryInbox ??= new();
+                if (!loaded.VideoButtonMigrated) { loaded.NowPlayingVideoButton = true; loaded.VideoButtonMigrated = true; }   // 2.15: built in now
+                CrashLog.Mark("categorias das pastas: " + (loaded.FolderCategories.Count == 0 ? "nenhuma"
+                    : string.Join(", ", loaded.FolderCategories.Select(kv => kv.Key + " = " + kv.Value))));
+                return loaded;
             }
             catch
             {
@@ -287,9 +687,28 @@ public sealed class AppConfig
         return created;
     }
 
+    private HtpcVideo.SharedKeys? keys;
+
+    /// <summary>The site keys kept in the file both apps read.</summary>
+    [JsonIgnore]
+    private HtpcVideo.SharedKeys Keys => keys ??= new HtpcVideo.SharedKeys(new HtpcVideo.SharedKeys.Field[]
+    {
+        new("theaudiodb", () => AudioDbKey, v => AudioDbKey = v),
+        new("tmdb", () => TmdbKey ?? "", v => TmdbKey = v),
+        new("tvdb", () => TvdbKey ?? "", v => TvdbKey = v),
+        new("tvdb_pin", () => TvdbPin ?? "", v => TvdbPin = v),
+        new("fanart", () => FanartKey ?? "", v => FanartKey = v),
+        new("omdb", () => OmdbKey ?? "", v => OmdbKey = v),
+        new("igdb_id", () => IgdbClientId ?? "", v => IgdbClientId = v),
+        new("igdb_secret", () => IgdbClientSecret ?? "", v => IgdbClientSecret = v),
+        new("steamgriddb", () => SteamGridDbKey ?? "", v => SteamGridDbKey = v),
+        new("rawg", () => RawgKey ?? "", v => RawgKey = v),
+    });
+
     public void Save()
     {
         if (Invalid) return;
+        Keys.Push();
         try
         {
             Directory.CreateDirectory(DataDir);
@@ -332,4 +751,61 @@ public sealed class AppConfig
             return false;
         }
     }
+}
+
+/// <summary>
+/// An extra for a field in file names: when <see cref="Field"/> (an Mp3tag name: releasetype, album, genre...) is
+/// <see cref="When"/> ("" or "*" = any value), it becomes <see cref="Becomes"/>, where {value} is the value, {plural} its
+/// plural (Album → Albums, EP → EPs, Remix → Remixes), {upper} / {lower} / {caps} the value in capitals, small letters or
+/// capitalized. The first rule that fits wins.
+/// </summary>
+public sealed class FieldRule
+{
+    public string Field { get; set; } = "";
+    public string When { get; set; } = "";
+    public string Becomes { get; set; } = "{value}";
+
+    /// <summary>Release types as folder names: Studio Albums, Live Albums, EPs, Singles, Compilations...</summary>
+    public static List<FieldRule> Defaults() => new()
+    {
+        new FieldRule { Field = "releasetype", When = "Album", Becomes = "Studio {plural}" },
+        new FieldRule { Field = "releasetype", When = "Live", Becomes = "Live Albums" },
+        new FieldRule { Field = "releasetype", When = "*", Becomes = "{plural}" },
+    };
+
+    /// <summary>Each category's own starting rules: modern's release types; soundtracks' kinds as folder names (Game → Games); none for classical.</summary>
+    public static List<FieldRule> DefaultsFor(string category) => category switch
+    {
+        "modern" => Defaults(),
+        "soundtracks" => new()
+        {
+            new FieldRule { Field = "soundtracktype", When = "Game", Becomes = "Games" },
+            new FieldRule { Field = "soundtracktype", When = "Movie", Becomes = "Movies" },
+            new FieldRule { Field = "soundtracktype", When = "TV", Becomes = "TV Shows" },
+            new FieldRule { Field = "soundtracktype", When = "Anime", Becomes = "Anime" },
+        },
+        _ => new(),
+    };
+}
+
+/// <summary>A library tab's own view (null = the general setting, or the theme's).</summary>
+public sealed class TabView
+{
+    public string? View { get; set; }          // grid | cards | list | names | works | shelves | compact
+    public int? Scale { get; set; }            // % (50–220)
+    public bool? Pictures { get; set; }        // pictures on the rows
+    public string? Aspect { get; set; }        // the pictures' shape (games, shows, franchises): own | 1:1 | 2:3 | 3:4 | 4:3 | 16:9
+    public string? Sort { get; set; }
+    public bool SortDesc { get; set; }
+    public string? Sort2 { get; set; }
+    public bool Sort2Desc { get; set; }
+}
+
+/// <summary>A phone paired with the phone remote: its name and a hash of the key it was given (the key itself is never kept).</summary>
+public sealed class PairedPhone
+{
+    public string Name { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    public DateTime Added { get; set; }
+    public DateTime? LastSeen { get; set; }
 }

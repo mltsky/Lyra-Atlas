@@ -1,11 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace HtpcPlayer.Screens;
 
-public enum SelectionKind { None, Bar, BarFill, Fill, Fade, Dark, DarkFade, Dot, Arrow, Underline, Outline, Pill, Glow }
+public enum SelectionKind { None, Bar, BarFill, Fill, Fade, Dark, DarkFade, Dot, Arrow, Underline, Outline, Pill, Glow, BarFade }
 
 /// <summary>
 /// Como o item selecionado de uma lista é marcado. Um único lugar desenha isso para TODAS as listas (menu principal, configurações,
@@ -16,11 +17,12 @@ public sealed class SelectionMark
 {
     /// <summary>Nomes aceitos no theme.json (campo "highlight") e na configuração do usuário.</summary>
     public static readonly string[] Names =
-        { "bar", "both", "fill", "fade", "dark", "darkfade", "dot", "arrow", "underline", "outline", "pill", "glow", "none" };
+        { "bar", "both", "barfade", "fill", "fade", "dark", "darkfade", "dot", "arrow", "underline", "outline", "pill", "glow", "none" };
 
     public static SelectionKind Parse(string? name) => (name ?? "both").Trim().ToLowerInvariant().Replace("_", "").Replace("-", "") switch
     {
         "bar" => SelectionKind.Bar,
+        "barfade" => SelectionKind.BarFade,
         "fill" => SelectionKind.Fill,
         "fade" => SelectionKind.Fade,
         "dark" => SelectionKind.Dark,
@@ -37,8 +39,20 @@ public sealed class SelectionMark
 
     public SelectionKind Kind { get; }
 
+    /// <summary>
+    /// The selection's motion, for the whole app (Appearance › Lists › Selection motion): off | pulse (it glows up and down) |
+    /// wave (the outline's parts brighten one after another) | sweep (a light goes round the outline, the glow turns around).
+    /// The selected items share a few animated brushes, so it costs nothing more with long lists.
+    /// </summary>
+    public static string Motion { get; set; } = "off";
+
+    public static readonly string[] Motions = { "off", "pulse", "wave", "sweep" };
+
+    /// <summary>The outline of a chosen card (covers, tiles, cards): the accent, moving with the selection's motion.</summary>
+    public Brush Frame => Motion is "pulse" or "wave" or "sweep" ? full.MovingAccent(Motion) : full.Accent;
+
     /// <summary>O estilo usa uma barra lateral na borda da linha.</summary>
-    public bool UsesBar => Kind is SelectionKind.Bar or SelectionKind.BarFill;
+    public bool UsesBar => Kind is SelectionKind.Bar or SelectionKind.BarFill or SelectionKind.BarFade;
 
     private readonly BrushSet full;   // item selecionado com o foco
     private readonly BrushSet soft;   // selecionado, mas o foco está em outra coluna (configurações)
@@ -77,12 +91,15 @@ public sealed class SelectionMark
         {
             case SelectionKind.Bar:
             case SelectionKind.BarFill:
+            case SelectionKind.BarFade:
                 if (bar == null && !barByCaller)
                 {
                     thickness = right ? new Thickness(0, 0, barWidth, 0) : new Thickness(barWidth, 0, 0, 0);
                     borderBrush = selected ? set.Accent : null;
                 }
                 if (Kind == SelectionKind.BarFill && selected) fill = set.Fill;
+                // the bar, and the color fading out from it
+                if (Kind == SelectionKind.BarFade && selected) fill = center ? set.FadeCenter : right ? set.FadeToLeft : set.FadeToRight;
                 break;
 
             case SelectionKind.Fill:
@@ -126,6 +143,15 @@ public sealed class SelectionMark
             case SelectionKind.Glow:
                 effect = selected ? set.Glow : null;
                 break;
+        }
+
+        string motion = Motion;
+        if (selected && motion is "pulse" or "wave" or "sweep")
+        {
+            if (borderBrush == set.Accent) borderBrush = set.MovingAccent(motion);
+            if (bar != null && UsesBar) bar.Background = set.MovingAccent(motion);
+            if (fill != Brushes.Transparent) fill = set.MovingFill(fill, motion);
+            if (effect == set.Glow) effect = set.MovingGlow(motion);
         }
 
         row.Background = fill;
@@ -187,6 +213,96 @@ public sealed class SelectionMark
             DropShadowEffect glow = new() { Color = accent, BlurRadius = 18, ShadowDepth = 0, Opacity = 0.9 * factor };
             glow.Freeze();
             Glow = glow;
+        }
+
+        // ---- the moving versions (made once, on the UI thread, and shared by every selected item)
+        private readonly Dictionary<string, Brush> movingAccent = new();
+        private readonly Dictionary<(Brush, string), Brush> movingFill = new();
+        private readonly Dictionary<string, Effect> movingGlow = new();
+
+        private static DoubleAnimation Breathe(double from, double to, double seconds, double begin = 0) => new(from, to, TimeSpan.FromSeconds(seconds))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            BeginTime = TimeSpan.FromSeconds(begin),
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+        };
+
+        /// <summary>The accent of outlines, underlines and bars, moving.</summary>
+        public Brush MovingAccent(string motion)
+        {
+            if (movingAccent.TryGetValue(motion, out Brush? known)) return known;
+            Color c = accentSolid.Color;
+            Color Dim(double a) => Color.FromArgb((byte)Math.Round(c.A * a), c.R, c.G, c.B);
+            Brush brush;
+            switch (motion)
+            {
+                case "wave":
+                    {
+                        // three parts of the outline, each brightening and dimming a little after the one before
+                        LinearGradientBrush wave = new() { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                        for (int i = 0; i < 3; i++)
+                        {
+                            GradientStop stop = new(c, i / 2.0);
+                            wave.GradientStops.Add(stop);
+                            stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(c, Dim(0.25), TimeSpan.FromSeconds(0.9))
+                            {
+                                AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromSeconds(-0.6 * i),
+                                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+                            });
+                        }
+                        brush = wave;
+                        break;
+                    }
+                case "sweep":
+                    {
+                        // a bright part that turns around the outline
+                        LinearGradientBrush sweep = new() { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+                        sweep.GradientStops.Add(new GradientStop(Dim(0.30), 0));
+                        sweep.GradientStops.Add(new GradientStop(c, 0.5));
+                        sweep.GradientStops.Add(new GradientStop(Dim(0.30), 1));
+                        RotateTransform turn = new(0, 0.5, 0.5);
+                        sweep.RelativeTransform = turn;
+                        turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
+                        brush = sweep;
+                        break;
+                    }
+                default:
+                    {
+                        SolidColorBrush pulse = new(c);
+                        pulse.BeginAnimation(Brush.OpacityProperty, Breathe(1, 0.4, 1.1));
+                        brush = pulse;
+                        break;
+                    }
+            }
+            return movingAccent[motion] = brush;
+        }
+
+        /// <summary>A fill (solid, fading, pill) breathing: stronger and softer.</summary>
+        public Brush MovingFill(Brush fill, string motion)
+        {
+            if (movingFill.TryGetValue((fill, motion), out Brush? known)) return known;
+            Brush moving = fill.CloneCurrentValue();
+            moving.BeginAnimation(Brush.OpacityProperty, motion == "pulse" ? Breathe(1, 0.55, 1.1) : Breathe(1, 0.75, 1.6));
+            return movingFill[(fill, motion)] = moving;
+        }
+
+        /// <summary>The glow: growing and shrinking (pulse, wave), or turning around the item (sweep).</summary>
+        public Effect MovingGlow(string motion)
+        {
+            if (movingGlow.TryGetValue(motion, out Effect? known)) return known;
+            DropShadowEffect glow = ((DropShadowEffect)Glow).CloneCurrentValue();
+            if (motion == "sweep")
+            {
+                glow.ShadowDepth = 4;
+                glow.BeginAnimation(DropShadowEffect.DirectionProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
+            }
+            else
+            {
+                glow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, Breathe(10, 28, motion == "wave" ? 1.6 : 1.1));
+                glow.BeginAnimation(DropShadowEffect.OpacityProperty, Breathe(glow.Opacity, glow.Opacity * 0.45, motion == "wave" ? 1.6 : 1.1));
+            }
+            return movingGlow[motion] = glow;
         }
 
         /// <summary>Bolinha ou seta do lado do texto: um desenho de tamanho natural alinhado na ponta da linha.</summary>

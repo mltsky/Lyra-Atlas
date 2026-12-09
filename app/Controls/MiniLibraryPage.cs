@@ -14,14 +14,19 @@ namespace HtpcPlayer.Controls;
 /// </summary>
 public sealed class MiniLibraryPage : MiniPage
 {
-    private enum Kind { Artists, Albums, Tracks, ArtistAlbums, AlbumTracks }
+    private enum Kind { Artists, Albums, Tracks, ArtistAlbums, AlbumTracks, Periods, PeriodComposers }
     private enum CellType { None, Artist, Album, Track }
-    private sealed record ViewState(Kind Kind, ArtistEntry? Artist = null, AlbumInfo? Album = null);
+    /// <summary>Source: which albums an Albums list shows ("main"; classical's Albums tab: "second", the real albums, its works being the third tab).</summary>
+    private sealed record ViewState(Kind Kind, ArtistEntry? Artist = null, AlbumInfo? Album = null, string Source = "main");
 
+    private static readonly string[] PeriodKeys = { "renaissance", "baroque", "classical", "romantic", "modern20", "contemporary" };
     private static readonly string[] TabKeys = { "library.artists", "library.albums", "library.tracks" };
 
     private readonly VirtualGrid grid = new() { SidePadding = 0, EdgePadding = 4 };
     private readonly Grid tabRow = new();
+    // the categories (Modern · Classical · Soundtracks), as in the main library: shown when there is more than one
+    private readonly StackPanel categoryRow = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
+    private string shownCategories = "";
     private readonly TextBlock[] tabLabels = new TextBlock[3];
     private readonly Border[] tabBoxes = new Border[3];
     private readonly TextBlock subTitle = new() { FontSize = 18, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed, Margin = new Thickness(6, 4, 6, 8) };
@@ -62,8 +67,11 @@ public sealed class MiniLibraryPage : MiniPage
         Grid header = new() { Margin = new Thickness(0, 0, 0, 6) };
         header.Children.Add(tabRow);
         header.Children.Add(subTitle);
-        SetRow(header, 0);
-        Children.Add(header);
+        StackPanel top = new();
+        top.Children.Add(categoryRow);
+        top.Children.Add(header);
+        SetRow(top, 0);
+        Children.Add(top);
 
         // ---- busca
         searchBox.Child = searchText;
@@ -89,11 +97,20 @@ public sealed class MiniLibraryPage : MiniPage
             e.Handled = true;
         };
 
-        host.Library.Changed += () =>
+        host.Library.Changed += () => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (IsVisible) ShowView(Math.Min(grid.CursorIndex, Math.Max(0, grid.Count - 1)));
+            else staleWhileHidden = true;   // (read when shown again, not left empty)
+        }));
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible || !staleWhileHidden) return;
+            staleWhileHidden = false;
+            Dispatcher.BeginInvoke(new Action(() => ShowView(Math.Min(grid.CursorIndex, Math.Max(0, grid.Count - 1)))), System.Windows.Threading.DispatcherPriority.Loaded);
         };
     }
+
+    private bool staleWhileHidden;
 
     // ================================================================ entrada na página
 
@@ -126,22 +143,89 @@ public sealed class MiniLibraryPage : MiniPage
 
     // ================================================================ aparência
 
+    /// <summary>The category labels: the one shown in its own color and underlined, the others dim (a click shows one).</summary>
+    private void RefreshCategories()
+    {
+        IReadOnlyList<string> list = Host.Library.Categories;
+        bool show = Host.Library.Loaded && list.Count > 1 && trail.Count == 0;
+        categoryRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        ScreenTheme style = Host.Style;
+        bool colors = Host.Config.CategoryTextColors;
+        string key = string.Join("|", list) + "|" + Host.Library.Category + "|" + style.GetHashCode() + "|" + colors;
+        if (key == shownCategories) return;
+        shownCategories = key;
+        categoryRow.Children.Clear();
+        foreach (string category in list)
+        {
+            string c = category;
+            bool on = c == Host.Library.Category;
+            // its category's color, or (Names in their category's color off) the theme's text and accent
+            Brush mark = colors ? new SolidColorBrush(LibraryScreen.CategoryColor(c)) : style.AccentBrush;
+            Brush text = colors ? mark : style.TextBrush;
+            TextBlock label = new()
+            {
+                Text = Host.MenuText(Host.Loc["category." + c]),
+                FontSize = 13,
+                FontFamily = style.Font,
+                Foreground = on ? text : style.DimBrush,
+                FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+            };
+            Border box = new()
+            {
+                Child = label,
+                Padding = new Thickness(8, 2, 8, 4),
+                Margin = new Thickness(2, 0, 2, 0),
+                BorderThickness = new Thickness(0, 0, 0, 2),
+                BorderBrush = on ? mark : Brushes.Transparent,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+            };
+            box.MouseLeftButtonUp += (_, e) => { e.Handled = true; ShowCategory(c); };
+            categoryRow.Children.Add(box);
+        }
+    }
+
+    /// <summary>Another category (the main library follows: it is the same library).</summary>
+    private void ShowCategory(string category)
+    {
+        if (category == Host.Library.Category || !Host.Library.Categories.Contains(category)) return;
+        trail.Clear();
+        Host.Library.SetCategory(category);
+        Host.Config.LibraryCategory = category;
+        view = RootFor(tab);
+        shownCategories = "";
+        Restyle();
+        ShowView(0);
+    }
+
+    private void StepCategory(int d)
+    {
+        IReadOnlyList<string> list = Host.Library.Categories;
+        if (list.Count < 2) return;
+        int at = Math.Max(0, list.ToList().IndexOf(Host.Library.Category));
+        ShowCategory(list[((at + d) % list.Count + list.Count) % list.Count]);
+    }
+
     public override void Restyle()
     {
         ScreenTheme style = Host.Style;
+        shownCategories = "";
+        RefreshCategories();
         for (int i = 0; i < 3; i++)
         {
             bool on = i == tab;
-            tabLabels[i].Text = Host.MenuText(Host.Loc[TabKeys[i]]);
+            tabLabels[i].Text = Host.MenuText(Host.Loc[TabKey(i)]);
             tabLabels[i].FontFamily = style.TitleFont;
             tabLabels[i].Foreground = on ? style.TextBrush : style.DimBrush;
-            tabBoxes[i].BorderBrush = on ? style.AccentBrush : Brushes.Transparent;
+            tabBoxes[i].BorderBrush = on ? style.FrameBrush : Brushes.Transparent;
         }
 
         subTitle.FontFamily = style.TitleFont;
         subTitle.Foreground = style.TextBrush;
         searchText.FontFamily = style.Font;
-        searchText.Text = "🔍  " + (Searching ? query : Host.Loc["mini.search"]);
+        bool lyricsOn = Host.Lyrics.On;
+        searchText.Text = (lyricsOn ? "♪  " : "🔍  ") + (Searching ? query : Host.Loc[lyricsOn ? "mini.search_lyrics" : "mini.search"]);
         searchText.Foreground = Searching ? style.TextBrush : style.DimBrush;
         searchBox.CornerRadius = new CornerRadius(Math.Max(6, style.Def.RowRadius));
         searchBox.BorderBrush = Searching ? style.AccentBrush : new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
@@ -152,7 +236,29 @@ public sealed class MiniLibraryPage : MiniPage
 
     // ================================================================ dados
 
-    private static ViewState RootFor(int tabIndex) => new(tabIndex switch { 0 => Kind.Artists, 1 => Kind.Albums, _ => Kind.Tracks });
+    /// <summary>
+    /// A tab's list. Classical: Composers · Albums (the real albums) · Works; Soundtracks: Franchises · Albums · Tracks;
+    /// Modern: Album artists · Albums · Tracks.
+    /// </summary>
+    private ViewState RootFor(int tabIndex)
+    {
+        bool classical = Host.Library.Category == "classical";
+        return tabIndex switch
+        {
+            0 => new ViewState(Kind.Artists),
+            1 => new ViewState(Kind.Albums, Source: classical ? "second" : "main"),
+            _ => classical ? (Host.Config.ClassicalPeriodsTab ? new ViewState(Kind.Periods) : new ViewState(Kind.Albums)) : new ViewState(Kind.Tracks),
+        };
+    }
+
+    /// <summary>The tabs' names in this category.</summary>
+    private string TabKey(int i) => (Host.Library.Category, i) switch
+    {
+        ("classical", 0) => "library.composers",
+        ("classical", 2) => Host.Config.ClassicalPeriodsTab ? "library.periods" : "library.works",
+        ("soundtracks", 0) => "library.franchises",
+        _ => TabKeys[i],
+    };
 
     private void EnsureCells(CellType type)
     {
@@ -171,16 +277,20 @@ public sealed class MiniLibraryPage : MiniPage
     {
         bool drilled = trail.Count > 0;
         tabRow.Visibility = drilled ? Visibility.Collapsed : Visibility.Visible;
+        RefreshCategories();
         subTitle.Visibility = drilled ? Visibility.Visible : Visibility.Collapsed;
         subTitle.Text = view.Kind switch
         {
-            Kind.ArtistAlbums => view.Artist?.Name ?? "",
+            Kind.ArtistAlbums or Kind.PeriodComposers => view.Artist?.Name ?? "",
             Kind.AlbumTracks => view.Album == null ? "" : CellHelper.AlbumName(view.Album, Host.Loc),
             _ => "",
         };
         searchBox.Visibility = drilled ? Visibility.Collapsed : Visibility.Visible;
 
         LibraryService library = Host.Library;
+        // the main library may have left another tab's lists chosen (a soundtrack tab's games, the classical performers):
+        // the mini player lists the category's own artists and albums
+        library.UseSources("main", "main");
         if (!library.Loaded)
         {
             grid.SetItems(0);
@@ -195,10 +305,15 @@ public sealed class MiniLibraryPage : MiniPage
         {
             case Kind.Artists:
                 artists = FilterArtists(library.GetArtists(c.SortArtists, c.SortArtistsDesc, c.SortArtists2, c.SortArtists2Desc));
+                // Franchises: a title marked "Not part of a franchise" isn't listed (as in the library)
+                if (library.Category == "soundtracks")
+                    artists = artists.Where(a => a.Albums.Count == 0 || !a.Albums.All(al => library.TitleInfoOf(al.Title)?.NoFranchise == true)).ToList();
                 ConfigureArtists(cursor, center);
                 break;
             case Kind.Albums:
+                library.UseSources("main", view.Source);   // classical: the real albums, or the works
                 albums = FilterAlbums(library.GetAlbums(c.SortAlbums, c.SortAlbumsDesc, c.SortAlbums2, c.SortAlbums2Desc));
+                library.UseSources("main", "main");
                 ConfigureAlbums(cursor, center);
                 break;
             case Kind.Tracks:
@@ -209,13 +324,33 @@ public sealed class MiniLibraryPage : MiniPage
                 albums = view.Artist!.Albums;
                 ConfigureAlbums(cursor, center);
                 break;
+            case Kind.Periods:
+            case Kind.PeriodComposers:
+            {
+                // classical's Periods tab (instead of Works): the periods (by the composers' years), each with its composers
+                IReadOnlyList<ArtistEntry> composers = library.GetArtists(c.SortArtists, c.SortArtistsDesc, c.SortArtists2, c.SortArtists2Desc);
+                if (view.Kind == Kind.PeriodComposers)
+                    artists = composers.Where(a => a.Period == view.Source).ToList();
+                else
+                    artists = PeriodKeys.Select(key =>
+                    {
+                        ArtistEntry period = new() { Name = Host.Loc["period." + key], Kind = "period", Info = key };
+                        foreach (ArtistEntry a in composers.Where(a => a.Period == key)) period.Albums.AddRange(a.Albums);
+                        period.TrackCount = period.Albums.Sum(al => al.Tracks.Count);
+                        return period;
+                    }).Where(p => p.Albums.Count > 0).ToList();
+                ConfigureArtists(cursor, center);
+                break;
+            }
             case Kind.AlbumTracks:
                 tracks = view.Album!.Tracks;
                 ConfigureTracks(cursor, center, albumPage: true);
                 break;
         }
 
-        status.Text = grid.Count == 0 && Searching ? Host.Loc.Format("search.no_results", query) : "";
+        status.Text = Searching && Host.Lyrics.On && Host.Lyrics.Busy
+                ? (Host.Lyrics.Progress.Length > 0 ? Host.Loc.Format("search.lyrics_reading", Host.Lyrics.Progress) : Host.Loc["search.lyrics_searching"])
+            : grid.Count == 0 && Searching ? Host.Loc.Format("search.no_results", query) : "";
         status.Visibility = status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         MiniMotion.Fade(grid, 1, Shell.Ms(220), from: 0.0);
     }
@@ -240,7 +375,9 @@ public sealed class MiniLibraryPage : MiniPage
         grid.Gap = 3;
         grid.HeightForWidth = _ => height;
         IReadOnlyList<AlbumInfo> list = albums;
-        grid.BindCell = (cell, i, isCursor) => ((AlbumRow)cell).Bind(list[i], isCursor, Host, height);
+        // classical's Works tab: names only (a work has no cover of its own)
+        bool pictures = !(Host.Library.Category == "classical" && view.Kind == Kind.Albums && view.Source == "main");
+        grid.BindCell = (cell, i, isCursor) => ((AlbumRow)cell).Bind(list[i], isCursor, Host, height, pictures, artistOnly: view.Kind == Kind.Albums);
         grid.SetItems(list.Count, cursor, center);
     }
 
@@ -281,7 +418,9 @@ public sealed class MiniLibraryPage : MiniPage
     private IReadOnlyList<ArtistEntry> FilterArtists(IReadOnlyList<ArtistEntry> list)
     {
         if (Host.Config.ArtistFilter == "favorites") list = list.Where(a => ArtistMarks.Current.IsFavorite(a.Name)).ToList();
-        return tokens.Length == 0 ? list : list.Where(a => Matches(a.SearchKey, a.Name)).ToList();
+        if (tokens.Length == 0) return list;
+        if (Host.Lyrics.On) return list.Where(a => a.Albums.Any(al => al.Tracks.Any(t => Host.Lyrics.Has(t.Url)))).ToList();
+        return list.Where(a => Matches(a.SearchKey, a.Name)).ToList();
     }
 
     private IReadOnlyList<AlbumInfo> FilterAlbums(IReadOnlyList<AlbumInfo> list)
@@ -294,19 +433,44 @@ public sealed class MiniLibraryPage : MiniPage
             if (marks == "favorites") list = list.Where(store.IsFavorite).ToList();
             else if (marks == "rated") list = list.Where(a => store.HalvesOf(a) > 0).ToList();
         }
-        return tokens.Length == 0 ? list : list.Where(a => Matches(a.SearchKey, a.Title, a.Artist)).ToList();
+        if (tokens.Length == 0) return list;
+        if (Host.Lyrics.On) return list.Where(a => a.Tracks.Any(t => Host.Lyrics.Has(t.Url))).ToList();
+        return list.Where(a => Matches(a.SearchKey, a.Title, a.Artist)).ToList();
     }
 
     private IReadOnlyList<LibTrack> FilterTracks(IReadOnlyList<LibTrack> list) =>
-        tokens.Length == 0 ? list : list.Where(t => Matches(t.SearchKey, t.DisplayTitle, t.Artist, t.Album, t.AlbumArtist)).ToList();
+        tokens.Length == 0 ? list
+        : Host.Lyrics.On ? list.Where(t => Host.Lyrics.Has(t.Url)).ToList()
+        : list.Where(t => Matches(t.SearchKey, t.DisplayTitle, t.Artist, t.Album, t.AlbumArtist)).ToList();
+
+    private bool lyricsHooked;
+
+    /// <summary>Search lyrics ↔ search music: the same switch as the main library's (it is remembered for both).</summary>
+    private void HookLyrics()
+    {
+        if (lyricsHooked) return;
+        lyricsHooked = true;
+        Host.Lyrics.Changed += () =>
+        {
+            if (!IsVisible) return;
+            if (Host.Lyrics.On && Searching && Host.Lyrics.Query != query) Host.Lyrics.Ask(query);
+            Restyle();
+            if (Searching && trail.Count == 0) ShowView(Math.Min(grid.CursorIndex, Math.Max(0, grid.Count - 1)));
+        };
+    }
 
     public void OpenSearch()
     {
         Host.EnsureLibrary();
+        HookLyrics();
         string before = query;
-        Shell.Entry.Show(Host.Loc["search.title"], query, text => SetQuery(text),
+        Shell.Entry.Show(Host.Loc[Host.Lyrics.On ? "search.lyrics_title" : "search.title"], query, text => SetQuery(text),
             Host.Config.SearchLive ? text => SetQuery(text) : null,
             () => SetQuery(before));
+        Shell.Entry.SetSuggestions((text, answer) => Host.Lyrics.SuggestFor(Host.Library, text, answer), (text, pick) => Host.Lyrics.ApplySuggestion(text, pick));
+        if (Host.Lyrics.Available)
+            Shell.Entry.SetToggle(() => Host.Loc[Host.Lyrics.On ? "search.switch_music" : "search.switch_lyrics"], () => Host.Lyrics.Toggle(),
+                () => Host.Loc[Host.Lyrics.On ? "search.lyrics_title" : "search.title"]);
     }
 
     private void SetQuery(string text, bool refresh = true)
@@ -315,6 +479,7 @@ public sealed class MiniLibraryPage : MiniPage
         if (trimmed == query) return;
         query = trimmed;
         tokens = SearchText.Tokens(query);
+        if (Host.Lyrics.On) { HookLyrics(); Host.Lyrics.Ask(query); }
 
         // A busca vale para as listas principais: sai das páginas de artista e álbum
         if (trail.Count > 0)
@@ -354,7 +519,11 @@ public sealed class MiniLibraryPage : MiniPage
         switch (view.Kind)
         {
             case Kind.Artists:
+            case Kind.PeriodComposers:
                 if (index < artists.Count) Push(new ViewState(Kind.ArtistAlbums, Artist: artists[index]));
+                break;
+            case Kind.Periods:
+                if (index < artists.Count) Push(new ViewState(Kind.PeriodComposers, Artist: artists[index], Source: artists[index].Info));
                 break;
             case Kind.Albums:
             case Kind.ArtistAlbums:
@@ -363,8 +532,9 @@ public sealed class MiniLibraryPage : MiniPage
             default:
                 if (index < tracks.Count)
                 {
-                    // toca a partir da faixa escolhida (a fila fica com as faixas dali em diante)
-                    Host.PlayTracks(tracks.Skip(index).Take(1000).Select(t => t.Url).ToList(), 0);
+                    // plays from the chosen track, with the tracks before it in the queue too
+                    int from = Math.Max(0, Math.Min(index - 499, tracks.Count - 1000));
+                    Host.PlayTracks(tracks.Skip(from).Take(1000).Select(t => t.Url).ToList(), index - from);
                 }
                 break;
         }
@@ -378,7 +548,7 @@ public sealed class MiniLibraryPage : MiniPage
         int i = grid.CursorIndex;
         switch (view.Kind)
         {
-            case Kind.Artists when i < artists.Count:
+            case Kind.Artists or Kind.Periods or Kind.PeriodComposers when i < artists.Count:
                 return artists[i].Albums.SelectMany(a => a.Tracks).Select(t => t.Url).ToList();
             case Kind.Albums or Kind.ArtistAlbums when i < albums.Count:
                 return albums[i].Tracks.Select(t => t.Url).ToList();
@@ -501,7 +671,12 @@ public sealed class MiniLibraryPage : MiniPage
         }
 
         List<PopupItem> plugins = new();
-        if (SelectedTrack() is LibTrack pluginTrack) plugins.AddRange(Host.PluginItems(PluginContext.FromTrack(pluginTrack)));
+        if (SelectedTrack() is LibTrack pluginTrack)
+        {
+            // the song's music video (in the mini player itself)
+            if (Host.MusicVideoItem(PluginContext.FromTrack(pluginTrack)) is PopupItem watch) plugins.Add(watch);
+            plugins.AddRange(Host.PluginItems(PluginContext.FromTrack(pluginTrack)));
+        }
         else if (album != null) plugins.AddRange(Host.PluginItems(PluginContext.FromAlbum(album)));
         if (!string.IsNullOrWhiteSpace(artistName)) plugins.AddRange(Host.PluginItems(PluginContext.FromArtist(artistName)));
 
@@ -653,6 +828,44 @@ public sealed class MiniLibraryPage : MiniPage
         }
     }
 
+    /// <summary>The name a row files under (for the letter jumps): the artist's, or the album's or song's title or artist as sorted.</summary>
+    private string NameAt(int i)
+    {
+        AppConfig c = Host.Config;
+        return view.Kind switch
+        {
+            Kind.Artists or Kind.PeriodComposers => i < artists.Count ? artists[i].Name : "",
+            Kind.Albums or Kind.ArtistAlbums => i < albums.Count ? (c.SortAlbums == "title" ? albums[i].Title : albums[i].Artist) : "",
+            _ => i < tracks.Count ? (c.SortTracks == "title" ? tracks[i].Title : tracks[i].Artist) : "",
+        };
+    }
+
+    private string LetterAt(int i) => Controls.Desktop.LetterBar.LetterFor(NameAt(i));
+
+    /// <summary>Page Down: the first row of the next letter; Page Up: the start of this letter, or of the one before.</summary>
+    private void JumpLetter(int direction)
+    {
+        if (grid.Count == 0) return;
+        int at = Math.Clamp(grid.CursorIndex, 0, grid.Count - 1), to = at;
+        string here = LetterAt(at);
+        if (direction > 0)
+        {
+            while (to < grid.Count && LetterAt(to) == here) to++;
+            if (to >= grid.Count) to = grid.Count - 1;
+        }
+        else
+        {
+            while (to > 0 && LetterAt(to - 1) == here) to--;
+            if (to == at && to > 0)
+            {
+                string before = LetterAt(to - 1);
+                to--;
+                while (to > 0 && LetterAt(to - 1) == before) to--;
+            }
+        }
+        grid.SetCursor(to);
+    }
+
     /// <summary>Pula vários itens de uma vez (LT/RT e a roda do mouse), parando no começo e no fim da lista.</summary>
     private void JumpBy(int delta)
     {
@@ -666,8 +879,15 @@ public sealed class MiniLibraryPage : MiniPage
         {
             case InputAction.Up: grid.Move(0, -1); return true;
             case InputAction.Down: grid.Move(0, 1); return true;
-            case InputAction.SeekBack: JumpBy(-8); return true;       // LT/RT: rolam mais rápido
-            case InputAction.SeekForward: JumpBy(8); return true;
+            // LT/RT: the categories, as in the main library (unless the triggers are set to jump through the list)
+            case InputAction.SeekBack:
+                if (trail.Count == 0 && Host.Library.Categories.Count > 1 && Host.Config.LibraryTriggers != "letters") StepCategory(-1);
+                else JumpBy(-8);
+                return true;
+            case InputAction.SeekForward:
+                if (trail.Count == 0 && Host.Library.Categories.Count > 1 && Host.Config.LibraryTriggers != "letters") StepCategory(1);
+                else JumpBy(8);
+                return true;
             case InputAction.Accept: Activate(); return true;
             case InputAction.TrackOptions: OpenOptions(); return true;   // opções do item selecionado (faixa, álbum, artista)
             case InputAction.Options: OpenViewOptions(); return true;    // Select: opções de exibição da lista
@@ -678,11 +898,22 @@ public sealed class MiniLibraryPage : MiniPage
             case InputAction.RemoveItem:
                 Shell.GoHome();
                 return true;
-            case InputAction.PrevTrack:   // LB/RB trocam de aba (como na biblioteca do player principal)
-                SwitchTo((tab + 2) % 3);
+            case InputAction.PrevTrack:   // LB/RB trocam de aba (como na biblioteca do player principal); Page Up: the letter before
+                if (System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.PageUp)) JumpLetter(-1);
+                else SwitchTo((tab + 2) % 3);
                 return true;
-            case InputAction.NextTrack:
-                SwitchTo((tab + 1) % 3);
+            case InputAction.NextTrack:   // Page Down: the next letter
+                if (System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.PageDown)) JumpLetter(1);
+                else SwitchTo((tab + 1) % 3);
+                return true;
+            // ← →: the tabs; past the last (or before the first) tab, the next (or previous) category
+            case InputAction.Left when trail.Count == 0:
+                if (tab > 0) SwitchTo(tab - 1);
+                else if (Host.Library.Categories.Count > 1) { StepCategory(-1); SwitchTo(2); }
+                return true;
+            case InputAction.Right when trail.Count == 0:
+                if (tab < 2) SwitchTo(tab + 1);
+                else if (Host.Library.Categories.Count > 1) { StepCategory(1); SwitchTo(0); }
                 return true;
             case InputAction.Back:
                 if (trail.Count > 0)

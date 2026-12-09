@@ -12,7 +12,7 @@ namespace HtpcPlayer;
 
 // Mini player: um painel flutuante, sem borda, que abre por cima de tudo (atalho global, linha de comando ou tecla F10),
 // com o próprio menu, biblioteca, fila, biografia e configurações. Ao abrir, esconde o player principal.
-// Aceita comandos de outras execuções (ex.: "HtpcPlayer.exe --toggle-mini", de um atalho, do Game Bar ou de um script).
+// Aceita comandos de outras execuções (ex.: "Lyra.exe --toggle-mini", de um atalho, do Game Bar ou de um script).
 public partial class MainWindow
 {
     private const int MiniHoldMs = 600;
@@ -62,6 +62,10 @@ public partial class MainWindow
         get
         {
             List<MiniSetting> all = miniSettings ??= BuildMiniSettings();
+            // Media Center: nothing about songs (lyrics, ratings, the next track, album covers, the heart...)
+            if (AppMode.Movies) all = all.FindAll(x => x.Group != "playing" && !MusicMiniSettings.Contains(x.LabelKey));
+            else all = all.FindAll(x => x.LabelKey is not ("settings.m.mini_start_video" or "settings.m.mini_episodes_wide"));
+            if (AppMode.Movies) all = all.FindAll(x => x.LabelKey != "settings.mini_menu_track");
             return config.ShowDevSettings ? all : all.FindAll(x => x.LabelKey != "settings.mini_debug");
         }
     }
@@ -110,12 +114,17 @@ public partial class MainWindow
 
     // ================================================================ opções do mini player (Configurações e página do mini)
 
+    private static readonly HashSet<string> MusicMiniSettings = new()
+    {
+        "settings.mini_background", "settings.heart_color", "settings.menu_group_ratings", "settings.mini_show_main_entry",
+    };
+
     private List<MiniSetting> BuildMiniSettings()
     {
         string[] backgrounds = { "cover", "colors", "artist", "none" };
         string[] hotkeys = { "Ctrl+Alt+M", "Ctrl+Alt+P", "Ctrl+Shift+M", "Win+Shift+M", "" };
 
-        return new List<MiniSetting>
+        return Tidy(new List<MiniSetting>
         {
             // ---- aba "Aparência"
             new("settings.mini_background", () => loc["value.mbg_" + config.MiniBackground], d =>
@@ -128,10 +137,33 @@ public partial class MainWindow
                 config.MiniDim = Math.Round(Math.Clamp(config.MiniDim + d * 0.05, 0, 0.9), 2);
                 miniWindow?.Panel.RefreshBackdrop();
             }, null, "look"),
+            new("settings.mini_blur", () => $"{(int)Math.Round(config.MiniBlur * 100)}%", d =>
+            {
+                config.MiniBlur = Math.Round(Math.Clamp(config.MiniBlur + d * 0.25, 0.25, 2), 2);
+                miniWindow?.Panel.RefreshBackdrop();
+            }, null, "look"),
+            new("settings.mini_lyrics_scale", () => $"{(int)Math.Round(config.MiniLyricsScale * 100)}%", d =>
+            {
+                config.MiniLyricsScale = Math.Round(Math.Clamp(config.MiniLyricsScale + d * 0.1, 0.7, 1.6), 2);
+                MiniLyricsView.Scale = config.MiniLyricsScale;
+            }, null, "look"),
             new("settings.mini_scale", () => $"{(int)Math.Round(config.MiniScale * 100)}%", d =>
             {
-                config.MiniScale = Math.Round(Math.Clamp(config.MiniScale + d * 0.05, 0.6, 1.8), 2);
-                ApplyMiniScale();
+                config.MiniScale = Math.Round(Math.Clamp(config.MiniScale + d * 0.05, 0.4, 3), 2);
+                if (miniWindow != null && !miniWindow.VideoMode)
+                {
+                    if (MiniVisible) ResizeMiniKeepingPivot(() => miniWindow.SetScale(MiniEffectiveScale()));
+                    else ApplyMiniScale();
+                }
+            }, null, "look"),
+            new("settings.mini_video_scale", () => $"{(int)Math.Round(config.MiniVideoScale * 100)}%", d =>
+            {
+                config.MiniVideoScale = Math.Round(Math.Clamp(config.MiniVideoScale + d * 0.05, 0.4, 3), 2);
+                if (miniWindow?.VideoMode == true)
+                {
+                    if (MiniVisible) ResizeMiniKeepingPivot(() => miniWindow.SetScale(MiniEffectiveScale()));
+                    else ApplyMiniScale();
+                }
             }, null, "look"),
             new("settings.mini_animations", () => OnOff(config.MiniAnimations), d => config.MiniAnimations = !config.MiniAnimations, null, "look"),
             new("settings.mini_anim_speed", () => config.MiniAnimSpeed.ToString("0.##", CultureInfo.CurrentCulture) + "×", d =>
@@ -146,9 +178,9 @@ public partial class MainWindow
             new("settings.menu_blur", () => loc["value.blur_" + config.MenuBlur], d =>
                 config.MenuBlur = CycleOption(new[] { "off", "screen", "card" }, config.MenuBlur, d), null, "look"),
             new("settings.menu_flatten", () => OnOff(config.MenuFlattenSingle), d => config.MenuFlattenSingle = !config.MenuFlattenSingle, null, "look"),
-            new("settings.menu_header", () => loc["value.header_" + config.MenuHeader], d =>
+            new(LabelFor("settings.menu_header"), () => loc[(AppMode.Movies && config.MenuHeader == "kind" ? "value.m.header_" : "value.header_") + config.MenuHeader], d =>
                 config.MenuHeader = CycleOption(new[] { "item", "kind", "off" }, config.MenuHeader, d), null, "look"),
-            new("settings.menu_header_options_word", () => OnOff(config.MenuHeaderOptionsWord), d => config.MenuHeaderOptionsWord = !config.MenuHeaderOptionsWord, null, "look"),
+            new(LabelFor("settings.menu_header_options_word"), () => OnOff(config.MenuHeaderOptionsWord), d => config.MenuHeaderOptionsWord = !config.MenuHeaderOptionsWord, null, "look"),
             new("settings.menu_header_uppercase", () => OnOff(config.MenuHeaderUppercase), d => config.MenuHeaderUppercase = !config.MenuHeaderUppercase, null, "look"),
             new("settings.menu_group_ratings", () => OnOff(config.MenuGroupRatings), d => config.MenuGroupRatings = !config.MenuGroupRatings, null, "look"),
             new("settings.keyboard_blur", () => loc["value.blur_" + config.KeyboardBlur], d =>
@@ -171,8 +203,26 @@ public partial class MainWindow
             }, null, "look"),
 
             // ---- aba "Tocando agora"
+            new("settings.mini_lyrics_mode", () => loc[config.MiniLyrics ? (config.MiniLyricsOverlay ? "value.mlyrics_over" : "value.mlyrics_place") : "value.mlyrics_cover"], d =>
+            {
+                // the cover (lyrics under the volume bar) → the lyrics over the cover → the lyrics in its place
+                int now = !config.MiniLyrics ? 0 : config.MiniLyricsOverlay ? 1 : 2;
+                int to = Wrap(now, 3, d);
+                config.MiniLyrics = to != 0;
+                if (to != 0) config.MiniLyricsOverlay = to == 1;
+            }, null, "playing"),
+            new("settings.mini_lyrics_snippet", () => OnOff(config.MiniLyricsSnippet), d => config.MiniLyricsSnippet = !config.MiniLyricsSnippet, null, "playing"),
+            new("settings.romanize_lyrics", () => RomanLyricsValue(), d => CycleRomanLyrics(d), null, "lyrics"),
+            new("settings.roman_lyrics_size", () => $"{(int)Math.Round(config.RomanizeLyricsSize * 100)}%", d =>
+            {
+                config.RomanizeLyricsSize = Math.Round(Math.Clamp(config.RomanizeLyricsSize + d * 0.05, 0.4, 1.0), 2);
+                ApplyLyricsRoman();
+            }, null, "lyrics"),
+            new("settings.classical_periods_tab", () => OnOff(config.ClassicalPeriodsTab), d => config.ClassicalPeriodsTab = !config.ClassicalPeriodsTab, null, "behavior"),
+            new("settings.mini_video_to_tv", () => OnOff(config.MiniVideoToTv), d => config.MiniVideoToTv = !config.MiniVideoToTv, null, "playing"),
             new("settings.mini_lyrics_overlay", () => OnOff(config.MiniLyricsOverlay), d => config.MiniLyricsOverlay = !config.MiniLyricsOverlay, null, "playing"),
             new("settings.mini_lyrics_italic", () => OnOff(config.MiniLyricsItalic), d => config.MiniLyricsItalic = !config.MiniLyricsItalic, null, "playing"),
+            new("settings.mini_lyrics_three", () => OnOff(config.MiniLyricsThree), d => config.MiniLyricsThree = !config.MiniLyricsThree, null, "playing"),
             new("settings.rate_popup_mode", () => loc["value.ratemode_" + config.RatePopupMode], d =>
                 config.RatePopupMode = CycleOption(new[] { "track", "album", "both" }, config.RatePopupMode, d), null, "playing"),
             new("settings.rate_popup_favorite", () => OnOff(config.RatePopupFavorite), d => config.RatePopupFavorite = !config.RatePopupFavorite, null, "playing"),
@@ -194,27 +244,105 @@ public partial class MainWindow
             {
                 config.MiniLeft = null;
                 config.MiniTop = null;
+                config.MiniRelX = null;
+                config.MiniRelY = null;
                 if (MiniVisible) PositionMini();
             }, "window"),
+            new("settings.mini_pivot", () => loc["value.pivot_" + config.MiniPivot], d =>
+                config.MiniPivot = CycleOption(Pivots, config.MiniPivot, d), null, "window"),
+            new("settings.mini_relative", () => loc[config.MiniRelative ? "value.mini_relative" : "value.mini_absolute"], d => SetMiniRelative(!config.MiniRelative), null, "window"),
+            new("settings.mini_all_desktops", () => OnOff(config.MiniAllDesktops), d =>
+            {
+                config.MiniAllDesktops = !config.MiniAllDesktops;
+                UpdateDesktopWatch();
+            }, null, "window"),
+            new("settings.mini_resize_edges", () => OnOff(config.MiniResizeEdges), d =>
+            {
+                config.MiniResizeEdges = !config.MiniResizeEdges;
+                if (miniWindow != null) miniWindow.ResizeEdges = config.MiniResizeEdges;
+            }, null, "window"),
+            new("settings.mini_ctrl_resize", () => OnOff(config.MiniCtrlResize), d => config.MiniCtrlResize = !config.MiniCtrlResize, null, "window"),
+            new("settings.mini_border", () => OnOff(config.MiniBorder), d =>
+            {
+                config.MiniBorder = !config.MiniBorder;
+                if (miniWindow != null) miniWindow.ShowBorder = config.MiniBorder;
+            }, null, "window"),
+            new("settings.mini_particles", () => OnOff(config.MiniParticles), d =>
+            {
+                config.MiniParticles = !config.MiniParticles;
+                ApplyMiniSparkles();
+            }, null, "window"),
+            new("settings.category_text_colors", () => OnOff(config.CategoryTextColors), d =>
+            {
+                config.CategoryTextColors = !config.CategoryTextColors;
+                miniWindow?.Panel.ReapplyStyle();
+                CurrentPage()?.Restyle();
+            }, null, "look"),
 
             // ---- aba "Comportamento"
-            new("settings.mini_hides_main", () => OnOff(config.MiniHidesMain), d => config.MiniHidesMain = !config.MiniHidesMain, null, "behavior"),
-            new("settings.mini_returns_to_main", () => OnOff(config.MiniReturnsToMain), d => config.MiniReturnsToMain = !config.MiniReturnsToMain, null, "behavior"),
+            new("settings.mini_menu_track", () => OnOff(config.MiniMenuShowsTrack), d => config.MiniMenuShowsTrack = !config.MiniMenuShowsTrack, null, "look"),
+            new("settings.m.mini_episodes_wide", () => OnOff(config.MiniEpisodesWide), d => config.MiniEpisodesWide = !config.MiniEpisodesWide, null, "look"),
+            new("settings.mini_open_nofocus", () => OnOff(config.MiniOpenNoFocus), d => config.MiniOpenNoFocus = !config.MiniOpenNoFocus, null, "behavior"),
+            new("settings.m.mini_start_video", () => OnOff(config.MiniStartsOnVideo), d => config.MiniStartsOnVideo = !config.MiniStartsOnVideo, null, "behavior"),
+            new(LabelFor("settings.mini_hides_main"), () => OnOff(config.MiniHidesMain), d => config.MiniHidesMain = !config.MiniHidesMain, null, "behavior"),
+            new(LabelFor("settings.mini_returns_to_main"), () => OnOff(config.MiniReturnsToMain), d => config.MiniReturnsToMain = !config.MiniReturnsToMain, null, "behavior"),
             new("settings.mini_show_main_entry", () => OnOff(config.MiniShowMainEntry), d => config.MiniShowMainEntry = !config.MiniShowMainEntry, null, "behavior"),
-            new("settings.mini_hold_back_main", () => OnOff(config.MiniHoldBackForMain), d => config.MiniHoldBackForMain = !config.MiniHoldBackForMain, null, "behavior"),
+            new("settings.mini_show_desktop", () => OnOff(config.MiniShowDesktop), d => config.MiniShowDesktop = !config.MiniShowDesktop, null, "behavior"),
+            new(LabelFor("settings.mini_hold_back_main"), () => OnOff(config.MiniHoldBackForMain), d => config.MiniHoldBackForMain = !config.MiniHoldBackForMain, null, "behavior"),
             new("settings.mini_debug", () => OnOff(config.MiniDebug), d => config.MiniDebug = !config.MiniDebug, null, "behavior"),
             new("settings.mini_hotkey", () => string.IsNullOrEmpty(config.MiniHotkey) ? loc["value.off"] : config.MiniHotkey, d =>
             {
                 int at = Array.IndexOf(hotkeys, config.MiniHotkey);
                 config.MiniHotkey = hotkeys[Wrap(at < 0 ? 0 : at, hotkeys.Length, d)];
                 ApplyMiniHotkey();
-            }, () => ((IScreenHost)this).ShowTextEntry(loc["mini.hotkey_prompt"], config.MiniHotkey, text =>
+            }, () => ShortcutCapture.Ask(loc["settings.mini_hotkey"], config.MiniHotkey, loc["shortcut.press_hint"], text =>
             {
-                config.MiniHotkey = text.Trim();
+                config.MiniHotkey = text;
                 ApplyMiniHotkey();
+                config.Save();
                 RefreshSettings();
             }), "behavior"),
-        };
+        });
+    }
+
+    // the mini player's settings, tidied: six tabs (look, menus and keyboard, now playing, lyrics, window, behavior),
+    // each in an order that goes from the most used to the least (the debug switch last)
+    private static readonly string[][] MiniSettingsOrder =
+    {
+        new[] { "look", "settings.mini_scale", "settings.mini_video_scale", "settings.mini_background", "settings.mini_dim", "settings.mini_blur",
+            "settings.heart_color", "settings.category_text_colors", "settings.mini_show_name", "settings.mini_show_pin",
+            "settings.mini_menu_track", "settings.m.mini_episodes_wide", "settings.mini_particles", "settings.mini_animations", "settings.mini_anim_speed" },
+        new[] { "menus", "settings.menu_opacity", "settings.menu_blur", "settings.menu_flatten", "settings.menu_header", "settings.menu_header_options_word",
+            "settings.menu_header_uppercase", "settings.menu_group_ratings", "settings.ui_capitalize", "settings.keyboard_blur",
+            "settings.keyboard_capitalize", "settings.keyboard_top_fade", "settings.mini_keyboard_flush" },
+        new[] { "playing", "settings.mini_volume_always", "settings.mini_volume_percent", "settings.mini_progress_dot", "settings.mini_next_cover",
+            "settings.mini_next_bg", "settings.rate_popup_mode", "settings.rate_popup_favorite", "settings.mini_video_to_tv" },
+        new[] { "lyrics", "settings.mini_lyrics_mode", "settings.mini_lyrics_snippet", "settings.romanize_lyrics", "settings.roman_lyrics_size",
+            "settings.mini_lyrics_scale", "settings.mini_lyrics_italic", "settings.mini_lyrics_three" },
+        new[] { "window", "settings.mini_topmost", "settings.mini_border", "settings.mini_resize_edges", "settings.mini_ctrl_resize",
+            "settings.mini_pivot", "settings.mini_relative", "settings.mini_x", "settings.mini_y", "settings.mini_reset", "settings.mini_all_desktops" },
+        new[] { "behavior", "settings.mini_hotkey", "settings.mini_hides_main", "settings.mini_returns_to_main", "settings.mini_open_nofocus",
+            "settings.mini_hold_back_main", "settings.mini_show_main_entry", "settings.mini_show_desktop", "settings.m.mini_start_video",
+            "settings.classical_periods_tab", "settings.mini_debug" },
+    };
+
+    private static List<MiniSetting> Tidy(List<MiniSetting> all)
+    {
+        // (the separate "lyrics over the cover" switch is part of the lyrics' place now: one setting, three places)
+        all.RemoveAll(x => x.LabelKey == "settings.mini_lyrics_overlay");
+        Dictionary<string, (int Tab, int At, string Group)> place = new();
+        for (int t = 0; t < MiniSettingsOrder.Length; t++)
+            for (int i = 1; i < MiniSettingsOrder[t].Length; i++) place[MiniSettingsOrder[t][i]] = (t, i, MiniSettingsOrder[t][0]);
+        // (Media Center's own labels, "settings.m.…", stand where the music player's do)
+        (int, int, string) Where(MiniSetting x, int n) =>
+            place.TryGetValue(x.LabelKey, out var w) ? w
+            : place.TryGetValue(x.LabelKey.Replace("settings.m.", "settings."), out var m) ? m
+            : (MiniSettingsOrder.Length, n, x.Group);
+        return all
+            .Select((x, n) => (x, n, p: Where(x, n)))
+            .OrderBy(e => e.p.Item1).ThenBy(e => e.p.Item2).ThenBy(e => e.n)
+            .Select(e => e.x with { Group = e.p.Item3 })
+            .ToList();
     }
 
     // ================================================================ início
@@ -223,8 +351,16 @@ public partial class MainWindow
     {
         IsVisibleChanged += (_, _) => RevealMainFade();
         InitTray();
-        miniHotkey.Pressed += () => Dispatcher.BeginInvoke(new Action(ToggleMini));
+        // (one way, like the other modes' shortcuts: open, or brought to the front when it is already open)
+        miniHotkey.Pressed += () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (DesktopVisible) ((HtpcPlayer.Controls.Desktop.IDesktopHost)this).SwitchToMini();
+            else ShowMini(focus: true);
+        }));
         ApplyMiniHotkey();
+        InitQuickSearch();
+        UpdateDesktopWatch();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(new Action(OnDisplaysChanged));
 
         miniHoldTimer.Tick += (_, _) =>
         {
@@ -238,7 +374,7 @@ public partial class MainWindow
             }
             else
             {
-                menuScreen.EndHoldVisual();
+                (HomeMenuPage as IHoldBar)?.EndHoldVisual();
                 miniHoldSource = null;
                 ShowMini();   // do menu principal para o mini player
             }
@@ -267,13 +403,19 @@ public partial class MainWindow
 
     // ================================================================ mostrar / esconder
 
-    private void ToggleMini()
+    private void ToggleMini() => ToggleMini(focus: true);
+
+    private void ToggleMini(bool focus)
     {
         if (MiniVisible && !miniClosing) HideMini();
-        else ShowMini();
+        else ShowMini(focus: focus);
     }
 
-    private void ShowMini(string? query = null)
+    /// <summary>
+    /// Opens the mini player. <paramref name="focus"/> false: it appears (above the other windows) without taking the
+    /// keyboard: the game or app in front keeps it (--no-focus, /api/window?action=mini-nofocus, or the setting).
+    /// </summary>
+    private void ShowMini(string? query = null, bool focus = true)
     {
         miniWindow ??= CreateMini();
         miniClosing = false;
@@ -283,6 +425,7 @@ public partial class MainWindow
         {
             // Entrar no mini player esconde o player principal (opção)
             mainWasActive = IsActive;
+            CrashLog.Mark($"mini: abrindo (esconder o principal: {(config.MiniHidesMain ? "sim" : "não")}, principal visível: {(IsVisible ? "sim" : "não")})");
             if (config.MiniHidesMain && IsVisible)
             {
                 mainHiddenByMini = true;
@@ -291,7 +434,9 @@ public partial class MainWindow
 
             ApplyMiniScale();
             miniWindow.Topmost = config.MiniTopmost;
+            miniWindow.ShowActivated = focus;
             miniWindow.Show();
+            miniWindow.ShowActivated = true;
             miniWindow.PopIn();
             miniWindow.Panel.OnShown();
         }
@@ -301,14 +446,25 @@ public partial class MainWindow
             miniWindow.Opacity = 1;
         }
 
-        BringMiniToFront();
+        if (focus) BringMiniToFront();
+        else
+        {
+            // in front of the other windows, but the keyboard stays where it is
+            miniWindow.Topmost = true;
+            if (!config.MiniTopmost) miniWindow.Topmost = false;
+        }
         if (query != null) miniWindow.Panel.SearchFor(query);
         UpdatePadActive();
+        MiniShowsVideo();   // a video in the background: the mini player becomes the small floating video
     }
 
     private MiniWindow CreateMini()
     {
-        MiniWindow window = new(this);
+        MiniWindow window = new(this) { ShowBorder = config.MiniBorder, ResizeEdges = config.MiniResizeEdges };
+        Dispatcher.BeginInvoke(new Action(ApplyMiniSparkles));   // once it is miniWindow
+        window.Panel.VideoModeChanged += _ => PlaceVideoPicture();   // the picture comes to (or leaves) the Video page, and the window takes its shape
+        window.ResizeDragged += (newScale, fx, fy) => SetMiniScale(newScale / RelativeSizeFactor(), (fx, fy));
+        window.PreviewKeyDown += OnMiniResizeKey;   // Ctrl + / Ctrl - / Ctrl 0 (before the app's keys)
         window.PreviewKeyDown += OnKeyDown;
         window.PreviewKeyUp += OnKeyUp;
         HookMiniMouse(window);
@@ -324,9 +480,11 @@ public partial class MainWindow
         };
         window.LocationChanged += (_, _) =>
         {
-            // Guarda onde o cartão está (as configurações mostram os valores ao vivo)
+            // Guarda onde o cartão está (as configurações mostram os valores ao vivo), and its pivot as a share of the screens
+            if (window.Left <= -30000) return;
             config.MiniLeft = Math.Round(window.Left + MiniWindow.Margin);
             config.MiniTop = Math.Round(window.Top + MiniWindow.Margin);
+            SaveMiniRelative();
         };
         // Alt+F4 no mini player só o fecha (não encerra o aplicativo)
         window.Closing += (_, e) =>
@@ -355,8 +513,10 @@ public partial class MainWindow
             window.Hide();
             miniClosing = false;
             UpdatePadActive();
+            PlaceVideoPicture();   // a video in the background: its picture back on Now Playing
             if (restore) ShowMain();
-            else if (!IsVisible) EnsureTray();   // nenhuma janela à vista: o programa continua na bandeja
+            else if (miniFromDesktop && allowReturn) ShowDesktop();   // opened from the desktop window: back to it
+            else if (!IsVisible && !DesktopVisible) EnsureTray();   // nenhuma janela à vista: o programa continua na bandeja
         });
     }
 
@@ -390,7 +550,8 @@ public partial class MainWindow
     {
         if (!actions.Contains(InputAction.Back)) return false;
 
-        bool fromMini = config.MiniHoldBackForMain && MiniFocused && !miniWindow!.Panel.Entry.IsOpen && !miniWindow.Panel.Popup.IsOpen && miniWindow.Panel.IsMenuPage;
+        bool fromMini = config.MiniHoldBackForMain && MiniFocused && !miniWindow!.Panel.Entry.IsOpen && !miniWindow.Panel.Popup.IsOpen
+                        && (miniWindow.Panel.IsMenuPage || miniWindow.Panel.IsMainPage);
         bool fromMain = !MiniFocused && config.MenuHoldForMini && page == ScreenId.Menu && capture == null
                         && !menuPopup.IsOpen && !textEntry.IsOpen && !imagePicker.IsOpen;
         if (!fromMini && !fromMain) return false;
@@ -400,7 +561,7 @@ public partial class MainWindow
         miniHoldFired = false;
         miniHoldToMain = fromMini;
         if (fromMini) miniWindow!.Panel.BeginHoldVisual(MiniHoldMs);
-        else menuScreen.BeginHoldVisual(MiniHoldMs);
+        else (HomeMenuPage as IHoldBar)?.BeginHoldVisual(MiniHoldMs);
         miniHoldTimer.Stop();
         miniHoldTimer.Start();
         return true;
@@ -415,7 +576,7 @@ public partial class MainWindow
         miniHoldFired = false;
 
         if (miniHoldToMain) miniWindow?.Panel.EndHoldVisual();
-        else menuScreen.EndHoldVisual();
+        else (HomeMenuPage as IHoldBar)?.EndHoldVisual();
 
         if (fired) return;
         if (miniHoldToMain) { if (MiniFocused) DispatchMini(InputAction.Back); }   // foi só um toque
@@ -428,7 +589,7 @@ public partial class MainWindow
         miniHoldSource = null;
         miniHoldFired = false;
         miniWindow?.Panel.EndHoldVisual();
-        menuScreen?.EndHoldVisual();
+        (HomeMenuPage as IHoldBar)?.EndHoldVisual();
     }
 
     // ================================================================ posição (coordenadas exatas, arrastar, linha de comando)
@@ -441,28 +602,171 @@ public partial class MainWindow
     private double MiniEffectiveScale()
     {
         Rect work = SystemParameters.WorkArea;
-        double fit = Math.Min((work.Width - MiniWindow.Margin * 2) / MiniWindow.CardWidth, (work.Height - MiniWindow.Margin * 2) / MiniWindow.CardHeight);
-        return Math.Max(0.4, Math.Min(config.MiniScale, fit));
+        double cw = miniWindow?.CardW ?? MiniWindow.CardWidth, ch = miniWindow?.CardH ?? MiniWindow.CardHeight;
+        double fit = Math.Min((work.Width - MiniWindow.Margin * 2) / cw, (work.Height - MiniWindow.Margin * 2) / ch);
+        return Math.Max(0.4, Math.Min(MiniScaleSetting * RelativeSizeFactor(), fit));
     }
+
+    /// <summary>With the size relative to the resolution: how much bigger or smaller this screen is than the one it was set on.</summary>
+    private double RelativeSizeFactor() =>
+        config.MiniRelative && config.MiniRefHeight is double reference && reference > 100 ? SystemParameters.PrimaryScreenHeight / reference : 1;
 
     private void ApplyMiniScale()
     {
         if (miniWindow == null) return;
+        if (!MiniVisible)
+        {
+            miniWindow.SetScale(MiniEffectiveScale());
+            PositionMini();
+            return;
+        }
+        ResizeMiniKeepingPivot(() => miniWindow.SetScale(MiniEffectiveScale()));
+    }
+
+    // ---- the pivot: the point of the card that stays where it is when its size changes (Settings › Mini player › Window)
+
+    private static readonly string[] Pivots = { "bottom-right", "bottom", "bottom-left", "left", "top-left", "top", "top-right", "right", "center" };
+
+    private (double X, double Y) PivotPoint() => config.MiniPivot switch
+    {
+        "top-left" => (0, 0), "top" => (0.5, 0), "top-right" => (1, 0),
+        "left" => (0, 0.5), "center" => (0.5, 0.5), "right" => (1, 0.5),
+        "bottom-left" => (0, 1), "bottom" => (0.5, 1),
+        _ => (1, 1),
+    };
+
+    /// <summary>Changes the card's size (<paramref name="resize"/>) with a point of it staying where it is: the pivot, or the given one.</summary>
+    private void ResizeMiniKeepingPivot(Action resize, (double X, double Y)? anchor = null)
+    {
+        if (miniWindow == null) return;
+        (double fx, double fy) = anchor ?? PivotPoint();
+        double m = MiniWindow.Margin;
+        double w0 = miniWindow.Width - m * 2, h0 = miniWindow.Height - m * 2;
+        double px = miniWindow.Left + m + w0 * fx, py = miniWindow.Top + m + h0 * fy;
+        resize();
+        double w1 = miniWindow.Width - m * 2, h1 = miniWindow.Height - m * 2;
+        config.MiniLeft = Math.Round(px - w1 * fx);
+        config.MiniTop = Math.Round(py - h1 * fy);
+        PositionMini(useRelative: false);
+        SaveMiniRelative();
+    }
+
+    /// <summary>The size set for what the mini player shows now: the floating video has a size of its own (resizing it
+    /// leaves the card's size as it was, and the other way round).</summary>
+    private double MiniScaleSetting
+    {
+        get => miniWindow?.VideoMode == true ? config.MiniVideoScale : config.MiniScale;
+        set
+        {
+            if (miniWindow?.VideoMode == true) config.MiniVideoScale = value;
+            else config.MiniScale = value;
+        }
+    }
+
+    /// <summary>A new size for the mini player (Ctrl + / -, its edges), with a point staying put.</summary>
+    private void SetMiniScale(double value, (double X, double Y)? anchor = null)
+    {
+        MiniScaleSetting = Math.Round(Math.Clamp(value, 0.4, 3), 3);
+        if (miniWindow == null) return;
+        if (MiniVisible) ResizeMiniKeepingPivot(() => miniWindow.SetScale(MiniEffectiveScale()), anchor);
+        else ApplyMiniScale();
+    }
+
+    private void OnMiniResizeKey(object sender, KeyEventArgs e)
+    {
+        if (!config.MiniCtrlResize || (Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Alt) != 0) return;
+        switch (e.Key)
+        {
+            case Key.OemPlus: case Key.Add: SetMiniScale(MiniScaleSetting + 0.05); break;
+            case Key.OemMinus: case Key.Subtract: SetMiniScale(MiniScaleSetting - 0.05); break;
+            case Key.D0: case Key.NumPad0: SetMiniScale(1); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    // ---- place and size relative to the resolution (Settings › Mini player › Window)
+
+    private void SetMiniRelative(bool on)
+    {
+        config.MiniRelative = on;
+        if (on)
+        {
+            config.MiniRefHeight = SystemParameters.PrimaryScreenHeight;   // the size now is the size on this screen
+            SaveMiniRelative();
+        }
+        else if (miniWindow != null && MiniVisible)
+        {
+            // the size it has now becomes its exact size
+            MiniScaleSetting = Math.Round(miniWindow.CurrentScale, 3);
+        }
+        if (MiniVisible) ApplyMiniScale();
+    }
+
+    /// <summary>The pivot's place as a share of all the screens (kept up to date for the relative mode).</summary>
+    private void SaveMiniRelative()
+    {
+        if (miniWindow == null || !MiniVisible) return;
+        (double fx, double fy) = PivotPoint();
+        double m = MiniWindow.Margin;
+        double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
+        double vw = SystemParameters.VirtualScreenWidth, vh = SystemParameters.VirtualScreenHeight;
+        if (vw <= 0 || vh <= 0) return;
+        config.MiniRelX = Math.Round((miniWindow.Left + m + (miniWindow.Width - m * 2) * fx - vl) / vw, 5);
+        config.MiniRelY = Math.Round((miniWindow.Top + m + (miniWindow.Height - m * 2) * fy - vt) / vh, 5);
+    }
+
+    /// <summary>The screens changed (resolution, a monitor added): the mini player is placed and sized again.</summary>
+    private void OnDisplaysChanged()
+    {
+        if (miniWindow == null || !MiniVisible) return;
         miniWindow.SetScale(MiniEffectiveScale());
         PositionMini();
     }
 
-    private void PositionMini()
+    // ---- every virtual desktop (Settings › Mini player › Window)
+
+    private DispatcherTimer? desktopWatch;
+
+    private void UpdateDesktopWatch()
+    {
+        if (config.MiniAllDesktops && desktopWatch == null)
+        {
+            desktopWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            desktopWatch.Tick += (_, _) =>
+            {
+                if (miniWindow != null && MiniVisible && !VirtualDesktops.IsOnCurrentDesktop(miniWindow))
+                    VirtualDesktops.BringHere(miniWindow, activate: false);
+            };
+            desktopWatch.Start();
+        }
+        else if (!config.MiniAllDesktops && desktopWatch != null)
+        {
+            desktopWatch.Stop();
+            desktopWatch = null;
+        }
+    }
+
+    private void PositionMini(bool useRelative = true)
     {
         if (miniWindow == null) return;
-        double cardW = MiniWindow.CardWidth * MiniEffectiveScale(), cardH = MiniWindow.CardHeight * MiniEffectiveScale();
+        double cardW = miniWindow.CardW * MiniEffectiveScale(), cardH = miniWindow.CardH * MiniEffectiveScale();
 
         double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
         double vw = SystemParameters.VirtualScreenWidth, vh = SystemParameters.VirtualScreenHeight;
         Rect work = SystemParameters.WorkArea;
 
-        double x = config.MiniLeft ?? work.Right - cardW - 20;
+        // its own place for each app (each keeps it in its own settings); by default Music Player's goes bottom right,
+        // Media Center' bottom left, so the two never open on top of each other
+        double x = config.MiniLeft ?? (AppMode.Movies ? work.Left + 20 : work.Right - cardW - 20);
         double y = config.MiniTop ?? work.Bottom - cardH - 20;
+        if (useRelative && config.MiniRelative && config.MiniRelX is double rx && config.MiniRelY is double ry)
+        {
+            // relative: the pivot at the same share of the screens, whatever their resolution
+            (double fx, double fy) = PivotPoint();
+            x = vl + rx * vw - cardW * fx;
+            y = vt + ry * vh - cardH * fy;
+        }
 
         x = Math.Clamp(x, vl - cardW + 120, vl + vw - 120);
         y = Math.Clamp(y, vt, vt + vh - 80);
@@ -497,8 +801,8 @@ public partial class MainWindow
         if (config.MiniLeft == null || config.MiniTop == null)
         {
             Rect work = SystemParameters.WorkArea;
-            config.MiniLeft ??= Math.Round(work.Right - MiniWindow.CardWidth * MiniEffectiveScale() - 20);
-            config.MiniTop ??= Math.Round(work.Bottom - MiniWindow.CardHeight * MiniEffectiveScale() - 20);
+            config.MiniLeft ??= AppMode.Movies ? Math.Round(work.Left + 20) : Math.Round(work.Right - (miniWindow?.CardW ?? MiniWindow.CardWidth) * MiniEffectiveScale() - 20);
+            config.MiniTop ??= Math.Round(work.Bottom - (miniWindow?.CardH ?? MiniWindow.CardHeight) * MiniEffectiveScale() - 20);
         }
 
         if (horizontal) config.MiniLeft += delta;
@@ -515,6 +819,7 @@ public partial class MainWindow
     /// </summary>
     private void ApplyCommandLine(string[] args, bool firstStart)
     {
+        TakeOpenWithFiles(args);   // (songs, folders, playlists: Explorer's "Open with Lyra")
         List<(string Key, string Value)> parsed = new();
         foreach (string raw in args)
         {
@@ -543,33 +848,117 @@ public partial class MainWindow
                     bool? wanted = value.ToLowerInvariant() switch { "on" or "1" or "true" => true, "off" or "0" or "false" => false, _ => null };
                     if (wanted == null || wanted != config.MiniTopmost) ToggleMiniTopmost();
                     break;
+                case "--all-desktops":
+                    // the mini player on every virtual desktop: on (also with no value), off, toggle
+                    config.MiniAllDesktops = value.ToLowerInvariant() switch
+                    {
+                        "off" or "0" or "false" => false,
+                        "toggle" => !config.MiniAllDesktops,
+                        _ => true,
+                    };
+                    UpdateDesktopWatch();
+                    config.Save();
+                    break;
             }
         }
 
         bool acted = false;
+        // the mini player without taking the keyboard: --no-focus with any of the mini player's arguments, or the setting
+        bool miniFocus = !(config.MiniOpenNoFocus || parsed.Any(p => p.Key is "--no-focus" or "--nofocus"));
         foreach ((string key, string value) in parsed)
         {
             switch (key)
             {
-                case "--toggle-mini": ToggleMini(); acted = true; break;
-                case "--mini": case "--show-mini": ShowMini(); acted = true; break;
+                case "--toggle-mini": ToggleMini(miniFocus); acted = true; break;
+                case "--mini": case "--show-mini": ShowMini(focus: miniFocus); acted = true; break;
+                case "--mini-nofocus": case "--show-mini-nofocus": ShowMini(focus: false); acted = true; break;
+                case "--no-focus": case "--nofocus": acted = true; break;
                 case "--hide-mini": HideMini(); acted = true; break;
                 case "--search": ShowMini(value); acted = true; break;
+                case "--quick-search": OpenQuickSearch(); acted = true; break;
                 case "--mini-only":
-                    ShowMini();
+                    ShowMini(focus: miniFocus);
                     if (firstStart && IsVisible) WindowState = WindowState.Minimized;   // (se a opção de esconder o principal está desligada)
                     acted = true;
                     break;
                 case "--play-pause": ((IScreenHost)this).PlayerAction(InputAction.PlayPause); acted = true; break;
                 case "--next": ((IScreenHost)this).PlayerAction(InputAction.NextTrack); acted = true; break;
                 case "--previous": case "--prev": ((IScreenHost)this).PlayerAction(InputAction.PrevTrack); acted = true; break;
-                case "--show": ShowMain(); acted = true; break;
-                case "--mini-pos": case "--topmost": acted = true; break;
+                case "--show": case "--show-main": case "--main": ShowMain(); acted = true; break;
+                case "--desktop": case "--show-desktop": ShowDesktop(); acted = true; break;
+                // the desktop mode's own: its view, a search, its look, its side panel (each opens the desktop window)
+                case "--desktop-view":
+                    ShowDesktop();
+                    desktopWindow!.SetView(value.ToLowerInvariant() is "now" or "nowplaying" or "now-playing" ? "nowplaying" : "library");
+                    acted = true;
+                    break;
+                case "--desktop-search":
+                    ShowDesktop();
+                    desktopWindow!.Search(value);
+                    acted = true;
+                    break;
+                case "--desktop-look":
+                    if (value.ToLowerInvariant() is "app" or "dark" or "light")
+                    {
+                        config.DesktopTheme = value.ToLowerInvariant();
+                        config.Save();
+                        desktopWindow?.RestyleFromOutside();
+                    }
+                    acted = true;
+                    break;
+                case "--desktop-queue": case "--desktop-side":
+                    ShowDesktop();
+                    desktopWindow!.SetQueueOpen(value.ToLowerInvariant() switch { "on" or "1" or "true" => true, "off" or "0" or "false" => false, _ => !desktopWindow.QueueShown });
+                    acted = true;
+                    break;
+                case "--toggle-desktop": ToggleDesktop(); acted = true; break;
+                case "--toggle-main":
+                    if (IsVisible && WindowState != WindowState.Minimized) { Hide(); EnsureTray(); }
+                    else ShowMain();
+                    acted = true;
+                    break;
+                // to the virtual desktop being shown (Win+Tab): the main window, the mini player
+                case "--main-here": case "--bring-main":
+                    if (!IsVisible || WindowState == WindowState.Minimized) ShowMain();
+                    else { VirtualDesktops.BringHere(this, activate: true); ForceForeground(); }
+                    acted = true;
+                    break;
+                case "--mini-here": case "--bring-mini":
+                    if (!MiniVisible) ShowMini(focus: miniFocus);
+                    else if (miniWindow != null)
+                    {
+                        VirtualDesktops.BringHere(miniWindow, activate: miniFocus);
+                        if (miniFocus) BringMiniToFront();
+                    }
+                    acted = true;
+                    break;
+                case "--mini-size":
+                    if (double.TryParse(value.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out double size))
+                        SetMiniScale(size > 5 ? size / 100 : size);
+                    acted = true;
+                    break;
+                case "--exit": case "--quit":
+                    if (!firstStart) BeginExit();
+                    acted = true;
+                    break;
+                case "--tray": case "--hidden": case "--minimized": case "--start-hidden": case "--hide": case "--hide-main":
+                    // to the tray (the first start does it itself, before the window is seen)
+                    if (!firstStart) { Hide(); EnsureTray(); }
+                    acted = true;
+                    break;
+                case "--mini-pos": case "--topmost": case "--all-desktops": acted = true; break;
             }
         }
 
-        // Abrir o programa de novo, sem argumentos: traz a janela principal para a frente
-        if (!acted && !firstStart) ShowMain();
+        // Abrir o programa de novo, sem argumentos: traz a janela principal para a frente (or the desktop window, the mode used last)
+        if (!acted && !firstStart)
+        {
+            if (preferDesktop) ShowDesktop();
+            else ShowMain();
+        }
+        // the app was closed in the desktop mode: it opens in it again
+        bool startDesktop = config.DesktopStart switch { "always" => true, "never" => false, _ => config.DesktopOnStart };
+        if (!acted && firstStart && startDesktop) Dispatcher.BeginInvoke(new Action(ShowDesktop), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     /// <summary>Quando o player principal reaparece (por qualquer caminho), a cobertura some com um fade.</summary>
@@ -596,9 +985,19 @@ public partial class MainWindow
         DoubleAnimation cover = new(1, TimeSpan.FromMilliseconds(ms));
         cover.Completed += (_, _) =>
         {
-            if (mainHiddenByMini) Hide();
+            if (mainHiddenByMini && IsVisible) Hide();
         };
         FadeCover.BeginAnimation(OpacityProperty, cover);
+        // the animation's end does not always come (another animation on the cover, a window that is not drawn):
+        // the main window is hidden anyway a moment after
+        DispatcherTimer fallback = new() { Interval = TimeSpan.FromMilliseconds(ms + 150) };
+        fallback.Tick += (_, _) =>
+        {
+            fallback.Stop();
+            if (mainHiddenByMini && IsVisible) Hide();
+            CrashLog.Mark("mini: principal " + (IsVisible ? "AINDA VISÍVEL" : "escondido"));
+        };
+        fallback.Start();
     }
 
     private void ShowMain()
@@ -606,6 +1005,7 @@ public partial class MainWindow
         mainHiddenByMini = false;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
+        AfterShownFromTray();
         ForceForeground();
     }
 

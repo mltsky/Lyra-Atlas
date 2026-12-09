@@ -16,6 +16,10 @@ namespace HtpcPlayer.Controls;
 
 internal static class CellHelper
 {
+    /// <summary>The artists' picture shape in the library: Classical can have its own (its tabs' view options), else the general one.</summary>
+    public static ShapeKind ArtistShape(IScreenHost host) =>
+        host.Library.Category == "classical" && !string.IsNullOrEmpty(host.Config.ClassicalArtistShape) ? ShapeFactory.Parse(host.Config.ClassicalArtistShape) : host.Style.ArtistShape;
+
     public static readonly DropShadowEffect TextShadow = CreateShadow();
     private static readonly Dictionary<Color, SolidColorBrush> Brushes_ = new();
 
@@ -81,16 +85,87 @@ internal static class CellHelper
         element.Clip = clip;
     }
 
+    private static readonly Dictionary<string, (BitmapSource? Image, DateTime Written)> Files = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A picture saved on disk (a game's cover, a franchise's picture), kept in memory at that width; read again when the file
+    /// changes (a picture downloaded again keeps its name). Null when it can't be read.
+    /// </summary>
+    /// <summary>
+    /// A franchise's own picture (franchise-*, soundtrack-* beside its songs) over the album cover shown first, when it has
+    /// one. Read off the screen's thread; still: says whether the cell still shows that franchise.
+    /// </summary>
+    public static async Task ApplyFranchisePictureAsync(string trackUrl, int width, ShapedImage target, Func<bool> still)
+    {
+        if (string.IsNullOrEmpty(trackUrl)) return;
+        BitmapSource? picture = await Task.Run(() =>
+        {
+            string? file = SoundtrackArt.IconFor(trackUrl);
+            return file == null ? null : FileImage(file, Math.Clamp(width, 64, 600));
+        });
+        if (picture != null && still()) target.Source = picture;
+    }
+
+    public static BitmapSource? FileImage(string path, int width = 360)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        string key = path + "|" + width;
+        DateTime written = System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        lock (Files)
+        {
+            if (Files.TryGetValue(key, out var hit) && hit.Written == written) return hit.Image;
+        }
+        BitmapSource? image = null;
+        try
+        {
+            if (written != DateTime.MinValue)
+            {
+                BitmapImage b = new();
+                b.BeginInit();
+                b.CacheOption = BitmapCacheOption.OnLoad;
+                b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                b.DecodePixelWidth = width;
+                b.UriSource = new Uri(path);
+                b.EndInit();
+                b.Freeze();
+                image = b;
+            }
+        }
+        catch
+        {
+            // a picture Windows can't read (WebP, AVIF: kept before they were turned into JPEG): read it the safe way
+            try { image = ImageTools.DecodeUntrusted(System.IO.File.ReadAllBytes(path), width); }
+            catch { image = null; }
+        }
+        lock (Files)   // (also read from worker threads: the franchises' pictures)
+        {
+            if (Files.Count > 200) Files.Clear();
+            Files[key] = (image, written);
+        }
+        return image;
+    }
+
     public static string AlbumName(AlbumInfo album, Localizer loc) =>
         string.IsNullOrWhiteSpace(album.Title) ? loc["library.unknown_album"] : album.Title;
+
+    /// <summary>A composer's years and period before the counts ("1770–1827 · Classical · ").</summary>
+    public static string InfoPrefix(ArtistEntry artist, Localizer loc)
+    {
+        List<string> parts = new();
+        if (artist.Info.Length > 0) parts.Add(artist.Info);
+        if (artist.Period.Length > 0) parts.Add(loc["period." + artist.Period]);
+        return parts.Count == 0 ? "" : string.Join(" · ", parts) + " · ";
+    }
 
     /// <summary>"2019 · LP · 2 discos": ano (4 dígitos), tipo (MediaType/Release Type) e, se houver mais de um disco, quantos.</summary>
     public static string AlbumMeta(AlbumInfo album, Localizer loc)
     {
         List<string> parts = new();
         if (album.Year.Length > 0) parts.Add(album.Year);
-        if (album.ReleaseType.Length > 0) parts.Add(album.ReleaseType);
-        if (album.DiscCount > 1) parts.Add(loc.Format("library.discs", album.DiscCount));
+        if (album.Group.Length > 0) parts.Add(loc[(album.IsWork ? "form." : "medium.") + album.Group]);
+        else if (album.ReleaseType.Length > 0) parts.Add(album.ReleaseType);
+        if (album.IsWork) parts.Add(loc.Format(album.DiscCount == 1 ? "library.recording" : "library.recordings", album.DiscCount));
+        else if (album.DiscCount > 1) parts.Add(loc.Format("library.discs", album.DiscCount));
         int rating = AlbumMarks.Current.HalvesOf(album);
         if (rating > 0) parts.Add(AlbumMarks.StarsShort(rating));
         if (AlbumMarks.Current.IsFavorite(album)) parts.Add("♥");
@@ -176,7 +251,7 @@ public sealed class AlbumCell : Border
         // Caminho rápido: mesmo álbum e mesma aparência → só a moldura de seleção muda (mover o cursor não refaz textos nem pincéis)
         if (ReferenceEquals(boundAlbum, album) && ReferenceEquals(boundStyle, style) && boundRoman == host.Romanizer.Version && boundMarks == MarksOf(album))
         {
-            frame.BorderBrush = cursor ? style.AccentBrush : Brushes.Transparent;
+            frame.BorderBrush = cursor ? style.FrameBrush : Brushes.Transparent;
             return;
         }
         boundAlbum = album;
@@ -217,7 +292,7 @@ public sealed class AlbumCell : Border
 
         ApplyCaptionBackground(album, look, overlay);
 
-        frame.BorderBrush = cursor ? style.AccentBrush : Brushes.Transparent;
+        frame.BorderBrush = cursor ? style.FrameBrush : Brushes.Transparent;
 
         string key = album.CoverUrl;
         if (coverKey == key && cover.Source != null && ReferenceEquals(cover.Source, host.Covers.TryGet(key))) return; // a mesma capa, só mudou o cursor
@@ -301,12 +376,15 @@ public sealed class AlbumRow : Border
         Child = grid;
     }
 
-    public void Bind(AlbumInfo album, bool cursor, IScreenHost host, double rowHeight)
+    /// <param name="pictures">false: names only (no cover).</param>
+    /// <param name="artistOnly">Under the name, the artist alone (no year, type or track count: the mini player).</param>
+    public void Bind(AlbumInfo album, bool cursor, IScreenHost host, double rowHeight, bool pictures = true, bool artistOnly = false)
     {
         ScreenTheme style = host.Style;
         CornerRadius = new CornerRadius(style.Def.RowRadius);
-
-        double side = Math.Max(24, rowHeight - 12);
+        // names only: no cover, the text a little in from the edge
+        coverHost.Margin = pictures ? new Thickness(14, 0, 14, 0) : new Thickness(18, 0, 0, 0);
+        double side = pictures ? Math.Max(24, rowHeight - 12) : 0;
         coverHost.Width = side;
         coverHost.Height = side;
         if (Math.Abs(radius - style.Look.CoverRadius) > 0.01)
@@ -324,18 +402,19 @@ public sealed class AlbumRow : Border
         title.Foreground = style.TextBrush;
 
         List<string> parts = new();
-        if (style.Look.AlbumShowArtist && album.Artist.Length > 0) parts.Add(album.Artist);
+        if ((artistOnly || style.Look.AlbumShowArtist) && album.Artist.Length > 0) parts.Add(album.Artist);
         string meta = CellHelper.AlbumMeta(album, host.Loc);
-        if (style.Look.AlbumShowMeta && meta.Length > 0) parts.Add(meta);
+        if (!artistOnly && style.Look.AlbumShowMeta && meta.Length > 0) parts.Add(meta);
         NameText.SetParts(subtitle, parts, " · ", RomanPlace.Artists, host, 0.8);
         subtitle.Foreground = style.SecondaryBrush;
         subtitle.Visibility = parts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        right.Text = host.Loc.Format("library.count_tracks", album.Tracks.Count);
+        right.Text = artistOnly ? "" : host.Loc.Format("library.count_tracks", album.Tracks.Count);
         right.Foreground = style.DimBrush;
 
-        style.Mark.Apply(this, bar, cursor, radius: style.Def.RowRadius);
+        style.Mark.Apply(this, null, cursor, radius: style.Def.RowRadius);   // the row draws the bar itself: rounded corners, like the menus
 
+        if (!pictures) { coverKey = null; cover.Source = null; return; }
         string key = album.CoverUrl;
         if (coverKey == key && cover.Source != null && ReferenceEquals(cover.Source, host.Covers.TryGet(key))) return;
         coverKey = key;
@@ -398,7 +477,7 @@ public sealed class ArtistCell : Border
         if (photo != null && boundName == artist.Name && ReferenceEquals(boundStyle, style) && Math.Abs(photoSize - size) <= 0.5
             && boundRoman == hostApp.Romanizer.Version && boundFavorite == ArtistMarks.Current.IsFavorite(artist))
         {
-            frame.BorderBrush = cursor ? style.AccentBrush : Brushes.Transparent;
+            frame.BorderBrush = cursor ? style.FrameBrush : Brushes.Transparent;
             return;
         }
         boundStyle = style;
@@ -409,7 +488,7 @@ public sealed class ArtistCell : Border
         {
             if (photo != null) host.Children.Remove(photo);
             photoSize = size;
-            photo = new ShapedImage(size, style.ArtistShape)
+            photo = new ShapedImage(size, CellHelper.ArtistShape(hostApp))
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -420,13 +499,13 @@ public sealed class ArtistCell : Border
         }
         else
         {
-            photo.SetShape(style.ArtistShape);
+            photo.SetShape(CellHelper.ArtistShape(hostApp));
         }
 
-        NameText.Set(name, string.IsNullOrWhiteSpace(artist.Name) ? hostApp.Loc["library.unknown_artist"] : artist.Name, RomanPlace.Artists, hostApp, 0.76);
-        sub.Text = hostApp.Loc.Format("library.artist_counts", artist.Albums.Count, artist.TrackCount) + (boundFavorite ? "  ♥" : "");
+        NameText.Set(name, string.IsNullOrWhiteSpace(artist.Name) ? hostApp.Loc["library.unknown_" + (artist.Kind is "composer" or "franchise" ? artist.Kind : "artist")] : artist.Name, RomanPlace.Artists, hostApp, 0.76);
+        sub.Text = CellHelper.InfoPrefix(artist, hostApp.Loc) + CategoryText.CountsLine(artist, hostApp.Loc) + (boundFavorite ? "  ♥" : "");
         sub.Foreground = style.SecondaryBrush;
-        frame.BorderBrush = cursor ? style.AccentBrush : Brushes.Transparent;
+        frame.BorderBrush = cursor ? style.FrameBrush : Brushes.Transparent;
 
         string coverKey = artist.CoverUrl;
         if (boundName == artist.Name && key == coverKey && photo.Source != null) return;
@@ -443,7 +522,8 @@ public sealed class ArtistCell : Border
             if (key != coverKey || boundName != artistName || bitmap == null || target.Source != null) return;
             target.Source = bitmap;
         });
-        _ = ApplyArtistPhotoAsync(hostApp, artistName, target);
+        if (artist.Kind == "franchise") _ = CellHelper.ApplyFranchisePictureAsync(coverKey, (int)(size * 2), target, () => boundName == artistName);
+        else if (artist.Kind is not ("title" or "genre" or "genre_all")) _ = ApplyArtistPhotoAsync(hostApp, artistName, target);
     }
 
     private async Task ApplyArtistPhotoAsync(IScreenHost host, string name, ShapedImage target)
@@ -482,34 +562,42 @@ public sealed class ArtistRow : Border
         Child = grid;
     }
 
-    public void Bind(ArtistEntry artist, bool cursor, IScreenHost host, double rowHeight)
+    /// <param name="pictures">false: names only (no picture).</param>
+    public void Bind(ArtistEntry artist, bool cursor, IScreenHost host, double rowHeight, bool pictures = true)
     {
         ScreenTheme style = host.Style;
         CornerRadius = new CornerRadius(style.Def.RowRadius);
         double size = Math.Max(24, rowHeight - 12);
+        if (!pictures)
+        {
+            if (photo != null) grid.Children.Remove(photo);
+            photo = null;
+            key = boundName = null;
+        }
 
-        if (photo == null || Math.Abs(photoSize - size) > 0.5)
+        else if (photo == null || Math.Abs(photoSize - size) > 0.5)
         {
             if (photo != null) grid.Children.Remove(photo);
             photoSize = size;
-            photo = new ShapedImage(size, style.ArtistShape) { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            photo = new ShapedImage(size, CellHelper.ArtistShape(host)) { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             grid.Children.Insert(0, photo);
             key = null;
         }
         else
         {
-            photo.SetShape(style.ArtistShape);
+            photo.SetShape(CellHelper.ArtistShape(host));
         }
 
         double fs = Math.Clamp(rowHeight * 0.30, 13, 24);
         name.FontSize = fs;
         sub.FontSize = fs * 0.72;
-        NameText.Set(name, string.IsNullOrWhiteSpace(artist.Name) ? host.Loc["library.unknown_artist"] : artist.Name, RomanPlace.Artists, host, 0.76);
+        NameText.Set(name, string.IsNullOrWhiteSpace(artist.Name) ? host.Loc["library.unknown_" + (artist.Kind is "composer" or "franchise" ? artist.Kind : "artist")] : artist.Name, RomanPlace.Artists, host, 0.76);
         name.Foreground = style.TextBrush;
-        sub.Text = host.Loc.Format("library.artist_counts", artist.Albums.Count, artist.TrackCount) + (ArtistMarks.Current.IsFavorite(artist) ? "  ♥" : "");
+        sub.Text = CellHelper.InfoPrefix(artist, host.Loc) + CategoryText.CountsLine(artist, host.Loc) + (ArtistMarks.Current.IsFavorite(artist) ? "  ♥" : "");
         sub.Foreground = style.SecondaryBrush;
 
-        style.Mark.Apply(this, bar, cursor, radius: style.Def.RowRadius);
+        style.Mark.Apply(this, null, cursor, radius: style.Def.RowRadius);   // the row draws the bar itself: rounded corners, like the menus
+        if (photo == null) return;
 
         string coverKey = artist.CoverUrl;
         if (boundName == artist.Name && key == coverKey && photo.Source != null) return;
@@ -523,7 +611,8 @@ public sealed class ArtistRow : Border
             if (key != coverKey || boundName != artistName || bitmap == null || target.Source != null) return;
             target.Source = bitmap;
         });
-        _ = ApplyArtistPhotoAsync(host, artistName, target);
+        if (artist.Kind == "franchise") _ = CellHelper.ApplyFranchisePictureAsync(coverKey, (int)(size * 2), target, () => boundName == artistName);
+        else if (artist.Kind is not ("title" or "genre" or "genre_all")) _ = ApplyArtistPhotoAsync(host, artistName, target);
     }
 
     private async Task ApplyArtistPhotoAsync(IScreenHost host, string name, ShapedImage target)
@@ -611,8 +700,9 @@ public sealed class TrackRow : Border
     /// <param name="numberText">Se não for nulo, mostra o número da faixa antes da capa (lista de um álbum).</param>
     /// <param name="showCover">Mostra a capa pequena na linha (ignorada no modo compacto).</param>
     public void Bind(LibTrack track, bool cursor, bool isPlaying, string? numberText, IScreenHost host,
-        bool grabbed = false, double rowHeight = Height_, bool showCover = true, bool showAlbum = true, RomanPlace place = RomanPlace.Tracks)
+        bool grabbed = false, double rowHeight = Height_, bool showCover = true, bool showAlbum = true, RomanPlace place = RomanPlace.Tracks, string? titleText = null)
     {
+        string shownTitle = titleText ?? track.DisplayTitle;
         ScreenTheme style = host.Style;
         CornerRadius = new CornerRadius(style.Def.RowRadius);
         bool compact = rowHeight < 48;
@@ -634,7 +724,7 @@ public sealed class TrackRow : Border
         if (compact)
         {
             title.Inlines.Clear();
-            title.Inlines.Add(new System.Windows.Documents.Run(track.DisplayTitle));
+            title.Inlines.Add(new System.Windows.Documents.Run(shownTitle));
             if (artist.Length > 0)
                 title.Inlines.Add(new System.Windows.Documents.Run("   " + artist) { Foreground = style.DimBrush, FontSize = fs * 0.85, FontWeight = FontWeights.Light });
             subtitle.Visibility = Visibility.Collapsed;
@@ -642,7 +732,7 @@ public sealed class TrackRow : Border
         else
         {
             // Título e "artista · álbum", cada um com a sua romanização (menor e mais apagada) ao lado, se ligada
-            NameText.Set(title, track.DisplayTitle, place, host, 0.74);
+            NameText.Set(title, shownTitle, place, host, 0.74);
             List<string> subtitleParts = new();
             if (artist.Length > 0) subtitleParts.Add(artist);
             if (album.Length > 0) subtitleParts.Add(track.Album);
@@ -658,7 +748,7 @@ public sealed class TrackRow : Border
         length.Text = CellHelper.LengthText(track.Length);
         length.Foreground = style.DimBrush;
 
-        style.Mark.Apply(this, bar, cursor, radius: style.Def.RowRadius);
+        style.Mark.Apply(this, null, cursor, radius: style.Def.RowRadius);   // the row draws the bar itself: rounded corners, like the menus
         if (grabbed) Background = CellHelper.Brush(Color.FromArgb(0x80, style.Accent.R, style.Accent.G, style.Accent.B));   // faixa agarrada (reordenando)
 
         // Número, ponto e capa
@@ -669,6 +759,11 @@ public sealed class TrackRow : Border
         number.Foreground = style.SecondaryBrush;
         dot.Foreground = style.SecondaryBrush;
         dot.Visibility = hasNumber && !wantCover ? Visibility.Visible : Visibility.Collapsed;
+        // the number and the dot on the title's line (the title is the upper of the two lines, so they go up by half
+        // the second line's height; with one line, in the middle)
+        double lift = subtitle.Visibility == Visibility.Visible ? Math.Round(subtitle.FontSize * 1.33) : 0;
+        numberHost.Padding = new Thickness(14, 0, 4, lift);
+        dot.Margin = new Thickness(8, 0, 18, lift);
 
         coverHost.Visibility = wantCover ? Visibility.Visible : Visibility.Collapsed;
         double side = Math.Max(20, rowHeight - 14);
@@ -723,7 +818,7 @@ public sealed class AlbumListRow : Border
         Child = grid;
     }
 
-    public void Bind(object item, bool cursor, bool isPlaying, string? numberText, IScreenHost host, double rowHeight, bool showCover)
+    public void Bind(object item, bool cursor, bool isPlaying, string? numberText, IScreenHost host, double rowHeight, bool showCover, string? titleText = null)
     {
         if (item is DiscHeader disc)
         {
@@ -731,8 +826,9 @@ public sealed class AlbumListRow : Border
             track.Visibility = Visibility.Collapsed;
             header.Visibility = Visibility.Visible;
 
-            string text = host.Loc.Format("library.disc_header", disc.Disc == 0 ? 1 : disc.Disc);
-            if (!string.IsNullOrWhiteSpace(disc.Name)) text += " — " + disc.Name;
+            // (-1: a header of its own, its name only: the album's videos)
+            string text = disc.Disc < 0 ? disc.Name ?? "" : host.Loc.Format("library.disc_header", disc.Disc == 0 ? 1 : disc.Disc);
+            if (disc.Disc >= 0 && !string.IsNullOrWhiteSpace(disc.Name)) text += " — " + disc.Name;
             header.Text = host.Config.UppercaseTabs ? text.ToUpperInvariant() : text;
             header.Foreground = style.AccentBrush;
             return;
@@ -740,8 +836,15 @@ public sealed class AlbumListRow : Border
 
         header.Visibility = Visibility.Collapsed;
         track.Visibility = Visibility.Visible;
+        if (item is Controls.Desktop.AlbumVideo video)
+        {
+            // an album's video: a row like a song's ("▶ Video" under its title)
+            LibTrack shown = new() { Url = "video:" + video.Item.Id, Title = video.Title, Artist = "▶ " + host.Loc["desktop.video_playing"] };
+            track.Bind(shown, cursor, false, video.Number?.ToString() ?? "▶", host, rowHeight: rowHeight, showCover: false, showAlbum: false);
+            return;
+        }
         // Na página do álbum o álbum já está no painel ao lado: a segunda linha mostra só o artista
-        track.Bind((LibTrack)item, cursor, isPlaying, numberText, host, rowHeight: rowHeight, showCover: showCover, showAlbum: false);
+        track.Bind((LibTrack)item, cursor, isPlaying, numberText, host, rowHeight: rowHeight, showCover: showCover, showAlbum: false, titleText: titleText);
     }
 }
 
@@ -777,6 +880,6 @@ public sealed class ListRow : Border
         subtitle.Foreground = style.SecondaryBrush;
         subtitle.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
 
-        style.Mark.Apply(this, bar, cursor, radius: style.Def.RowRadius);
+        style.Mark.Apply(this, null, cursor, radius: style.Def.RowRadius);   // the row draws the bar itself: rounded corners, like the menus
     }
 }

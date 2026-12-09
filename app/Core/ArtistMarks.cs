@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace HtpcPlayer.Core;
 
-/// <summary>Artistas favoritos, guardados só no HTPC Player: %AppData%\HtpcPlayer\artist_marks.json (nome do artista).</summary>
+/// <summary>Artistas favoritos, guardados só no Music Player: %AppData%\HtpcPlayer\artist_marks.json (nome do artista).</summary>
 public sealed class ArtistMarks
 {
     private static string FilePath => Path.Combine(AppConfig.DataDir, "artist_marks.json");

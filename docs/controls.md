@@ -28,6 +28,7 @@ Everything can be rebound in **Settings → Controls and Guides → Customize co
 | Ctrl+F or F7 | Search |
 | F10 | Mini player |
 | F11 | Window mode (borderless fullscreen / window) |
+| F12 | Desktop mode (the window for the mouse; F12 there goes back). Customizable, like *TV mode* (no key at first) — see [desktop-mode.md](desktop-mode.md) |
 | F9 | Diagnostics screen (layout/lyrics state, for bug reports) |
 
 ## Gamepad (Xbox layout)

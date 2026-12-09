@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,6 +22,11 @@ public partial class MainWindow : IScreenHost
     // ================================================================ serviços e telas
 
     private readonly LibraryService library = new();
+    private LyricSearch? lyricSearch;
+    LyricSearch IScreenHost.Lyrics => lyricSearch ??= new LyricSearch(config, o => client.Send(o), () => client.IsLocal);
+
+    void IScreenHost.SetEntryToggle(Func<string> label, Action toggle, Func<string>? title) => ActiveEntry.SetToggle(label, toggle, title);
+    void IScreenHost.SetEntrySuggestions(Action<string, Action<IReadOnlyList<string>>> provider, Func<string, string, string> apply) => ActiveEntry.SetSuggestions(provider, apply);
     private readonly CoverCache covers = new();
     private readonly ArtistService artists = new();
 
@@ -31,6 +37,10 @@ public partial class MainWindow : IScreenHost
 
     private PopupMenu menuPopup = null!;
     private MainMenuScreen menuScreen = null!;
+    private MoviesHomeScreen? moviesHome;   // Media Center: its own home screen in place of the music player's menu
+
+    /// <summary>The page behind ScreenId.Menu: the music menu, or Media Center' home screen.</summary>
+    private ScreenPage HomeMenuPage => (ScreenPage?)moviesHome ?? menuScreen;
     private LibraryScreen libraryScreen = null!;
     private QueueScreen queueScreen = null!;
 
@@ -46,7 +56,7 @@ public partial class MainWindow : IScreenHost
     LibraryService IScreenHost.Library => library;
     CoverCache IScreenHost.Covers => covers;
     ArtistService IScreenHost.Artists => artists;
-    TrackInfo? IScreenHost.CurrentTrack => state.Track;
+    TrackInfo? IScreenHost.CurrentTrack => NpTrack;
     bool IScreenHost.PadActive => lastInputIsPad;
     string IScreenHost.ButtonStyle => config.ButtonStyle;
     void IScreenHost.Send(object payload) => client.Send(payload);
@@ -87,11 +97,12 @@ public partial class MainWindow : IScreenHost
         queueScreen = new QueueScreen(this);
         tagEditor = new TagEditorScreen(this);
         lyricsSync = new LyricsSyncScreen(this);
+        reviewScreen = new ReviewScreen(this);
 
         foreach ((ScreenId id, ScreenPage control) in new (ScreenId, ScreenPage)[]
                  {
                      (ScreenId.Menu, menuScreen), (ScreenId.Library, libraryScreen),
-                     (ScreenId.Queue, queueScreen), (ScreenId.TagEditor, tagEditor), (ScreenId.LyricsSync, lyricsSync),
+                     (ScreenId.Queue, queueScreen), (ScreenId.TagEditor, tagEditor), (ScreenId.LyricsSync, lyricsSync), (ScreenId.Review, reviewScreen),
                  })
         {
             TranslateTransform shift = new();
@@ -141,21 +152,25 @@ public partial class MainWindow : IScreenHost
 
     private ScreenPage? PageOf(ScreenId id) => id switch
     {
-        ScreenId.Menu => menuScreen,
+        ScreenId.Menu => HomeMenuPage,
         ScreenId.Library => libraryScreen,
         ScreenId.Queue => queueScreen,
         ScreenId.TagEditor => tagEditor,
         ScreenId.LyricsSync => lyricsSync,
+        ScreenId.Videos => videosScreen,
+        ScreenId.Review => reviewScreen,
         _ => null,
     };
 
     private ScreenPage? CurrentPage() => page switch
     {
-        ScreenId.Menu => menuScreen,
+        ScreenId.Menu => HomeMenuPage,
         ScreenId.Library => libraryScreen,
         ScreenId.Queue => queueScreen,
         ScreenId.TagEditor => tagEditor,
         ScreenId.LyricsSync => lyricsSync,
+        ScreenId.Videos => videosScreen,
+        ScreenId.Review => reviewScreen,
         _ => null,
     };
 
@@ -191,8 +206,18 @@ public partial class MainWindow : IScreenHost
 
     private void OnLibraryChanged()
     {
+        lyricSearch?.Forget();   // songs or lyrics may have changed: the next lyrics search reads again
+        OnLibraryChangedForPhone();
+        AskSoundtrackDetailsOnce();
+        // once: the soundtracks' covers kept from before 2.0.24 (the game's art taken from the folder as the album's) go
+        if (library.Loaded && client.IsLocal && !config.SoundtrackCoversRechecked)
+        {
+            config.SoundtrackCoversRechecked = true;
+            covers.Forget(library.AllTracks.Where(t => t.Category == "soundtracks").SelectMany(t => new[] { t.Url, t.CoverUrl }).Where(u => u.Length > 0).Distinct().ToList());
+            config.Save();
+        }
         if (page == ScreenId.Library) libraryScreen.DataChanged();
-        else if (page == ScreenId.Menu) menuScreen.DataChanged();
+        else if (page == ScreenId.Menu) HomeMenuPage.DataChanged();
     }
 
     // ================================================================ ações de reprodução vindas das telas
@@ -201,7 +226,7 @@ public partial class MainWindow : IScreenHost
     {
         if (urls.Count == 0) return;
         client.Send(new { cmd = "play_tracks", urls, start_index = startIndex });
-        ShowToast(loc["toast.playing"]);
+        if (!DesktopVisible) ShowToast(loc["toast.playing"]);   // (the desktop mode shows the song in its bar: no "Playing…")
         if (config.OpenNowPlayingOnPlay && !MiniFocused) Navigate(ScreenId.NowPlaying);   // tocando pelo mini player a tela principal não muda
     }
 
@@ -267,12 +292,18 @@ public partial class MainWindow : IScreenHost
     /// <summary>Abre uma tela; Voltar retorna à anterior.</summary>
     private void Navigate(ScreenId target)
     {
+        // a video playing in the background: Now Playing opens the video player again
+        if (target == ScreenId.NowPlaying && VideoInBackground)
+        {
+            ShowVideoFull();
+            return;
+        }
         if (target == page) return;
 
         // Do "Tocando agora" aberto pela biblioteca, Voltar (círculo) retorna à biblioteca (opção)
         returnToLibrary = target == ScreenId.NowPlaying && page == ScreenId.Library && config.BackToLibrary;
 
-        if (target == ScreenId.NowPlaying)
+        if (target == HomeScreen)
         {
             history.Clear();
             SwitchScreen(target, back: true);
@@ -285,10 +316,13 @@ public partial class MainWindow : IScreenHost
 
     private bool returnToLibrary;
 
+    /// <summary>A tela "de casa": o Tocando agora (Music Player) ou a biblioteca de vídeos (Media Center).</summary>
+    private static ScreenId HomeScreen => AppMode.Movies ? ScreenId.Videos : ScreenId.NowPlaying;
+
     private void GoBack()
     {
-        ScreenId target = history.Count > 0 ? history.Pop() : ScreenId.NowPlaying;
-        if (target == page) target = ScreenId.NowPlaying;
+        ScreenId target = history.Count > 0 ? history.Pop() : HomeScreen;
+        if (target == page) target = page == HomeScreen ? ScreenId.Menu : HomeScreen;   // no Media Center, voltar da biblioteca abre o menu
         SwitchScreen(target, back: true);
     }
 
@@ -302,6 +336,34 @@ public partial class MainWindow : IScreenHost
     /// <summary>O aplicativo abre direto no menu principal (configurável em Janela → Tela inicial).</summary>
     private void ApplyStartScreen()
     {
+        if (AppMode.Movies && moviesHome != null && config.MoviesStartScreen != "library")
+        {
+            // Media Center opens on its home screen
+            page = ScreenId.Menu;
+            history.Clear();
+            NowPlayingPage.Visibility = Visibility.Collapsed;
+            NowPlayingPage.Opacity = 0;
+            moviesHome.Visibility = Visibility.Visible;
+            moviesHome.Opacity = 1;
+            ScreenDim.Opacity = EffectiveScreenDim;
+            moviesHome.OnShow();
+            RefreshHints();
+            return;
+        }
+        if (AppMode.Movies)
+        {
+            // Media Center abre na biblioteca de vídeos
+            page = ScreenId.Videos;
+            history.Clear();
+            NowPlayingPage.Visibility = Visibility.Collapsed;
+            NowPlayingPage.Opacity = 0;
+            videosScreen.Visibility = Visibility.Visible;
+            videosScreen.Opacity = 1;
+            ScreenDim.Opacity = EffectiveScreenDim;
+            videosScreen.OnShow();
+            RefreshHints();
+            return;
+        }
         if (config.StartScreen != "menu") return;
 
         page = ScreenId.Menu;
@@ -323,12 +385,12 @@ public partial class MainWindow : IScreenHost
     {
         if (page == ScreenId.Menu)
         {
-            Navigate(ScreenId.NowPlaying);
+            Navigate(HomeScreen);
             return;
         }
 
         history.Clear();
-        history.Push(ScreenId.NowPlaying);
+        history.Push(HomeScreen);
         SwitchScreen(ScreenId.Menu, back: false);
     }
 
@@ -419,12 +481,19 @@ public partial class MainWindow : IScreenHost
             .Where(p => p.Url.Length > 0)
             .ToList();
         libraryScreen.SetPlaylists(list);
+        desktopWindow?.OnPlaylists(list);
+        knownPlaylists = list;
     }
+
+    private List<PlaylistInfo> knownPlaylists = new();
+    IReadOnlyList<PlaylistInfo> HtpcPlayer.Controls.Desktop.IDesktopHost.Playlists => knownPlaylists;
 
     private void OnPlaylistTracksMessage(JsonElement message)
     {
         string url = message.Str("url") ?? "";
-        libraryScreen.SetPlaylistTracks(url, message.Arr("tracks").Select(LibraryService.ParseTrack).ToList());
+        List<LibTrack> tracks = message.Arr("tracks").Select(LibraryService.ParseTrack).ToList();
+        libraryScreen.SetPlaylistTracks(url, tracks);
+        desktopWindow?.OnPlaylistTracks(url, tracks);
     }
 
     private readonly Queue<string> queueRequests = new();
@@ -444,6 +513,11 @@ public partial class MainWindow : IScreenHost
         int offset = (int)message.Num("offset");
         int current = (int)message.Num("current_index");
         List<LibTrack> list = message.Arr("tracks").Select(LibraryService.ParseTrack).ToList();
+        if (kind == "phone")
+        {
+            PhoneQueueArrived(message);   // the phone remote asked (MainWindow.PhoneRemote.cs)
+            return;
+        }
 
         if (kind == "bio")
         {
@@ -500,6 +574,10 @@ public partial class MainWindow : IScreenHost
         {
             miniWindow?.Panel.OnQueue(list, offset, current);
         }
+        else if (kind == "desktop")
+        {
+            desktopWindow?.OnQueue(list, offset, current);
+        }
         else
         {
             queueScreen.SetQueue(list, offset, current);
@@ -515,6 +593,7 @@ public partial class MainWindow : IScreenHost
         if (!message.Bool("ok"))
             ShowToast(loc.Format("toast.reorder_failed", message.Str("error") ?? "?"));
 
+        if (DesktopVisible) desktopWindow!.OnQueueChanged();   // the real order
         if (page == ScreenId.Queue) RequestQueue("screen", 0, 1000);   // mostra a ordem real
         else if (queuePanelOpen && !sideGrabbing) RequestQueue("side", Math.Max(0, sideCurrent - 3), 20);
     }
@@ -529,9 +608,12 @@ public partial class MainWindow : IScreenHost
                 break;
             case "library_changed":
                 library.Invalidate();
+                // the app's own library (a scan or a MusicBee import finished): the open library shows the new songs now
+                if (client.IsLocal && (page == ScreenId.Library || DesktopVisible) && !library.Loading) ((IScreenHost)this).ReloadLibrary();
                 break;
             case "queue_changed":
                 if (MiniVisible) miniWindow!.Panel.OnQueueChanged();
+                if (DesktopVisible) desktopWindow!.OnQueueChanged();
                 if (page == ScreenId.Queue) { if (!queueScreen.IsGrabbing) RequestQueue("screen", 0, 1000); }
                 else if (queuePanelOpen) { if (!sideGrabbing) RequestQueue("side", Math.Max(0, sideCurrent - 3), 20); }
                 else if (bioOpen) RequestQueue("bio", Math.Max(0, neighborCurrent - 4), 12);
@@ -608,6 +690,52 @@ public partial class MainWindow : IScreenHost
         Navigate(ScreenId.Library);
     }
 
+    private bool soundtrackDetailsAsked;
+
+    /// <summary>
+    /// Once the library is read: what every soundtrack album is for and its franchise, from what is kept (the folders'
+    /// soundtrack.json, the cache), whatever page is open. The mini player and the phone then group the franchises at once,
+    /// without the library's Soundtracks page opened first. Nothing is looked up online here.
+    /// </summary>
+    private void AskSoundtrackDetailsOnce()
+    {
+        if (soundtrackDetailsAsked || !library.Loaded || !client.IsLocal || !connected) return;
+        soundtrackDetailsAsked = true;
+        var albums = library.AllTracks.Where(t => t.Category == "soundtracks" && t.Album.Trim().Length > 0)
+            .GroupBy(t => t.Album.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                LibTrack t = g.First();
+                return new { album = g.Key, genre = t.Genre, type = t.SoundtrackType, title = t.SoundtrackFor, franchise = t.Franchise, folder = LibraryService.FolderOf(g) };
+            }).ToList();
+        if (albums.Count > 0) client.Send(new { cmd = "soundtrack_info", albums, franchises = Array.Empty<string>(), offline = true });
+    }
+
+    /// <summary>The library on a composer's or a franchise's page (its category shown first).</summary>
+    private void JumpToGroup(string category, string name)
+    {
+        if (library.Categories.Contains(category) && library.Category != category)
+        {
+            library.SetCategory(category);
+            config.LibraryCategory = category;
+        }
+        libraryScreen.RequestJump(name, null);
+        Navigate(ScreenId.Library);
+    }
+
+    void IScreenHost.OpenAlbumInLibrary(string artist, string album, string category, string firstUrl)
+    {
+        if (category.Length > 0 && library.Categories.Contains(category) && library.Category != category)
+        {
+            library.SetCategory(category);
+            config.LibraryCategory = category;
+        }
+        // the name it is listed under there (a franchise, a composer), found by its songs
+        if (firstUrl.Length > 0 && library.Albums.FirstOrDefault(a => a.Tracks.Any(t => t.Url == firstUrl)) is AlbumInfo listed) artist = listed.Artist;
+        libraryScreen.RequestJump(artist, album, backOut: true);
+        Navigate(ScreenId.Library);
+    }
+
     private void JumpToAlbum()
     {
         if (state.Track is not TrackInfo t) return;
@@ -629,6 +757,15 @@ public partial class MainWindow : IScreenHost
         {
             new PopupItem { Label = loc.Format("bio.go_artist", TrackArtistName(t)), Activate = JumpToArtist },
         };
+        // classical: its composer; a soundtrack: its franchise (or the game, show or film), as the library lists them
+        if (library.Find(t.Url) is LibTrack known)
+        {
+            if (known.Category == "classical" && known.Composer.Length > 0)
+                items.Add(new PopupItem { Label = loc.Format("bio.go_composer", known.Composer), Activate = () => JumpToGroup("classical", known.Composer) });
+            string franchise = known.Franchise.Length > 0 ? known.Franchise : known.SoundtrackFor;
+            if (known.Category == "soundtracks" && franchise.Length > 0)
+                items.Add(new PopupItem { Label = loc.Format("bio.go_franchise", franchise), Activate = () => JumpToGroup("soundtracks", franchise) });
+        }
         if (!string.IsNullOrWhiteSpace(t.Album))
             items.Add(new PopupItem { Label = loc.Format("bio.go_album", t.Album), Activate = JumpToAlbum });
 
@@ -645,7 +782,7 @@ public partial class MainWindow : IScreenHost
     }
 
 
-    // ---- artista e álbum favoritos (guardados no HTPC Player)
+    // ---- artista e álbum favoritos (guardados no Music Player)
 
     private PopupItem ArtistFavItem(string artist) => new()
     {
@@ -759,6 +896,7 @@ public partial class MainWindow : IScreenHost
 
     private async Task LoadBioAsync(string artist)
     {
+        artist = ArtistService.BioName(artist);   // (the main artist: no "feat. …")
         int version = ++bioVersion;
         if (string.IsNullOrWhiteSpace(artist))
         {
@@ -882,8 +1020,11 @@ public partial class MainWindow : IScreenHost
             return;
         }
 
-        string? name = state.Track?.Artist;
+        string? name = ThemeArtist;   // the song's artist, or the video's while a video is open
         if (string.IsNullOrWhiteSpace(name)) return;
+        // a soundtrack: the game's, show's or film's pictures and its franchise's turn instead of the composer's photos
+        List<string> ostPictures = videoTheme ? new() : SoundtrackPictures();
+        if (ostPictures.Count > 0) name = "ost:" + string.Join("|", ostPictures);
         if (name == artistWithoutPhotos && Environment.TickCount64 < artistWithoutPhotosUntil) return;   // já sabemos: sem fotos, o fundo é a capa desfocada (por 5 min)
 
         int radius = config.BlurRadius ?? T.Background.BlurRadius;
@@ -894,11 +1035,20 @@ public partial class MainWindow : IScreenHost
         try
         {
             CrashLog.Mark("fundo do artista: buscando " + name);
-            ArtistData? data = await artists.GetAsync(name, BioLanguage(), config.AudioDbKey);
+            List<BitmapSource> source;
+            if (ostPictures.Count > 0)
+            {
+                source = ostPictures.Select(f => CellHelper.FileImage(f, 1280)).OfType<BitmapSource>().ToList();
+            }
+            else
+            {
+                ArtistData? data = await artists.GetAsync(name, BioLanguage(), config.AudioDbKey);
+                source = data?.Fanart.ToList() ?? new List<BitmapSource>();
+            }
             if (version != artistBackgroundVersion) return;
-            CrashLog.Mark("fundo do artista: " + (data?.Fanart.Count ?? 0) + " foto(s) lida(s)");
+            CrashLog.Mark("fundo do artista: " + source.Count + " foto(s) lida(s)");
 
-            if (data == null || data.Fanart.Count == 0)
+            if (source.Count == 0)
             {
                 // Sem fotos desse artista: volta para a capa desfocada.
                 // (ATENÇÃO: aqui NÃO se chama ApplyBackground(): ele chama RefreshArtistBackground(), que cairia de novo neste ponto,
@@ -907,12 +1057,11 @@ public partial class MainWindow : IScreenHost
                 artistWithoutPhotosUntil = Environment.TickCount64 + 300_000;   // depois de 5 min tenta de novo (as fotos podem ter chegado)
                 artistTimer.Stop();
                 artistFrames.Clear();
-                if (blurSource != null) { blurBuiltRadius = -1; RebuildBlur(); }
+                if (ThemeBlur != null) { blurBuiltRadius = -1; RebuildBlur(); }
                 return;
             }
 
             // Desfoca cada foto fora da thread de UI (imagem reduzida a 640 px: a intensidade é a mesma da capa)
-            List<BitmapSource> source = data.Fanart.ToList();
             var frames = await Task.Run(() =>
             {
                 List<(BitmapSource, double)> result = new();
@@ -941,6 +1090,19 @@ public partial class MainWindow : IScreenHost
             // sem internet ou imagem inválida: mantém o fundo atual
         }
     }
+
+    /// <summary>
+    /// The pictures kept beside a soundtrack that is playing (soundtrack-background, franchise-background, then the covers,
+    /// in its folder or the one above, for disc folders), for the rotating background. Empty for anything else.
+    /// </summary>
+    private List<string> SoundtrackPictures()
+    {
+        if (state.Track?.Url is not string url || library.Find(url)?.Category != "soundtracks") return new();
+        return SoundtrackPicturesFor(url);
+    }
+
+    /// <summary>The soundtrack pictures beside this song's file (soundtrack-*, franchise-*), the wide ones first.</summary>
+    private static List<string> SoundtrackPicturesFor(string url) => SoundtrackArt.For(url);
 
     private void ShowArtistFrame()
     {
@@ -977,7 +1139,7 @@ public partial class MainWindow : IScreenHost
         splashStart = Environment.TickCount64;
         ApplySplashStyle();
         SplashTitle.Text = SplashTitleText();
-        SplashSub.Text = loc["status.connecting"];
+        SplashSub.Text = AppMode.Movies ? loc["splash.m_ready"] : loc["status.connecting"];
 
         SplashTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)));
         SplashSub.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(1200)) { BeginTime = TimeSpan.FromMilliseconds(500) });
@@ -993,15 +1155,17 @@ public partial class MainWindow : IScreenHost
         if (!splashActive) return;
 
         long elapsed = Environment.TickCount64 - splashStart;
-        SplashSub.Text = connected ? loc["splash.ready"] : (string.IsNullOrEmpty(config.Token) ? loc["status.waiting"] : loc["status.connecting"]);
+        bool ready = connected || AppMode.Movies;   // o Media Center não espera o MusicBee
+        SplashSub.Text = AppMode.Movies ? loc["splash.m_ready"]   // Media Center: nothing to connect to
+            : ready ? loc["splash.ready"] : (string.IsNullOrEmpty(config.Token) ? loc["status.waiting"] : loc["status.connecting"]);
 
         // Fica pelo menos ~2 s; sai quando conectou (ou desiste de esperar depois de 6 s).
-        if (elapsed > 2000 && (connected || elapsed > 6000)) HideSplash();
+        if (elapsed > 2000 && (ready || elapsed > 6000)) HideSplash();
     }
 
     private bool exiting;
 
-    private string SplashTitleText() => string.IsNullOrWhiteSpace(config.SplashTitle) ? loc["menu.title"] : config.SplashTitle;
+    private string SplashTitleText() => string.IsNullOrWhiteSpace(config.SplashTitle) ? (AppMode.Movies ? AppMode.Name : loc["menu.title"]) : config.SplashTitle;
 
     private static Color? ParseColor(string? text)
     {
@@ -1023,6 +1187,47 @@ public partial class MainWindow : IScreenHost
         _ => "collage.jpg",   // o mosaico do menu já é guardado em disco
     });
 
+    /// <summary>Media Center's splash screen: a film's backdrop, a different one each time (null: none in the library).</summary>
+    private ImageSource? RandomBackdrop()
+    {
+        if (videoLibrary == null) return null;
+        List<string> backdrops = videoLibrary.Items.Select(i => i.Fanart).Concat(videoLibrary.Shows.Values.Select(s => s.Fanart))
+            .Where(p => !string.IsNullOrEmpty(p) && System.IO.File.Exists(p)).Select(p => p!).Distinct().ToList();
+        if (backdrops.Count == 0) return null;
+        return HtpcVideo.Ui.ImageLoader.Load(backdrops[Random.Shared.Next(backdrops.Count)], 1280);
+    }
+
+    /// <summary>Media Center's splash screen: a wall of the library's posters (shuffled), drawn once into one picture.</summary>
+    private ImageSource? PosterCollage()
+    {
+        if (videoLibrary == null) return null;
+        List<string> posters = videoLibrary.Items.Where(i => !i.IsSeries).Select(i => i.Poster)
+            .Concat(videoLibrary.Shows.Values.Select(s => s.Poster))
+            .Where(p => !string.IsNullOrEmpty(p) && System.IO.File.Exists(p)).Select(p => p!).Distinct()
+            .OrderBy(_ => Random.Shared.Next()).Take(30).ToList();
+        if (posters.Count == 0) return null;
+        const int columns = 10, rows = 3, w = 192, h = 288;   // 1920 × 864, filled (repeated when there are fewer posters)
+        DrawingVisual visual = new();
+        using (DrawingContext dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, columns * w, rows * h));
+            for (int n = 0; n < columns * rows; n++)
+            {
+                BitmapSource? poster = HtpcVideo.Ui.ImageLoader.Load(posters[n % posters.Count], w);
+                if (poster == null) continue;
+                // a staggered wall: every other column a half poster lower
+                double x = (n % columns) * w, y = (n / columns) * h - ((n % columns) % 2 == 1 ? h / 2.0 : 0);
+                dc.DrawImage(poster, new Rect(x, y, w, h));
+                if ((n % columns) % 2 == 1 && n / columns == rows - 1)
+                    dc.DrawImage(poster, new Rect(x, y + h, w, h));   // the half left at the bottom
+            }
+        }
+        RenderTargetBitmap bitmap = new(columns * w, rows * h, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
     /// <summary>Cores, imagem de fundo e destaque da tela de abertura/despedida, conforme as opções.</summary>
     private void ApplySplashStyle()
     {
@@ -1033,7 +1238,20 @@ public partial class MainWindow : IScreenHost
         SplashLine.Background = new SolidColorBrush(ParseColor(config.SplashLineColor) ?? accent);
 
         ImageSource? image = null;
-        if (config.SplashBackground != "color")
+        bool blurred = false;
+        if (AppMode.Movies && config.SplashBackground is "posters" or "backdrop")
+        {
+            try
+            {
+                image = config.SplashBackground == "posters" ? PosterCollage() : RandomBackdrop();
+                blurred = image != null;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("tela de abertura: pôsteres", ex);
+            }
+        }
+        else if (config.SplashBackground != "color" && !AppMode.Movies)
         {
             try
             {
@@ -1057,6 +1275,10 @@ public partial class MainWindow : IScreenHost
         }
         SplashImage.Source = image;
         SplashImage.Visibility = image == null ? Visibility.Collapsed : Visibility.Visible;
+        // blurred (a little bigger, so the blur's soft edges stay off screen)
+        SplashImage.Effect = blurred ? new System.Windows.Media.Effects.BlurEffect { Radius = 26, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance } : null;
+        SplashImage.RenderTransformOrigin = new Point(0.5, 0.5);
+        SplashImage.RenderTransform = blurred ? new ScaleTransform(1.08, 1.08) : null;
         SplashShade.Opacity = Math.Clamp(config.SplashImageDim, 0, 0.95);
         SplashShade.Visibility = image == null ? Visibility.Collapsed : Visibility.Visible;
     }

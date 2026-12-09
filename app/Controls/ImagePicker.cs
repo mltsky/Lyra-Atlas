@@ -32,6 +32,13 @@ public sealed class ImagePicker : Grid
     public Action<int>? BanToggle { get; set; }
     public Func<int, bool>? IsBanned { get; set; }
 
+    /// <summary>The options button (or the link under the pictures): something else to do, like searching with another name.</summary>
+    public Action? MoreOptions { get; set; }
+    /// <summary>B closes the gallery and runs this (the menu it was opened from); cleared when it closes.</summary>
+    public Action? OnBack { get; set; }
+    public string? MoreOptionsText { get; set; }
+    private readonly TextBlock moreLink = new() { FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0), Cursor = Cursors.Hand, Visibility = Visibility.Collapsed };
+
     public bool IsOpen { get; private set; }
     public event Action? Closed;
 
@@ -60,12 +67,15 @@ public sealed class ImagePicker : Grid
         stack.Children.Add(titleText);
         stack.Children.Add(scroller);
         stack.Children.Add(caption);
+        stack.Children.Add(moreLink);
+        moreLink.MouseLeftButtonUp += (_, _) => RunMore();
         panel.Child = stack;
         Children.Add(panel);
     }
 
     /// <param name="wide">Candidatas em 16:9 (imagens de fundo) em vez do formato da foto do artista.</param>
-    public void Show(string title, IReadOnlyList<PickerItem> candidates, Action<int> onPicked, int initial = 0, bool wide = false)
+    /// <param name="tall">Covers (games, movies): tall boxes showing the whole picture, not the artist shape.</param>
+    public void Show(string title, IReadOnlyList<PickerItem> candidates, Action<int> onPicked, int initial = 0, bool wide = false, bool tall = false)
     {
         items = candidates.ToList();
         picked = onPicked;
@@ -84,6 +94,12 @@ public sealed class ImagePicker : Grid
             {
                 Border box = new() { Width = 320, Height = 180, CornerRadius = new CornerRadius(8), ClipToBounds = true };
                 box.Child = new Image { Source = items[i].Image, Stretch = Stretch.UniformToFill };
+                visual = box;
+            }
+            else if (tall)
+            {
+                Border box = new() { Width = 180, Height = 260, CornerRadius = new CornerRadius(8), ClipToBounds = true };
+                box.Child = new Image { Source = items[i].Image, Stretch = Stretch.Uniform };
                 visual = box;
             }
             else
@@ -112,6 +128,8 @@ public sealed class ImagePicker : Grid
             cells.Add((frame, shaped));
         }
 
+        moreLink.Text = MoreOptionsText ?? "";
+        moreLink.Visibility = MoreOptions != null && !string.IsNullOrEmpty(MoreOptionsText) ? Visibility.Visible : Visibility.Collapsed;
         Restyle();
         IsOpen = true;
         Visibility = Visibility.Visible;
@@ -124,6 +142,9 @@ public sealed class ImagePicker : Grid
         IsOpen = false;
         BanToggle = null;
         IsBanned = null;
+        MoreOptions = null;
+        MoreOptionsText = null;
+        OnBack = null;
         DoubleAnimation fade = new(0, TimeSpan.FromMilliseconds(130));
         fade.Completed += (_, _) => { if (!IsOpen) Visibility = Visibility.Collapsed; };
         BeginAnimation(OpacityProperty, fade);
@@ -138,15 +159,24 @@ public sealed class ImagePicker : Grid
         panel.CornerRadius = new CornerRadius(style.Def.PanelRadius);
         titleText.Foreground = style.TextBrush;
         caption.Foreground = style.SecondaryBrush;
+        moreLink.Foreground = style.AccentBrush;
 
         for (int i = 0; i < cells.Count; i++)
-            cells[i].Frame.BorderBrush = i == selected ? style.AccentBrush : Brushes.Transparent;
+            cells[i].Frame.BorderBrush = i == selected ? style.FrameBrush : Brushes.Transparent;
 
         for (int i = 0; i < cells.Count; i++)
             cells[i].Frame.Opacity = IsBanned?.Invoke(i) == true ? 0.3 : 1;
         bool bannedNow = items.Count > 0 && IsBanned?.Invoke(selected) == true;
         caption.Text = items.Count == 0 ? "" : items[selected].Label + $"   ({selected + 1}/{items.Count})" + (bannedNow ? "   ⊘" : "");
         if (cells.Count > 0) cells[selected].Frame.BringIntoView();
+    }
+
+    private void RunMore()
+    {
+        Action? more = MoreOptions;
+        if (more == null) return;
+        Close();
+        more();
     }
 
     private void Confirm()
@@ -183,9 +213,17 @@ public sealed class ImagePicker : Grid
                     Restyle();
                 }
                 break;
-            case InputAction.Back:
-                Close();
+            case InputAction.Options:
+            case InputAction.TrackOptions:
+                RunMore();
                 break;
+            case InputAction.Back:
+                {
+                    Action? back = OnBack;
+                    Close();
+                    back?.Invoke();
+                    break;
+                }
         }
         return true;
     }

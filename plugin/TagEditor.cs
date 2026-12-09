@@ -147,6 +147,40 @@ namespace MusicBeePlugin
                         return true;
                     }
 
+                case "set_tags_each":
+                    {
+                        // each song its own changes, in one job (the genre clean-up: each song's own new genre)
+                        object rawItems;
+                        IEnumerable list = msg.TryGetValue("items", out rawItems) ? rawItems as IEnumerable : null;
+                        if (list == null) { ok = false; error = "missing_urls_or_tags"; return true; }
+                        TagJob job = NewTagJob("set_tags", client, true);
+                        foreach (object raw in list)
+                        {
+                            Dictionary<string, object> entry = raw as Dictionary<string, object>;
+                            if (entry == null) continue;
+                            object u, t;
+                            string url = entry.TryGetValue("url", out u) ? Convert.ToString(u, CultureInfo.InvariantCulture) : "";
+                            Dictionary<string, object> tags = entry.TryGetValue("tags", out t) ? t as Dictionary<string, object> : null;
+                            if (string.IsNullOrEmpty(url) || tags == null) continue;
+                            Dictionary<string, string> changes = new Dictionary<string, string>();
+                            foreach (KeyValuePair<string, object> kv in tags)
+                            {
+                                MetaDataType knownField;
+                                if (!TryGetField(kv.Key, out knownField)) continue;
+                                changes[kv.Key] = kv.Value == null ? "" : Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+                            }
+                            if (changes.Count == 0) continue;
+                            JobItem item = new JobItem();
+                            item.Url = url;
+                            item.Changes = changes;
+                            job.Items.Add(item);
+                        }
+                        if (job.Items.Count == 0) { ok = false; error = "missing_urls_or_tags"; return true; }
+                        if (job.Items.Count > MaxBatchFiles) { ok = false; error = "too_many_files"; return true; }
+                        ok = StartTagJob(job, out error);
+                        return true;
+                    }
+
                 case "set_cover":
                     {
                         string[] urls = GetStringList(msg, "urls");

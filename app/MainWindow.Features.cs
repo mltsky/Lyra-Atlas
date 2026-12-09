@@ -11,9 +11,11 @@ public partial class MainWindow
 {
     private readonly SoundService sound = new();
     private readonly Romanizer romanizer = new();
+    private readonly NameTranslator translator = new();   // translated names for the tag tools (file names, tags)
     private TextEntryPopup textEntry = null!;
     private TagEditorScreen tagEditor = null!;
     private LyricsSyncScreen lyricsSync = null!;
+    private ReviewScreen reviewScreen = null!;   // the review of new music (MainWindow.Review.cs)
 
     // ================================================================ host: busca, edição, letras
 
@@ -86,9 +88,9 @@ public partial class MainWindow
         Navigate(ScreenId.LyricsSync);
     }
 
-    double IScreenHost.PositionMs => state.PositionMs;
-    double IScreenHost.DurationMs => state.DurationMs;
-    bool IScreenHost.IsPlaying => state.IsPlaying;
+    double IScreenHost.PositionMs => NpPosition;
+    double IScreenHost.DurationMs => NpDuration;
+    bool IScreenHost.IsPlaying => NpPlaying;
 
     void IScreenHost.SeekTo(double ms)
     {
@@ -108,6 +110,9 @@ public partial class MainWindow
 
     private bool OnTagMessage(string? type, System.Text.Json.JsonElement m)
     {
+        // the desktop mode's tag editor, while open, takes the editing's answers (not a song's details asked elsewhere)
+        if (type is not null and not "tags" && desktopWindow != null && desktopWindow.TagEditor.OnMessage(type, m)) return true;
+        if (type == "tags") desktopWindow?.TagEditor.OnMessage(type, m);
         switch (type)
         {
             case "tags":
@@ -122,6 +127,7 @@ public partial class MainWindow
             case "job_progress": tagEditor.OnJobProgress(m); return true;
             case "job_done": tagEditor.OnJobDone(m); return true;
             case "cover_search_started": return true;
+            case "cover_current": tagEditor.OnCoverCurrent(m); return true;
             case "cover_candidates": tagEditor.OnCoverCandidates(m); return true;
             case "cover_search_done": tagEditor.OnCoverSearchDone(); return true;
             case "cover_downloaded": return true;
@@ -140,7 +146,8 @@ public partial class MainWindow
         sound.Volume = config.SoundVolume;
         sound.MoveSounds = config.SoundMove;
 
-        string pack = config.SoundPack ?? T.Ui.SoundPack;
+        if (SoundService.IsRetired(config.SoundPack)) config.SoundPack = null;   // the old synthesized packs are gone
+        string pack = SoundService.Resolve(config.SoundPack ?? T.Ui.SoundPack);
         if (!string.Equals(sound.Pack, pack, StringComparison.OrdinalIgnoreCase)) sound.LoadPack(pack);
     }
 
@@ -217,6 +224,41 @@ public partial class MainWindow
         menuPopup.Show(loc["roman.pick"], items);
     }
 
+    void IScreenHost.EditTranslation(IReadOnlyList<string> names)
+    {
+        List<string> candidates = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
+        if (candidates.Count == 0) return;
+        void Edit(string name)
+        {
+            string lang = TranslateLanguage();
+            ((IScreenHost)this).ShowTextEntry(loc.Format("trans.edit_prompt", name, lang), translator.Current(name, lang) ?? "", value =>
+            {
+                translator.SetCustom(name, value);
+                ShowToast(loc[value.Trim().Length == 0 ? "trans.reset" : "trans.saved"]);
+            });
+        }
+        if (candidates.Count == 1)
+        {
+            Edit(candidates[0]);
+            return;
+        }
+        List<PopupItem> items = candidates.Select(name => new PopupItem
+        {
+            Label = name,
+            Value = () => translator.Current(name, TranslateLanguage()) ?? "—",
+            Activate = () => Edit(name),
+        }).ToList();
+        menuPopup.Show(loc["trans.pick"], items);
+    }
+
+    string? Controls.Desktop.IDesktopHost.RomanizationOf(string name) => romanizer.Current(name);
+
+    void Controls.Desktop.IDesktopHost.SetRomanization(string name, string value)
+    {
+        romanizer.SetCustom(name, value);
+        ShowToast(loc[value.Trim().Length == 0 ? "roman.reset" : "roman.saved"]);
+    }
+
     /// <summary>Pede o novo texto da romanização de UM nome (vazio = automática, "-" = não mostrar).</summary>
     private void EditRomanizationOf(string name)
     {
@@ -235,14 +277,54 @@ public partial class MainWindow
         OnRomanizationUpdated();
     }
 
+    private DispatcherTimer? romanBatch;
+
+    /// <summary>New romanizations arrive one or two at a time (each line of the lyrics): the screens are redrawn once
+    /// they stop coming for a moment, not after each one (the lyrics flashed and jumped while they came).</summary>
+    private void OnRomanizationArrived()
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (romanBatch == null)
+            {
+                romanBatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                romanBatch.Tick += (_, _) =>
+                {
+                    romanBatch.Stop();
+                    OnRomanizationUpdated();
+                };
+            }
+            romanBatch.Stop();
+            romanBatch.Start();
+        }));
+    }
+
+    /// <summary>The romanized lyrics' settings, to every mode's lyrics (they're made again).</summary>
+    private void ApplyLyricsRoman()
+    {
+        LyricsRoman.On = config.RomanizeLyrics;
+        LyricsRoman.Only = config.RomanizeLyricsOnly;
+        LyricsRoman.Scale = Math.Clamp(config.RomanizeLyricsSize, 0.4, 1.0);
+        LyricsRoman.Version++;
+        LyricsPanel.RefreshRoman();
+    }
+
+    void IScreenHost.ApplyLyricsRoman() => ApplyLyricsRoman();
+
     /// <summary>Chegaram romanizações novas (ou as opções mudaram): refaz os textos que mostram nomes.</summary>
     private void OnRomanizationUpdated()
     {
         CrashLog.Mark("romanização: atualizando os nomes");
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            LyricsRoman.Version++;
+            LyricsPanel.RefreshRoman();   // (the TV mode's lyrics: the new romanizations under their lines)
+        }));
         try
         {
             RefreshTrackText();
             if (page is ScreenId.Library or ScreenId.Queue) CurrentPage()?.PlayingChanged();
+            if (page == ScreenId.Videos) videosScreen.Library.Refresh();   // the videos' artists show it too
             if (queuePanelOpen) RenderQueuePanel();
         }
         catch (Exception ex)
@@ -256,7 +338,35 @@ public partial class MainWindow
     private void InitRomanization()
     {
         romanizer.UseOnline = config.RomanizeOnline;
-        romanizer.Updated += OnRomanizationUpdated;
+        romanizer.Updated += OnRomanizationArrived;
+        PhoneRomanize = text =>
+        {
+            try { return romanizer.TryGet(text); }
+            catch { return null; }
+        };
+        Controls.Desktop.LetterBar.Romanize = name =>
+        {
+            try { return Romanizer.NeedsRomanization(name) ? romanizer.TryGet(name) : null; }
+            catch { return null; }
+        };
+        // the lyrics' lines romanized (Settings: Romanize lyrics), in the mini player and the desktop mode's lyrics
+        ColorScape.Style = config.ColorsStyle;
+        ColorScape.Pick = config.ColorsPick;
+        LyricsRoman.Automatic = romanizer.TryGetLine;
+        ApplyLyricsRoman();
+        // the tag tools' names in other forms (organizing files, "Clean the tags")
+        HtpcPlayer.Core.Local.TagTools.Romanize = romanizer.RomanizeAsync;
+        HtpcPlayer.Core.Local.TagTools.Translate = (text, token) => translator.TranslateAsync(text, TranslateLanguage(), token);
+        HtpcPlayer.Core.Local.TagTools.FormsDone = translator.Flush;
+    }
+
+    /// <summary>The language "translated" names are in (the app's own, when chosen so).</summary>
+    private string TranslateLanguage()
+    {
+        string lang = string.IsNullOrWhiteSpace(config.TranslateLanguage) ? "en" : config.TranslateLanguage.Trim();
+        if (lang == "app") lang = loc.Language;
+        int dash = lang.IndexOf('-');
+        return dash > 0 && !lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? lang[..dash] : lang;
     }
 
     // ================================================================ versão do plugin do MusicBee
@@ -302,6 +412,7 @@ public partial class MainWindow
 
     private void WarnIfPluginOutdated()
     {
+        if (client.IsLocal) return;   // the app's own engine: no plugin to update
         bool known = Version.TryParse(pluginVersion, out Version? version);
         if (known && version! >= MinPluginVersion) return;
 
@@ -314,7 +425,7 @@ public partial class MainWindow
 
     /// <summary>Liga/desliga e dimensiona o esmaecimento das bordas cortadas (a opção do usuário ou a do tema).</summary>
     private void ApplyEdgeFade() =>
-        EdgeFade.Configure(config.EdgeFade ?? T.Ui.EdgeFade, config.EdgeFadeSize ?? T.Ui.EdgeFadeSize);
+        EdgeFade.Configure(config.EdgeFade ?? T.Ui.EdgeFade, config.EdgeFadeSize ?? T.Ui.EdgeFadeSize, config.EdgeBlur);
 
     /// <summary>Registra as áreas rolantes da janela (uma vez, ao iniciar).</summary>
     private void AttachEdgeFades()
@@ -326,6 +437,29 @@ public partial class MainWindow
     }
 
     // ================================================================ guias de botões
+
+    private bool hintFitHooked;
+
+    /// <summary>
+    /// The button guide is never wider than the screen: when its natural width does not fit beside its margins it is scaled
+    /// down (a layout scale, so it stays sharp and in place). Done after every change of the guides and of the window's size.
+    /// </summary>
+    private void FitHintBar()
+    {
+        if (!hintFitHooked)
+        {
+            hintFitHooked = true;
+            SizeChanged += (_, _) => FitHintBar();
+        }
+        HintBar.LayoutTransform = System.Windows.Media.Transform.Identity;
+        if (!config.HintFit || HintBar.Children.Count == 0 || HintBar.Parent is not FrameworkElement host || host.ActualWidth <= 0) return;
+        HintBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double need = HintBar.DesiredSize.Width;
+        double room = host.ActualWidth - HintBar.Margin.Left - HintBar.Margin.Right - 24;
+        if (need <= room || need <= 0 || room <= 0) return;
+        double scale = Math.Max(0.45, room / need);
+        HintBar.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+    }
 
     /// <summary>Posição das guias de botões: a do usuário ou a do tema (esquerda, centro, direita).</summary>
     private void ApplyHintBar()

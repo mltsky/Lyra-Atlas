@@ -8,6 +8,8 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using HtpcPlayer.Controls;
 using HtpcPlayer.Core;
+using HtpcPlayer.Lyrics;
+using HtpcVideo.Ui;
 using HtpcPlayer.Screens;
 using HtpcPlayer.Theming;
 
@@ -25,9 +27,16 @@ public partial class MainWindow
         public Action? Activate { get; init; }
         public bool IsHeader { get; init; }
         public bool IsSub { get; init; }
+        public string? Text { get; init; }      // a label as it is (not a translation key): the search's group titles
         public Border Host { get; } = new();
         public TextBlock Label { get; } = new();
         public TextBlock ValueText { get; } = new();
+        public SettingCategory? Sub { get; init; }   // a submenu's row: the submenu it opens
+        /// <summary>Its ".help" text under it (only in the "cards" settings style).</summary>
+        public TextBlock HelpLine { get; } = new() { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+        /// <summary>An on/off switch in place of "On" / "Off" (only in the "cards" settings style).</summary>
+        public Border Switch { get; } = new() { Width = 46, Height = 26, CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        public Border Knob { get; } = new() { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), Margin = new Thickness(3) };
     }
 
     private sealed class SettingCategory
@@ -41,19 +50,118 @@ public partial class MainWindow
     }
 
     private readonly List<SettingCategory> categories = new();
+    private readonly List<SettingCategory> allSubs = new();   // every submenu (for the search)
+    private SettingCategory? searchCategory;
+    private string settingsQuery = "";
     private SettingCategory? building;
     private int categoryIndex;
     private bool inOptions;
     private SettingCategory? subCategory;   // sub menu aberto na coluna da direita (null = as linhas da categoria)
 
+    // ---- Media Center: the rows about music are still built (one code for both apps) but go to a list that is never shown;
+    //      a few rows are named for videos instead
+    private bool musicOnly;
+    private readonly SettingCategory hiddenRows = new() { TitleKey = "hidden" };
+
+    /// <summary>Where the next rows go: the category being built, or (Media Center, music rows) nowhere visible.</summary>
+    private SettingCategory Target => AppMode.Movies && musicOnly ? hiddenRows : building!;
+
+    /// <summary>The rows added from now on are about music (Media Center hides them) until <c>MusicOnly(false)</c>.</summary>
+    private void MusicOnly(bool on) => musicOnly = on;
+
+    private static readonly Dictionary<string, string> MovieLabels = new()
+    {
+        ["settings.accent_album"] = "settings.m.accent_poster",
+        ["settings.start_screen"] = "settings.m.start_screen",
+        ["settings.cat.libsearch"] = "settings.m.cat.menus",
+        ["settings.menu_header"] = "settings.m.menu_header",
+        ["settings.clear_cache"] = "settings.m.clear_cache",
+        ["settings.mini_hides_main"] = "settings.m.mini_hides_main",
+        ["settings.mini_returns_to_main"] = "settings.m.mini_returns_to_main",
+        ["settings.mini_hold_back_main"] = "settings.m.mini_hold_back_main",
+        ["settings.cat.mini"] = "settings.m.cat.mini",
+        ["settings.menu_header_options_word"] = "settings.m.menu_header_options_word",
+    };
+
+    /// <summary>The label key, or (Media Center) its video version.</summary>
+    private static string LabelFor(string key) => AppMode.Movies && MovieLabels.TryGetValue(key, out string? m) ? m : key;
+
     private static int Wrap(int index, int count, int delta) => ((index + delta) % count + count) % count;
 
     private string OnOff(bool value) => loc[value ? "value.on" : "value.off"];
 
+    /// <summary>The "Album colors" background's look and picking, to every background that uses it (made again).</summary>
+    private void ApplyColorScape()
+    {
+        ColorScape.Style = config.ColorsStyle;
+        ColorScape.Pick = config.ColorsPick;
+        ApplyBackground();
+        miniWindow?.Panel.RefreshBackdrop();
+    }
+
+    // ---- romanized lyrics: off → under each line → only the romanization
+
+    private string RomanLyricsValue() => loc[!config.RomanizeLyrics ? "value.off" : config.RomanizeLyricsOnly ? "value.roman_only" : "value.roman_under"];
+
+    private void CycleRomanLyrics(int d)
+    {
+        int now = !config.RomanizeLyrics ? 0 : config.RomanizeLyricsOnly ? 2 : 1;
+        int to = Wrap(now, 3, d);
+        config.RomanizeLyrics = to != 0;
+        config.RomanizeLyricsOnly = to == 2;
+        ApplyLyricsRoman();
+    }
+
+    private void RomanLyricsRows()
+    {
+        AddRow("settings.romanize_lyrics", () => RomanLyricsValue(), d => CycleRomanLyrics(d));
+        AddRow("settings.roman_lyrics_size", () => $"{(int)Math.Round(config.RomanizeLyricsSize * 100)}%", d =>
+        {
+            config.RomanizeLyricsSize = Math.Round(Math.Clamp(config.RomanizeLyricsSize + d * 0.05, 0.4, 1.0), 2);
+            ApplyLyricsRoman();
+        });
+        AddRow("settings.roman_lyrics_save", () => "…", null, () => RomanLyricsSaveMenu());
+    }
+
+    /// <summary>The playing song's lyrics romanized: kept as a second file beside it, or put in place of the lyrics.</summary>
+    private void RomanLyricsSaveMenu()
+    {
+        if (state.Track is not TrackInfo t || lyrics == null || lyrics.Lines.Count == 0)
+        {
+            ShowToast(loc["roman.lyrics_none"]);
+            return;
+        }
+        string url = t.Url;
+        LyricsDoc doc = lyrics;
+        LyricsRoman.Romanized(doc, out int missing);
+        List<PopupItem> items = new()
+        {
+            new PopupItem
+            {
+                Label = loc["roman.lyrics_second"], Detail = loc.Format("roman.lyrics_second_help", Path.GetFileName(LyricsRoman.SidecarPath(url))),
+                Activate = () =>
+                {
+                    string? failed = LyricsRoman.SaveSidecar(url, doc);
+                    ShowToast(failed == null ? loc["roman.lyrics_saved"] : loc.Format("sync.save_failed", failed));
+                    LyricsPanel.RefreshRoman();
+                },
+            },
+            new PopupItem
+            {
+                Label = loc["roman.lyrics_replace"], Detail = loc["roman.lyrics_replace_help"],
+                Activate = () => Dispatcher.BeginInvoke(new Action(() =>
+                    ((IScreenHost)this).SaveEditedLyrics(url, LyricsRoman.Romanized(doc, out _), () => { }))),
+            },
+        };
+        string title = missing > 0 ? loc.Format("roman.lyrics_missing", missing) : loc["roman.lyrics_save_title"];
+        menuPopup.Show(title, items);
+    }
+
     private void BeginCategory(string titleKey)
     {
-        SettingCategory category = new() { TitleKey = titleKey };
+        SettingCategory category = new() { TitleKey = LabelFor(titleKey) };
         int index = categories.Count;
+        musicOnly = false;
 
         category.Label.FontSize = 26;
         category.Host.Child = category.Label;
@@ -67,12 +175,20 @@ public partial class MainWindow
         {
             categoryIndex = index;
             inOptions = false;
+            subCategory = null;   // another category: not the submenu (tab) open in the one before
             RenderCategory();
             RefreshSettings();
         };
 
-        categories.Add(category);
-        CategoryList.Children.Add(category.Host);
+        // Media Center: sem as categorias do MusicBee e do mini player (as linhas são montadas, mas não aparecem)
+        bool hidden = AppMode.Movies && titleKey is "settings.cat.musicbee" or "settings.cat.player" or "settings.cat.tagfiles";
+        // "Search" turned off in the list: it comes back only while something is searched (the button, Ctrl+F)
+        if (titleKey == "settings.cat.search" && !config.SettingsSearchCategory && settingsQuery.Length == 0) hidden = true;
+        if (!hidden)
+        {
+            categories.Add(category);
+            CategoryList.Children.Add(category.Host);
+        }
         building = category;
     }
 
@@ -82,19 +198,15 @@ public partial class MainWindow
     /// </summary>
     private void BeginSub(string titleKey)
     {
-        SettingCategory parent = categories[^1];
-        SettingCategory child = new() { TitleKey = titleKey, Parent = parent };
+        SettingCategory parent = AppMode.Movies && musicOnly ? hiddenRows : categories[^1];
+        SettingCategory child = new() { TitleKey = LabelFor(titleKey), Parent = parent };
+        if (parent != hiddenRows) allSubs.Add(child);
 
-        SettingRow entry = new() { LabelKey = titleKey, Value = () => config.SettingsGroupMarker ? "" : "›", Activate = () => OpenSub(child), IsSub = true };
-        Grid grid = new();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SettingRow entry = new() { LabelKey = LabelFor(titleKey), Value = () => "›", Activate = () => OpenSub(child), IsSub = true, Sub = child };
+        Grid grid = RowGrid(entry);
         entry.Label.FontSize = 20;
         entry.ValueText.FontSize = 20;
         entry.ValueText.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(entry.ValueText, 1);
-        grid.Children.Add(entry.Label);
-        grid.Children.Add(entry.ValueText);
         entry.Host.Child = grid;
         entry.Host.Padding = new Thickness(16, 8, 16, 8);
         entry.Host.BorderThickness = new Thickness(3, 0, 0, 0);
@@ -146,30 +258,26 @@ public partial class MainWindow
     /// <summary>Título de uma seção dentro da categoria (não selecionável).</summary>
     private void AddHeader(string labelKey)
     {
-        SettingRow row = new() { LabelKey = labelKey, Value = () => "", IsHeader = true };
+        SettingRow row = new() { LabelKey = LabelFor(labelKey), Value = () => "", IsHeader = true };
         row.Label.FontSize = 15;
         row.Label.FontWeight = FontWeights.SemiBold;
         row.Host.Child = row.Label;
         row.Host.Padding = new Thickness(16, 16, 16, 4);
-        building!.Rows.Add(row);
+        Target.Rows.Add(row);
     }
 
     private void AddRow(string labelKey, Func<string> value, Action<int>? change, Action? activate = null)
     {
-        SettingCategory category = building!;
-        SettingRow row = new() { LabelKey = labelKey, Value = value, Change = change, Activate = activate };
+        SettingCategory category = Target;
+        SettingRow row = new() { LabelKey = LabelFor(labelKey), Value = value, Change = change, Activate = activate };
 
-        Grid grid = new();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid grid = RowGrid(row);
 
         row.Label.FontSize = 20;
         row.ValueText.FontSize = 20;
         row.ValueText.HorizontalAlignment = HorizontalAlignment.Right;
         row.ValueText.Margin = new Thickness(24, 0, 0, 0);
-        Grid.SetColumn(row.ValueText, 1);
-        grid.Children.Add(row.Label);
-        grid.Children.Add(row.ValueText);
+        row.Switch.Margin = new Thickness(24, 0, 0, 0);
 
         row.Host.Child = grid;
         row.Host.Padding = new Thickness(16, 6, 16, 6);
@@ -207,9 +315,12 @@ public partial class MainWindow
         if (categories.Count == 0) return;
 
         SettingCategory category = subCategory ?? categories[categoryIndex];
-        foreach (SettingRow row in category.Rows) SettingsList.Children.Add(row.Host);
+        foreach (SettingRow row in category.Rows) Detach(row.Host);   // the cards style puts them inside its cards
+        if (SettingsStyle == "cards") RenderCards(category);
+        else foreach (SettingRow row in category.Rows) SettingsList.Children.Add(row.Host);
 
         // Começa numa opção (não num título) e no topo da lista
+        category.Selected = Math.Clamp(category.Selected, 0, Math.Max(0, category.Rows.Count - 1));
         if (category.Rows.Count > 0 && category.Rows[category.Selected].IsHeader) category.Selected = NextSelectable(category, category.Selected, 1);
         SmoothScroll.Reset(SettingsScroll);
     }
@@ -279,6 +390,62 @@ public partial class MainWindow
     // Cores escolhíveis para a linha atual da letra: "text" (do tema), "accent" (da capa) ou um hexadecimal
     private static readonly string[] HighlightChoices = { "text", "accent", "#FFD54F", "#FF6B8B", "#4FC3F7", "#81C784", "#FFB74D", "#B388FF" };
 
+    private string PillColorLabel(string value) => value == "category" ? loc["value.pill_category"] : HighlightLabel(value);
+
+    private string PillStyleLabel(string value) => value switch
+    {
+        "highlight" => loc["value.pill_highlight"],
+        "text" => loc["value.pill_text"],
+        _ => PillLook.Styles.Contains(value) ? loc["value.hl_" + value] : loc["value.pill_highlight"],
+    };
+
+    private int TabsShownCount() => new[] { "modern", "classical", "soundtracks" }
+        .Sum(c => 1 + LibraryScreen.TabKeys(c).Count(k => LibraryScreen.TabShown(config, c, k)));
+
+    /// <summary>Every category's tabs, each on or off (the first tab of each is always there).</summary>
+    private void TabsMenu()
+    {
+        List<PopupItem> items = new();
+        foreach (string category in new[] { "modern", "classical", "soundtracks" })
+        {
+            foreach (string key in LibraryScreen.TabKeys(category))
+            {
+                string c = category, k = key;
+                void Toggle()
+                {
+                    string id = c + "/" + k;
+                    if (k == "library.genres")
+                    {
+                        config.GenresTab = !LibraryScreen.TabShown(config, c, k);
+                        config.HiddenTabs.RemoveAll(x => x == id);
+                    }
+                    else if (k == "library.favorites" && !config.FavoritesTab)
+                    {
+                        // the old single switch was off: now each category has its own (this one on, the others still off)
+                        config.FavoritesTab = true;
+                        foreach (string other in new[] { "modern", "classical" }.Where(o => o != c))
+                            if (!config.HiddenTabs.Contains(other + "/library.favorites")) config.HiddenTabs.Add(other + "/library.favorites");
+                        config.HiddenTabs.Remove(id);
+                    }
+                    else if (LibraryScreen.TabShown(config, c, k)) config.HiddenTabs.Add(id);
+                    else config.HiddenTabs.RemoveAll(x => x == id);
+                    config.Save();
+                    RefreshSettings();
+                }
+                items.Add(new PopupItem
+                {
+                    Label = loc["category." + c] + "  ·  " + loc[k],
+                    Value = () => OnOff(LibraryScreen.TabShown(config, c, k)),
+                    KeepOpen = true,
+                    Change = _ => Toggle(),
+                    Activate = Toggle,
+                });
+            }
+        }
+        menuPopup.Show(loc["settings.lib_tabs"].TrimEnd('…'), items);
+        RefreshHints();
+    }
+
     private string HighlightLabel(string value) => value switch
     {
         "text" => loc["value.hl_text"],
@@ -312,16 +479,74 @@ public partial class MainWindow
 
     // ================================================================ montagem
 
+    /// <summary>Media Center: the home screen's own page (the app's name, the shelves' look, the buttons).</summary>
+    private void AddMoviesHomeRows()
+    {
+        BeginCategory("settings.m.cat.home");
+        AddRow("settings.m.home_title", () => OnOff(config.MoviesHomeTitle), d => config.MoviesHomeTitle = !config.MoviesHomeTitle);
+        AddRow("settings.m.home_shelves", () => loc["value.mshelf_" + config.MoviesShelfStyle], d =>
+            config.MoviesShelfStyle = CycleOption(new[] { "standard", "bold" }, config.MoviesShelfStyle, d));
+        AddRow("settings.m.home_highlight", () => loc["value.mpill_" + config.MoviesPillStyle], d =>
+            config.MoviesPillStyle = CycleOption(new[] { "solid", "glass" }, config.MoviesPillStyle, d));
+        AddRow("settings.menu_hold_mini", () => OnOff(config.MenuHoldForMini), d => config.MenuHoldForMini = !config.MenuHoldForMini);
+        AddHeader("settings.m.home_buttons");
+        foreach (string id in MoviesHomeScreen.NavIds)
+        {
+            string key = id;
+            string label = key switch
+            {
+                "library" => VideoText.T("vid.title_movies", "Library"),
+                "search" => VideoText.T("vid.search", "Search…").TrimEnd('…'),
+                "exit" => loc["menu.exit"],
+                "tags" => VideoText.T("vid.tab_tags", "Groups"),
+                "shows" => VideoText.T("vid.tab_shows", "TV shows"),
+                "other" => VideoText.T("vid.tab_other", "Other videos"),
+                _ => VideoText.T("vid.tab_" + key, char.ToUpperInvariant(key[0]) + key[1..]),
+            };
+            AddRow(label, () => OnOff(!config.MoviesHiddenHome.Contains(key)), d =>
+            {
+                if (!config.MoviesHiddenHome.Remove(key)) config.MoviesHiddenHome.Add(key);
+            });
+        }
+        // the film's information over the backdrop (the same choice as the library's details)
+        if (videoLibrary != null)
+        {
+            AddHeader(VideoText.T("vid.info_fields", "What the information shows"));
+            foreach (string field in HtpcVideo.VideoSettings.InfoFields)
+            {
+                string f = field;
+                AddRow(HtpcVideo.Ui.VideoLibraryView.InfoFieldName(f), () => OnOff(videoLibrary.Settings.ShowsInfo(f)), d =>
+                {
+                    if (!videoLibrary.Settings.InfoHidden.Remove(f)) videoLibrary.Settings.InfoHidden.Add(f);
+                    videoLibrary.SaveSettings();
+                });
+            }
+        }
+    }
+
     private void BuildSettings()
     {
         categories.Clear();
+        allSubs.Clear();
         CategoryList.Children.Clear();
         SettingsList.Children.Clear();
         categoryIndex = 0;
         inOptions = false;
         subCategory = null;
+        musicOnly = false;
+        hiddenRows.Rows.Clear();
+
+        // ---- Search: type a word, every setting with it (in any category or submenu) is listed here, ready to change
+        BeginCategory("settings.cat.search");
+        searchCategory = building;
+        AddRow("settings.search_box", () => settingsQuery.Length == 0 ? "…" : "“" + settingsQuery + "”", null, AskSettingsSearch);
 
         BeginCategory("settings.cat.general");
+        if (!AppMode.Movies)
+            AddRow("settings.resume_song", () => loc["value.resume_" + config.ResumeSong], d =>
+            {
+                config.ResumeSong = CycleChoice(new string?[] { "paused", "play", "off" }, config.ResumeSong, d) ?? "paused";
+            });
         AddRow("settings.language", LanguageLabel, CycleLanguage);
         AddRow("settings.ui_capitalize", () => loc["value.cap_" + config.UiCapitalize], d =>
         {
@@ -330,20 +555,49 @@ public partial class MainWindow
             RefreshAll();
         });
         AddRow("settings.show_toasts", () => OnOff(config.ShowToasts), d => config.ShowToasts = !config.ShowToasts);
-        AddRow("settings.favorite_hold_bans", () => OnOff(config.FavoriteHoldBans), d => config.FavoriteHoldBans = !config.FavoriteHoldBans);
-        AddRow("settings.group_marker", () => OnOff(config.SettingsGroupMarker), d => config.SettingsGroupMarker = !config.SettingsGroupMarker);
-        AddRow("settings.start_screen", () => loc["value.start_" + config.StartScreen], d =>
-            config.StartScreen = config.StartScreen == "menu" ? "nowplaying" : "menu");
+        if (AppMode.Movies)
+            AddRow("settings.start_screen", () => loc["value.mstart_" + config.MoviesStartScreen], d =>
+                config.MoviesStartScreen = config.MoviesStartScreen == "home" ? "library" : "home");
+        else
+            AddRow("settings.start_screen", () => loc["value.start_" + config.StartScreen], d =>
+                config.StartScreen = config.StartScreen == "menu" ? "nowplaying" : "menu");
+        BeginSub("settings.sub.window");
         AddRow("settings.window_mode",
             () => loc[isFullscreen ? "value.window_fullscreen" : "value.window_bordered"],
             d => SetFullscreen(!isFullscreen));
         AddRow("settings.remember_window", () => OnOff(config.RememberWindow), d => config.RememberWindow = !config.RememberWindow);
+        AddRow("settings.start_in_tray", () => OnOff(config.StartInTray), d => config.StartInTray = !config.StartInTray);
         AddRow("settings.minimize_tray", () => OnOff(config.MinimizeToTray), d =>
         {
             config.MinimizeToTray = !config.MinimizeToTray;
             if (config.MinimizeToTray) EnsureTray();
             else RemoveTrayIfUnneeded();
         });
+        AddRow("settings.taskbar_card", () => OnOff(config.TaskbarCard), d => { config.TaskbarCard = !config.TaskbarCard; RefreshTaskbarCard(); });
+        // the quick search: its shortcut and its look
+        BeginSub("settings.sec.quick");
+        AddRow("settings.quick_open", () => "…", null, () => Dispatcher.BeginInvoke(new Action(OpenQuickSearch)));
+        AddRow("settings.quick_hotkey", () => string.IsNullOrEmpty(config.QuickSearchHotkey) ? loc["value.off"] : config.QuickSearchHotkey, d =>
+        {
+            string[] choices = { "Ctrl+Alt+Space", "Ctrl+Shift+Space", "Win+Alt+S", "Ctrl+Alt+F", "" };
+            config.QuickSearchHotkey = choices[Wrap(Math.Max(0, Array.IndexOf(choices, config.QuickSearchHotkey)), choices.Length, d)];
+            ApplyQuickSearchHotkey();
+        }, () => ShortcutCapture.Ask(loc["settings.quick_hotkey"], config.QuickSearchHotkey, loc["shortcut.press_hint"], text =>
+        {
+            config.QuickSearchHotkey = text;
+            ApplyQuickSearchHotkey();
+            config.Save();
+            RefreshSettings();
+        }));
+        AddRow("settings.quick_size", () => loc["value.size_" + config.QuickSearchSize], d =>
+            config.QuickSearchSize = CycleOption(new[] { "small", "medium", "large" }, config.QuickSearchSize, d));
+        AddRow("settings.quick_topmost", () => OnOff(config.QuickSearchTopmost), d => config.QuickSearchTopmost = !config.QuickSearchTopmost);
+        AddRow("settings.quick_corners", () => loc["value.corners_" + config.QuickSearchCorners], d =>
+            config.QuickSearchCorners = config.QuickSearchCorners == "round" ? "square" : "round");
+        AddRow("settings.quick_blur", () => loc["value.blur_" + config.QuickSearchBlur], d =>
+            config.QuickSearchBlur = CycleOption(new[] { "off", "light", "strong" }, config.QuickSearchBlur, d));
+        AddRow("settings.quick_dim", () => $"{(int)Math.Round(config.QuickSearchDim * 100)}%", d =>
+            config.QuickSearchDim = Math.Round(Math.Clamp(config.QuickSearchDim + d * 0.05, 0, 0.9), 2));
         BeginSub("settings.sec.splash");
         AddRow("settings.show_splash", () => OnOff(config.ShowSplash), d => config.ShowSplash = !config.ShowSplash);
         AddRow("settings.exit_splash", () => OnOff(config.ExitSplash), d => config.ExitSplash = !config.ExitSplash);
@@ -351,8 +605,14 @@ public partial class MainWindow
             () => ((IScreenHost)this).ShowTextEntry(loc["settings.splash_title"], config.SplashTitle, text => { config.SplashTitle = text.Trim(); RefreshSettings(); }));
         AddRow("settings.splash_goodbye", () => string.IsNullOrWhiteSpace(config.SplashGoodbye) ? loc["value.theme_default"] : config.SplashGoodbye, null,
             () => ((IScreenHost)this).ShowTextEntry(loc["settings.splash_goodbye"], config.SplashGoodbye, text => { config.SplashGoodbye = text.Trim(); RefreshSettings(); }));
+        MusicOnly(true);
         AddRow("settings.splash_background", () => loc["value.splashbg_" + config.SplashBackground], d =>
             config.SplashBackground = CycleOption(new[] { "color", "cover", "artist", "collage" }, config.SplashBackground, d));
+        MusicOnly(false);
+        // Media Center: a blurred, dimmed collage of the posters, or a film's backdrop (another one each time)
+        if (AppMode.Movies)
+            AddRow("settings.splash_background", () => loc["value.splashbg_" + (config.SplashBackground is "posters" or "backdrop" ? config.SplashBackground : "color")], d =>
+                config.SplashBackground = CycleOption(new[] { "color", "posters", "backdrop" }, config.SplashBackground is "posters" or "backdrop" ? config.SplashBackground : "color", d));
         AddRow("settings.splash_dim", () => $"{(int)Math.Round(config.SplashImageDim * 100)}%", d =>
             config.SplashImageDim = Math.Round(Math.Clamp(config.SplashImageDim + d * 0.05, 0, 0.95), 2));
         AddRow("settings.splash_color", () => config.SplashColor, d =>
@@ -378,7 +638,34 @@ public partial class MainWindow
             }));
         AddRow("settings.splash_preview", () => "…", null, PreviewSplash);
 
+        if (AppMode.Movies) AddMoviesHomeRows();
+
         BeginCategory("settings.cat.appearance");
+        AddRow("settings.settings_style", () => loc["value.setstyle_" + SettingsStyle], d =>
+        {
+            config.SettingsStyle = CycleOption(new[] { "list", "tiles", "preview", "cards" }, SettingsStyle, d);
+            RenderCategory();
+        });
+        AddRow("settings.settings_path", () => OnOff(config.SettingsShowPath), _ => config.SettingsShowPath = !config.SettingsShowPath);
+        AddRow("settings.settings_search_list", () => OnOff(config.SettingsSearchCategory), _ =>
+        {
+            config.SettingsSearchCategory = !config.SettingsSearchCategory;
+            // the list changes (Search in or out, at the top): after this row's own refresh, on the same row
+            bool on = config.SettingsSearchCategory;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                int sel = categories[categoryIndex].Selected;
+                int ci = categoryIndex + (settingsQuery.Length > 0 ? 0 : on ? 1 : -1);
+                BuildSettings();
+                categoryIndex = Math.Clamp(ci, 0, categories.Count - 1);
+                inOptions = true;
+                categories[categoryIndex].Selected = Math.Clamp(sel, 0, Math.Max(0, categories[categoryIndex].Rows.Count - 1));
+                RenderCategory();
+                RefreshSettings();
+            }));
+        });
+        AddRow("settings.settings_search", () => loc["value.search_" + (config.SettingsSearchButton is "icon" or "off" ? config.SettingsSearchButton : "bar")], d =>
+            config.SettingsSearchButton = CycleOption(new[] { "bar", "icon", "off" }, config.SettingsSearchButton, d));
 
         BeginSub("settings.cat.theme");
         AddRow("settings.accent_album", () => OnOff(config.AccentFromAlbum), d =>
@@ -397,11 +684,13 @@ public partial class MainWindow
             ApplyFonts();
             RefreshAll();
         });
+        MusicOnly(true);
         AddRow("settings.lyrics_font", () => FontLabel(config.LyricsFont), d =>
         {
             CycleFont(d, config.LyricsFont, value => config.LyricsFont = value);
             ConfigureLyrics();
         });
+        MusicOnly(false);
         AddHeader("settings.sec.text");
         AddRow("settings.uppercase_menus", () => OnOff(config.UppercaseMenus), d =>
         {
@@ -416,8 +705,19 @@ public partial class MainWindow
 
         BeginSub("settings.cat.background");
         AddRow("settings.background",
-            () => config.BackgroundMode == null ? loc["value.theme_default"] : loc["bg." + config.BackgroundMode],
+            () => config.BackgroundMode == null ? loc["value.theme_default"] : loc[(AppMode.Movies ? "bg.m." : "bg.") + config.BackgroundMode],
             CycleBackground);
+        // "Album colors": its look (soft glows or the straight gradient) and how the colors are picked from the cover
+        AddRow("settings.colors_style", () => loc["value.cstyle_" + config.ColorsStyle], d =>
+        {
+            config.ColorsStyle = config.ColorsStyle == "glow" ? "gradient" : "glow";
+            ApplyColorScape();
+        });
+        AddRow("settings.colors_pick", () => loc["value.cpick_" + config.ColorsPick], d =>
+        {
+            config.ColorsPick = CycleOption(new[] { "palette", "main", "vivid", "deep" }, config.ColorsPick, d);
+            ApplyColorScape();
+        });
         AddRow("settings.blur", () => (config.BlurRadius ?? T.Background.BlurRadius).ToString(), d =>
         {
             config.BlurRadius = Math.Clamp((config.BlurRadius ?? T.Background.BlurRadius) + d * 10, 0, 120);
@@ -428,11 +728,13 @@ public partial class MainWindow
             config.DimBoost = Math.Round(Math.Clamp(config.DimBoost + d * 0.05, -0.4, 0.4), 2);
             ApplyBackground();
         });
+        MusicOnly(true);
         AddRow("settings.artist_rotate", () => config.ArtistRotateSeconds + " s", d =>
         {
             config.ArtistRotateSeconds = Math.Clamp(config.ArtistRotateSeconds + d * 5, 5, 120);
             artistTimer.Interval = TimeSpan.FromSeconds(config.ArtistRotateSeconds);
         });
+        MusicOnly(false);
         AddRow("settings.screen_dim", () => $"{(int)Math.Round(EffectiveScreenDim * 100)}%" + (config.ScreenDim == null ? " (" + loc["value.theme_default"] + ")" : ""), d =>
         {
             config.ScreenDim = Math.Round(Math.Clamp(EffectiveScreenDim + d * 0.05, 0, 0.95), 2);
@@ -445,6 +747,12 @@ public partial class MainWindow
         {
             string?[] styles = new string?[] { null }.Concat(SelectionMark.Names).ToArray();   // null = o do tema
             config.HighlightStyle = CycleChoice(styles, config.HighlightStyle, d);
+            ((IScreenHost)this).RefreshStyle();
+        });
+        AddRow("settings.selection_motion", () => loc["value.motion_" + config.SelectionMotion], d =>
+        {
+            config.SelectionMotion = CycleOption(SelectionMark.Motions, config.SelectionMotion, d);
+            SelectionMark.Motion = config.SelectionMotion;
             ((IScreenHost)this).RefreshStyle();
         });
         AddRow("settings.tab_style", () => ChoiceLabel("value.tab_", config.TabStyle), d =>
@@ -462,6 +770,12 @@ public partial class MainWindow
             config.EdgeFadeSize = Math.Clamp((config.EdgeFadeSize ?? T.Ui.EdgeFadeSize) + d * 10, 10, 160);
             ApplyEdgeFade();
         });
+        AddRow("settings.edge_blur", () => OnOff(config.EdgeBlur), d =>
+        {
+            config.EdgeBlur = !config.EdgeBlur;
+            ApplyEdgeFade();
+        });
+        AddRow("settings.group_marker", () => OnOff(config.SettingsGroupMarker), d => config.SettingsGroupMarker = !config.SettingsGroupMarker);
 
         BeginSub("settings.sub.effects");
         AddRow("settings.sparkles", () => loc["value.sparkle_" + (config.Sparkles == null ? "theme" : config.Sparkles == true ? "on" : "off")], d =>
@@ -471,7 +785,7 @@ public partial class MainWindow
         });
         AddRow("settings.sparkle_style", () => config.SparkleStyle == null ? loc["value.theme_default"] : loc["value.sparkle_style_" + config.SparkleStyle], d =>
         {
-            config.SparkleStyle = CycleChoice(new string?[] { null, "sparkle", "bokeh", "stars", "dust" }, config.SparkleStyle, d);
+            config.SparkleStyle = CycleChoice(new string?[] { null, "sparkle", "bokeh", "hexagons", "stars", "dust" }, config.SparkleStyle, d);
             ApplyEffects();
         });
         AddRow("settings.transition", () => ChoiceLabel("value.transition_", config.Transition), d =>
@@ -480,6 +794,7 @@ public partial class MainWindow
             () => $"{config.TransitionMs ?? T.Ui.TransitionMs} ms" + (config.TransitionMs == null ? " (" + loc["value.theme_default"] + ")" : ""),
             d => config.TransitionMs = Math.Clamp((config.TransitionMs ?? T.Ui.TransitionMs) + d * 40, 0, 1000));
 
+        MusicOnly(true);   // Media Center: Now Playing, main menu (its home screen has its own look), library, artist, lyrics, romanization, visualizer
         BeginSub("settings.cat.nowplaying");
         AddRow("settings.cover_radius",
             () => config.CoverRadius?.ToString() ?? loc["value.theme_default"],
@@ -515,6 +830,11 @@ public partial class MainWindow
             config.OpenNowPlayingOnPlay = !config.OpenNowPlayingOnPlay);
 
         BeginSub("settings.cat.mainmenu");
+        AddRow("settings.home_style", () => loc["value.home_" + (config.HomeStyle is "hub" or "shelf" ? config.HomeStyle : "list")], d =>
+        {
+            config.HomeStyle = CycleOption(new[] { "list", "hub", "shelf" }, config.HomeStyle, d);
+            CurrentPage()?.Restyle();
+        });
         AddRow("settings.menu_align", () => ChoiceLabel("library.align.", config.MenuAlign), d =>
         {
             config.MenuAlign = CycleChoice(new string?[] { null, "left", "center", "right" }, config.MenuAlign, d);
@@ -535,11 +855,57 @@ public partial class MainWindow
             config.MenuShowQueue = !config.MenuShowQueue;
             CurrentPage()?.Restyle();
         });
+        if (!AppMode.Movies)
+            AddRow("settings.menu_show_youtube", () => OnOff(config.MenuShowYoutube), d =>
+            {
+                config.MenuShowYoutube = !config.MenuShowYoutube;
+                CurrentPage()?.Restyle();
+            });
         AddRow("settings.menu_hold_mini", () => OnOff(config.MenuHoldForMini), d => config.MenuHoldForMini = !config.MenuHoldForMini);
         AddRow("settings.menu_background", () => loc["value.menubg_" + config.MenuBackground], d =>
             config.MenuBackground = CycleOption(new[] { "default", "artists", "collage" }, config.MenuBackground, d));
 
         BeginSub("settings.cat.library");
+        // the categories (Modern, Classical, Soundtracks): which tabs each has, how the chosen category and period look, the search
+        AddHeader("settings.sec.categories");
+        AddRow("settings.lib_tabs", () => loc.Format("settings.lib_tabs_count", TabsShownCount()), null, () => TabsMenu());
+        AddRow("settings.pill_style", () => PillStyleLabel(config.PillStyle), d =>
+        {
+            config.PillStyle = CycleOption(PillLook.Styles, config.PillStyle, d);
+            CurrentPage()?.Restyle();
+        });
+        AddRow("settings.pill_color", () => PillColorLabel(config.PillColor), d =>
+        {
+            config.PillColor = CycleOption(PillLook.Colors, config.PillColor, d);
+            CurrentPage()?.Restyle();
+        });
+        AddRow("settings.library_search", () => loc["value.search_" + config.LibrarySearchButton], d =>
+        {
+            config.LibrarySearchButton = CycleOption(new[] { "bar", "icon", "off" }, config.LibrarySearchButton, d);
+            CurrentPage()?.Restyle();
+        });
+        AddRow("settings.library_search_bg", () => OnOff(config.LibrarySearchBackground), _ =>
+        {
+            config.LibrarySearchBackground = !config.LibrarySearchBackground;
+            CurrentPage()?.Restyle();
+        });
+        AddRow("settings.category_caps", () => OnOff(config.CategoryCaps), _ =>
+        {
+            config.CategoryCaps = !config.CategoryCaps;
+            CurrentPage()?.Restyle();
+        });
+        AddRow("settings.category_text_colors", () => OnOff(config.CategoryTextColors), _ =>
+        {
+            config.CategoryTextColors = !config.CategoryTextColors;
+            CurrentPage()?.Restyle();
+        });
+        AddRow("tools.library_triggers", () => loc[config.LibraryTriggers == "letters" ? "tools.triggers_letters" : "tools.triggers_category"],
+               _ => config.LibraryTriggers = config.LibraryTriggers == "letters" ? "category" : "letters");
+        AddRow("tools.st_pictures", () => loc["tools.st_pictures_" + (config.SoundtrackPictures == "album" ? "album" : "title")], _ =>
+        {
+            config.SoundtrackPictures = config.SoundtrackPictures == "album" ? "title" : "album";
+            CurrentPage()?.Restyle();
+        });
         AddHeader("settings.sec.lists");
         AddRow("settings.lib_artists_view", () => ChoiceLabel("library.mode.", config.ArtistsView), d =>
         {
@@ -559,11 +925,6 @@ public partial class MainWindow
         AddRow("settings.lib_albums_size", () => ScaleLabel(config.AlbumsScale, T.Screens.Library.AlbumsScale), d =>
         {
             config.AlbumsScale = StepScale(config.AlbumsScale, T.Screens.Library.AlbumsScale, d);
-            RefreshLook();
-        });
-        AddRow("settings.lib_favorites_tab", () => OnOff(config.FavoritesTab), d =>
-        {
-            config.FavoritesTab = !config.FavoritesTab;
             RefreshLook();
         });
         AddRow("settings.heart_color", () => loc["value.heart_" + config.HeartColor], d =>
@@ -633,6 +994,7 @@ public partial class MainWindow
             config.ArtistPageBackground = CycleOption(new[] { "photo", "off" }, config.ArtistPageBackground, d));
         AddRow("settings.album_page_bg", () => loc["value.albumbg_" + config.AlbumPageBackground], d =>
             config.AlbumPageBackground = CycleOption(new[] { "cover", "colors", "off" }, config.AlbumPageBackground, d));
+        AddRow("settings.album_page_hq", () => OnOff(config.AlbumPageHqCover), d => config.AlbumPageHqCover = !config.AlbumPageHqCover);
         AddRow("settings.remember_tabs", () => OnOff(config.RememberTabSelection), d =>
             config.RememberTabSelection = !config.RememberTabSelection);
 
@@ -651,6 +1013,9 @@ public partial class MainWindow
             ApplyBioPanel();
         });
         AddRow("settings.show_bio_source", () => OnOff(config.ShowBioSource), d => config.ShowBioSource = !config.ShowBioSource);
+        // the sites the artist photos and backgrounds are chosen from (their order, and which ones are used)
+        AddRow("settings.artist_picture_sources", () => string.Join(", ", ArtistPictureSourceOrder().Where(id => !config.ArtistPictureSourcesOff.Contains(id))
+            .Select(id => HtpcVideo.CoverSearch.ArtistSourceNames[id])), null, () => ArtistPictureSourcesMenu());
 
         BeginSub("settings.cat.lyrics");
         AddHeader("settings.sec.style");
@@ -701,6 +1066,10 @@ public partial class MainWindow
             UpdateLyricsVisibility();
         });
 
+        // romanized lyrics (every mode): under each line, or only them; their size; saved as a second file or in place
+        AddHeader("settings.sec.lyrics_roman");
+        RomanLyricsRows();
+
         AddHeader("settings.sec.sync");
         AddRow("settings.sync_offset", () => $"{config.LyricsSyncOffsetMs} ms", d =>
             config.LyricsSyncOffsetMs = Math.Clamp(config.LyricsSyncOffsetMs + d * 20, 0, 1000));
@@ -719,6 +1088,7 @@ public partial class MainWindow
             config.RomanizeOnline = !config.RomanizeOnline;
             ApplyRomanization();
         });
+        AddRow("settings.romanize_lyrics", () => RomanLyricsValue(), d => CycleRomanLyrics(d));
         AddRow("settings.romanize_style", () => loc["value.rom_" + config.RomanizeStyle], d =>
         {
             config.RomanizeStyle = config.RomanizeStyle == "dot" ? "paren" : "dot";
@@ -796,16 +1166,37 @@ public partial class MainWindow
             config.SpectrumHeight = Math.Clamp(config.SpectrumHeight + d * 20, 80, 700);
             ApplySpectrum();
         });
+        AddRow("settings.spectrum_gain", () => $"{Math.Round(config.SpectrumGain * 100)}%", d =>
+        {
+            config.SpectrumGain = Math.Round(Math.Clamp(config.SpectrumGain + d * 0.1, 0.4, 2.5), 2);
+            ApplySpectrum();
+        });
+        AddRow("settings.spectrum_fall", () => $"{Math.Round((0.97 - config.SpectrumFall) / 0.27 * 100)}%", d =>
+        {
+            config.SpectrumFall = Math.Round(Math.Clamp(config.SpectrumFall - d * 0.03, 0.7, 0.97), 2);
+            ApplySpectrum();
+        });
+        AddRow("settings.spectrum_peaks", () => OnOff(config.SpectrumPeaks), _ =>
+        {
+            config.SpectrumPeaks = !config.SpectrumPeaks;
+            ApplySpectrum();
+        });
         AddRow("settings.spectrum_menu", () => OnOff(config.SpectrumOnMenu), d =>
         {
             config.SpectrumOnMenu = !config.SpectrumOnMenu;
             ApplySpectrum();
         });
 
+        MusicOnly(false);
         BeginSub("settings.sub.buttons");
         AddRow("settings.show_hints", () => OnOff(config.ShowHints), d =>
         {
             config.ShowHints = !config.ShowHints;
+            RefreshHints();
+        });
+        AddRow("settings.hint_fit", () => OnOff(config.HintFit), d =>
+        {
+            config.HintFit = !config.HintFit;
             RefreshHints();
         });
         AddRow("settings.button_style",
@@ -853,7 +1244,7 @@ public partial class MainWindow
             ApplySoundConfig();
             sound.Play(UiSound.Select);
         });
-        AddRow("settings.sound_pack", () => config.SoundPack ?? loc["value.theme_default"] + " (" + T.Ui.SoundPack + ")", d =>
+        AddRow("settings.sound_pack", () => config.SoundPack ?? loc["value.theme_default"] + " (" + SoundService.Resolve(T.Ui.SoundPack) + ")", d =>
         {
             string?[] packs = new string?[] { null }.Concat(SoundService.PackNames()).ToArray();
             config.SoundPack = CycleChoice(packs, config.SoundPack, d);
@@ -882,6 +1273,7 @@ public partial class MainWindow
         });
 
         BeginCategory("settings.cat.libsearch");
+        MusicOnly(true);   // Media Center: only the menus and the keyboard
         BeginSub("settings.sec.navigation");
         AddRow("settings.back_to_library", () => OnOff(config.BackToLibrary), d => config.BackToLibrary = !config.BackToLibrary);
         AddRow("settings.rate_popup_mode", () => loc["value.ratemode_" + config.RatePopupMode], d =>
@@ -893,13 +1285,14 @@ public partial class MainWindow
         AddRow("settings.bio_favorite_button", () => OnOff(config.BioFavoriteButton), d => config.BioFavoriteButton = !config.BioFavoriteButton);
         AddRow("settings.bio_gallery", () => OnOff(config.BioGallery), d => config.BioGallery = !config.BioGallery);
         AddRow("settings.queue_tech_info", () => OnOff(config.QueueTechInfo), d => config.QueueTechInfo = !config.QueueTechInfo);
+        MusicOnly(false);
         BeginSub("settings.sec.menus");
         AddRow("settings.menu_opacity", () => $"{(int)Math.Round(config.MenuCardOpacity * 100)}%", d =>
             config.MenuCardOpacity = Math.Round(Math.Clamp(config.MenuCardOpacity + d * 0.05, 0.2, 1.0), 2));
         AddRow("settings.menu_blur", () => loc["value.blur_" + config.MenuBlur], d =>
             config.MenuBlur = CycleOption(new[] { "off", "screen", "card" }, config.MenuBlur, d));
         AddRow("settings.menu_flatten", () => OnOff(config.MenuFlattenSingle), d => config.MenuFlattenSingle = !config.MenuFlattenSingle);
-        AddRow("settings.menu_header", () => loc["value.header_" + config.MenuHeader], d =>
+        AddRow("settings.menu_header", () => loc[(AppMode.Movies && config.MenuHeader == "kind" ? "value.m.header_" : "value.header_") + config.MenuHeader], d =>
             config.MenuHeader = CycleOption(new[] { "item", "kind", "off" }, config.MenuHeader, d));
         AddRow("settings.menu_header_options_word", () => OnOff(config.MenuHeaderOptionsWord), d => config.MenuHeaderOptionsWord = !config.MenuHeaderOptionsWord);
         AddRow("settings.menu_header_uppercase", () => OnOff(config.MenuHeaderUppercase), d => config.MenuHeaderUppercase = !config.MenuHeaderUppercase);
@@ -922,13 +1315,13 @@ public partial class MainWindow
             config.KeyboardOpacity = Math.Round(Math.Clamp(config.KeyboardOpacity + d * 0.05, 0.3, 1.0), 2));
         AddRow("settings.keyboard_dim", () => $"{(int)Math.Round(config.KeyboardDim * 100)}%", d =>
             config.KeyboardDim = Math.Round(Math.Clamp(config.KeyboardDim + d * 0.05, 0, 0.95), 2));
+        MusicOnly(true);
         BeginSub("settings.sec.queue");
         AddRow("settings.queue_add_mode", () => loc["value.queue_" + config.QueueAddMode], d =>
         {
             string[] modes = { "ask", "next", "last" };
             config.QueueAddMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.QueueAddMode), 0), modes.Length, d)];
         });
-        AddRow("settings.queue_keep_previous", () => OnOff(config.QueueJumpKeepsPrevious), d => config.QueueJumpKeepsPrevious = !config.QueueJumpKeepsPrevious);
         AddRow("settings.track_play_mode", () => loc["value.playmode_" + config.TrackPlayMode], d =>
             config.TrackPlayMode = config.TrackPlayMode == "only_track" ? "from_here" : "only_track");
 
@@ -949,11 +1342,34 @@ public partial class MainWindow
             config.ControllerMode = modes[Wrap(Math.Max(0, Array.IndexOf(modes, config.ControllerMode)), modes.Length, d)];
             gamepad.Mode = config.ControllerMode;
         });
+        MusicOnly(true);
+        AddRow("settings.favorite_hold_bans", () => OnOff(config.FavoriteHoldBans), d => config.FavoriteHoldBans = !config.FavoriteHoldBans);
+        MusicOnly(false);
 
-        AddHeader("settings.mouse_header");
+        BeginSub("settings.mouse_header");
         AddRow("settings.mouse_hover", () => OnOff(config.MouseHoverSelect), d => { config.MouseHoverSelect = !config.MouseHoverSelect; ApplyMouseOptions(); });
         AddRow("settings.mouse_nav_button", () => OnOff(config.MouseNavButton), d => { config.MouseNavButton = !config.MouseNavButton; ApplyMouseOptions(); });
         AddRow("settings.mouse_hide_idle", () => OnOff(config.MouseHideIdle), d => { config.MouseHideIdle = !config.MouseHideIdle; ApplyMouseOptions(); });
+
+        // ---- Videos: the same pages as Videos → View options → Library and settings → Video settings
+        if (videosScreen != null)
+        {
+            BeginCategory("settings.cat.videos");
+            // opens over the Settings screen (B comes back here), without switching to the Videos page
+            AddRow("settings.videos_library", () => "…", null, () => videosScreen.Library.RunFromSettings(videosScreen.Library.LibraryAndSettings));
+            foreach (VideoLibraryView.SettingsGroup group in videosScreen.Library.SettingsGroups())
+            {
+                if (group.Rows.Count == 0) continue;
+                BeginSub(group.Title);
+                foreach (MenuEntry e in group.Rows)
+                {
+                    MenuEntry entry = e;
+                    Func<string> value = entry.Value ?? (() => entry.Activate != null ? "…" : entry.Detail ?? "");
+                    Action? activate = entry.Activate;
+                    AddRow(entry.Label, value, entry.Change, activate == null ? null : () => videosScreen.Library.RunFromSettings(activate));
+                }
+            }
+        }
 
         BeginCategory("settings.cat.mini");
         AddRow("settings.mini_open", () => "…", null, () => ShowMini());
@@ -963,41 +1379,51 @@ public partial class MainWindow
             if (setting.Group != miniGroup)
             {
                 miniGroup = setting.Group;
-                AddHeader("settings.mini_tab_" + miniGroup);
+                BeginSub("settings.mini_tab_" + miniGroup);   // Look, Now playing, Window, Behavior: a submenu each
             }
             AddRow(setting.LabelKey, setting.Value, setting.Change, setting.Activate);
         }
 
+        BuildPlayerSettings();
+        BuildTagToolSettings();
+
         BeginCategory("settings.cat.musicbee");
         AddRow("settings.plugin_version", () =>
         {
+            if (client.IsLocal) return loc["value.engine_builtin"];
             if (!connected) return loc["value.off"];
             if (pluginVersion == null) return loc["plugin.unknown"];
             return Version.TryParse(pluginVersion, out Version? v) && v >= MinPluginVersion ? pluginVersion : pluginVersion + "  ⚠ " + loc["plugin.update"];
         }, null);
-        AddRow("settings.musicbee_launch", () => OnOff(config.LaunchMusicBee), d => config.LaunchMusicBee = !config.LaunchMusicBee);
-        AddRow("settings.musicbee_mode", () => loc["value.launch_" + config.LaunchMode], d =>
+        if (!IsStandalone)
         {
-            string[] modes = { "minimized", "hidden", "normal" };
-            config.LaunchMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.LaunchMode), 0), modes.Length, d)];
-        });
+            AddRow("settings.musicbee_launch", () => OnOff(config.LaunchMusicBee), d => config.LaunchMusicBee = !config.LaunchMusicBee);
+            AddRow("settings.musicbee_mode", () => loc["value.launch_" + config.LaunchMode], d =>
+            {
+                string[] modes = { "minimized", "hidden", "normal" };
+                config.LaunchMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.LaunchMode), 0), modes.Length, d)];
+            });
+        }
         AddRow("settings.musicbee_path",
             () => string.IsNullOrWhiteSpace(config.MusicBeePath) ? loc["value.not_set"] : Path.GetFileName(Path.GetDirectoryName(config.MusicBeePath)) + "\\MusicBee.exe",
             null,
             () => BrowseForMusicBee(explain: false));
         AddRow("settings.keep_focus", () => OnOff(config.KeepFocusAfterLaunch), d => config.KeepFocusAfterLaunch = !config.KeepFocusAfterLaunch);
-        AddRow("settings.close_musicbee", () => OnOff(config.CloseMusicBeeOnExit), d => config.CloseMusicBeeOnExit = !config.CloseMusicBeeOnExit);
+        if (!IsStandalone)
+            AddRow("settings.close_musicbee", () => OnOff(config.CloseMusicBeeOnExit), d => config.CloseMusicBeeOnExit = !config.CloseMusicBeeOnExit);
 
         BeginCategory("settings.cat.addons");
         AddRow("settings.addons_themes", () => AddonCount(AddonKind.Theme).ToString(), null, () => OpenAddonList(AddonKind.Theme));
         AddRow("settings.addons_sounds", () => AddonCount(AddonKind.Sound).ToString(), null, () => OpenAddonList(AddonKind.Sound));
         AddRow("settings.addons_icons", () => AddonCount(AddonKind.Icons).ToString(), null, () => OpenAddonList(AddonKind.Icons));
         AddRow("settings.addons_plugins", () => AddonCount(AddonKind.Plugin).ToString(), null, () => OpenAddonList(AddonKind.Plugin));
-        AddHeader("settings.addons_install");
+        AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
+        BeginSub("settings.addons_install");
         AddRow("settings.addons_install_file", () => "…", null, InstallFromFile);
         AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
         AddRow("settings.addons_open_folder", () => "…", null, OpenAddonsFolder);
-        AddHeader("settings.video_header");
+        MusicOnly(true);
+        BeginSub("settings.video_header");
         AddRow("settings.video_button", () => OnOff(config.NowPlayingVideoButton), d =>
         {
             config.NowPlayingVideoButton = !config.NowPlayingVideoButton;
@@ -1023,10 +1449,26 @@ public partial class MainWindow
                 }, null, null);
                 RefreshHints();
             });
-        AddRow("settings.video_pause_music", () => OnOff(config.VideoPausesMusic), d => config.VideoPausesMusic = !config.VideoPausesMusic);
-        AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
+        AddRow("settings.youtube_match", () => OnOff(config.YoutubeSmartMatch), d => config.YoutubeSmartMatch = !config.YoutubeSmartMatch);
+        AddRow("settings.youtube_remember", () => OnOff(config.YoutubeRememberPicks), d => config.YoutubeRememberPicks = !config.YoutubeRememberPicks);
+        AddRow("settings.youtube_forget", () => VideoPicks.Count.ToString(), null, () =>
+        {
+            VideoPicks.Clear();
+            ShowToast(loc["youtube.forgot"]);
+            RefreshSettings();
+        });
+        AddRow("settings.youtube_use_tv", () => OnOff(config.YoutubeUseTvApp), d => config.YoutubeUseTvApp = !config.YoutubeUseTvApp);
+        AddRow("settings.youtube_tv", () => "…", null, () => _ = OpenYoutubeTvAsync());
+        AddRow("settings.youtube_ads", () => OnOff(config.YoutubeTvAdBlock), d =>
+        {
+            config.YoutubeTvAdBlock = !config.YoutubeTvAdBlock;
+            _ = RegisterTvScriptAsync();
+        });
+        MusicOnly(false);
 
         BeginCategory("settings.cat.advanced");
+        AddRow("settings.whats_new", () => BuildId, null, () => ((IScreenHost)this).ShowWhatsNew());
+        AddRow("settings.whats_new_auto", () => OnOff(config.ShowWhatsNew), d => config.ShowWhatsNew = !config.ShowWhatsNew);
         AddRow("settings.show_dev", () => OnOff(config.ShowDevSettings), d =>
         {
             config.ShowDevSettings = !config.ShowDevSettings;
@@ -1048,6 +1490,7 @@ public partial class MainWindow
 
         if (config.ShowDevSettings)
         {
+            BeginSub("settings.sub.developer");
             AddRow("settings.show_build", () => OnOff(config.ShowBuildTag), d => config.ShowBuildTag = !config.ShowBuildTag);
             AddRow("settings.software_render", () => loc["value.render_" + (config.SoftwareRendering ? "software" : "auto")], d =>
             {
@@ -1056,6 +1499,7 @@ public partial class MainWindow
                 ShowToast(loc["toast.restart_needed"]);
             });
             AddRow("settings.open_data", () => "…", null, () => OpenFolder(AppConfig.DataDir));
+            MusicOnly(true);
             AddRow("settings.open_plugin_log", () => string.IsNullOrEmpty(config.PluginLogDir) ? loc["value.not_set"] : "…", null, () =>
             {
                 if (string.IsNullOrEmpty(config.PluginLogDir)) ShowToast(loc["toast.log_unknown"]);
@@ -1063,8 +1507,124 @@ public partial class MainWindow
             });
         }
 
+        MusicOnly(false);
+
+        FillSettingsSearch();
+        categoryIndex = Math.Min(1, categories.Count - 1);   // opens on General (Search is above it)
         RenderCategory();
         RefreshSettings();
+    }
+
+    // ================================================================ search
+
+    private void AskSettingsSearch()
+    {
+        ((IScreenHost)this).ShowTextEntry(loc["settings.search_title"], settingsQuery, text =>
+        {
+            settingsQuery = text.Trim();
+            ShowSettingsSearch();
+        }, text =>
+        {
+            settingsQuery = text.Trim();
+            ShowSettingsSearch(keepSelection: true);
+        });
+    }
+
+    private void ShowSettingsSearch(bool keepSelection = false)
+    {
+        if (searchCategory == null) return;
+        if (!categories.Contains(searchCategory))
+        {
+            if (settingsQuery.Length == 0) return;
+            BuildSettings();   // hidden from the list: it is put back while there is a search
+            if (searchCategory == null || !categories.Contains(searchCategory)) return;
+        }
+        FillSettingsSearch();
+        categoryIndex = categories.IndexOf(searchCategory);
+        subCategory = null;
+        inOptions = true;
+        if (!keepSelection) searchCategory.Selected = searchCategory.Rows.Count > 2 ? 2 : 0;   // the first result
+        searchCategory.Selected = Math.Clamp(searchCategory.Selected, 0, searchCategory.Rows.Count - 1);
+        RenderCategory();
+        RefreshSettings();
+    }
+
+    /// <summary>The search button's ✕: the search is emptied, and the list goes back to the categories.</summary>
+    private void ClearSettingsSearch()
+    {
+        settingsQuery = "";
+        if (!config.SettingsSearchCategory && searchCategory != null && categories.Contains(searchCategory))
+        {
+            BuildSettings();   // "Search" goes out of the list again
+            RefreshSettings();
+            return;
+        }
+        FillSettingsSearch();
+        if (searchCategory != null && categories.IndexOf(searchCategory) == categoryIndex)
+        {
+            inOptions = false;
+            subCategory = null;
+            RenderCategory();
+        }
+        RefreshSettings();
+    }
+
+    /// <summary>Text compared without accents or case ("Ação" finds "acao").</summary>
+    private static string Plain(string text)
+    {
+        string decomposed = text.Normalize(System.Text.NormalizationForm.FormD);
+        System.Text.StringBuilder sb = new(decomposed.Length);
+        foreach (char c in decomposed)
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) sb.Append(char.ToLowerInvariant(c));
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The search's results: every setting whose name (or whose category or submenu's name) has all the words typed,
+    /// grouped under where it lives (Appearance › Lyrics). Each result changes the setting itself, right there.
+    /// </summary>
+    private void FillSettingsSearch()
+    {
+        if (searchCategory == null) return;
+        SettingCategory? keepBuilding = building;
+        bool keepMusicOnly = musicOnly;
+        musicOnly = false;
+        building = searchCategory;
+        searchCategory.Rows.RemoveRange(1, searchCategory.Rows.Count - 1);
+
+        string[] words = Plain(settingsQuery).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length > 0)
+        {
+            int found = 0;
+            IEnumerable<(SettingCategory List, string Path)> places = categories.Where(c => c != searchCategory)
+                .Select(c => (c, loc[c.TitleKey]))
+                .Concat(allSubs.Where(s => s.Parent != null && categories.Contains(s.Parent)).Select(s => (s, loc[s.Parent!.TitleKey] + "  ›  " + loc[s.TitleKey])));
+            foreach ((SettingCategory list, string path) in places)
+            {
+                List<SettingRow> hits = list.Rows.Where(r => !r.IsHeader && !r.IsSub && words.All(w => Plain(loc[r.LabelKey] + " " + path).Contains(w))).ToList();
+                if (hits.Count == 0) continue;
+                AddHeaderText(path);
+                foreach (SettingRow hit in hits)
+                {
+                    AddRow(hit.LabelKey, hit.Value, hit.Change, hit.Activate);
+                    found++;
+                }
+            }
+            if (found == 0) AddHeaderText(loc["settings.search_none"]);
+        }
+        building = keepBuilding;
+        musicOnly = keepMusicOnly;
+    }
+
+    /// <summary>A section title as it is (the search's "where it lives" lines).</summary>
+    private void AddHeaderText(string text)
+    {
+        SettingRow row = new() { LabelKey = "", Text = text, Value = () => "", IsHeader = true };
+        row.Label.FontSize = 15;
+        row.Label.FontWeight = FontWeights.SemiBold;
+        row.Host.Child = row.Label;
+        row.Host.Padding = new Thickness(16, 16, 16, 4);
+        building!.Rows.Add(row);
     }
 
     // ================================================================ desenho e navegação
@@ -1074,10 +1634,13 @@ public partial class MainWindow
         if (categories.Count == 0) return;
 
         string version = config.ShowBuildTag ? "   ·   " + BuildId : "";
+        ApplySettingsLayout();
         // O cabeçalho é sempre o mesmo ("Configurações"): não muda ao entrar em categorias nem em sub menus
-        SettingsTitle.Text = MenuCase(loc["settings.title"]) + version;
+        // (the other styles show where you are: Settings › Appearance › Library)
+        SettingsTitle.Text = (SettingsStyle == "list" || !config.SettingsShowPath ? MenuCase(loc["settings.title"]) : SettingsPath()) + version;
         SettingsTitle.Foreground = Solid(T.Colors.Text);
         SettingsTitle.FontFamily = screenTheme.TitleFont;
+        UpdateSettingsSearchButton();
 
         Brush text = Solid(T.Colors.Text);
         Brush secondary = Solid(T.Colors.TextSecondary);
@@ -1096,6 +1659,7 @@ public partial class MainWindow
             category.Label.FontFamily = screenTheme.TitleFont;
             category.Label.Foreground = selected ? text : dim;
             screenTheme.Mark.Apply(category.Host, null, selected, focused, lead: 14, radius: def.RowRadius);   // mais suave quando o foco está nas opções
+            StyleCategoryEntry(category, selected);
         }
 
         SettingCategory current = subCategory ?? categories[categoryIndex];
@@ -1105,7 +1669,7 @@ public partial class MainWindow
 
             if (row.IsHeader)
             {
-                row.Label.Text = MenuCase(loc[row.LabelKey]);
+                row.Label.Text = row.Text ?? MenuCase(loc[row.LabelKey]);
                 row.Label.Foreground = dim;
                 continue;
             }
@@ -1124,14 +1688,24 @@ public partial class MainWindow
             row.ValueText.Foreground = selected ? accentBrush : secondary;
             if (row.IsSub)
             {
-                // sem seta: o sub menu se destaca por cor, peso e recuo
+                // a sub-menu: the arrow, and (highlight on) the accent color, bold and a little to the right
                 bool marker = config.SettingsGroupMarker;
                 row.Label.FontWeight = marker ? FontWeights.SemiBold : FontWeights.Normal;
                 row.Label.Margin = new Thickness(marker ? 14 : 0, 0, 0, 0);
+                row.ValueText.Foreground = accentBrush;
                 if (marker && !selected) row.Label.Foreground = accentBrush;
             }
             screenTheme.Mark.Apply(row.Host, null, selected, lead: 14, radius: def.RowRadius);
+            StyleRowForCards(row);
         }
+
+        // what the chosen setting does, in a sentence or two, under the list (the key's ".help" text, when it has one)
+        string helpKey = inOptions && current.Rows.Count > 0 && current.Selected < current.Rows.Count ? current.Rows[current.Selected].LabelKey + ".help" : "";
+        SettingsHelp.Text = helpKey.Length > 0 && loc.Has(helpKey) ? loc[helpKey] : "";
+        SettingsHelp.Visibility = SettingsHelp.Text.Length > 0 && SettingsStyle is "list" or "tiles" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHelp.Foreground = secondary;
+        SettingsHelp.FontFamily = screenTheme.Font;
+        RefreshSettingsStyle(current);
 
         // Mantém o item atual à vista nas duas colunas (as listas rolam)
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -1139,6 +1713,7 @@ public partial class MainWindow
             try
             {
                 if (page != ScreenId.Settings) return;   // só rola quando a página está visível
+                if (SettingsStyle == "tiles" && !inOptions) { RevealTile(); return; }
                 SmoothScroll.Reveal(CategoryScroll, categories[categoryIndex].Host, CategoryList);
                 if (inOptions && current.Rows.Count > 0) SmoothScroll.Reveal(SettingsScroll, current.Rows[current.Selected].Host, SettingsList);
             }
@@ -1152,6 +1727,8 @@ public partial class MainWindow
     private void HandleSettingsAction(InputAction action)
     {
         if (categories.Count == 0) return;
+        if (action == InputAction.Search) { AskSettingsSearch(); return; }   // Ctrl+F / F7 / the left stick's click, like the button
+        if (HandleSettingsStyleAction(action)) { RefreshSettings(); return; }
         SettingCategory category = categories[categoryIndex];
 
         if (!inOptions)

@@ -10,7 +10,9 @@ namespace HtpcPlayer.Core;
 /// </summary>
 public sealed partial class LibraryService
 {
-    private const int PageSize = 500;
+    // the app's own library sends big pages (in the same process); MusicBee's plugin up to 1000
+    private int PageSize => client?.IsLocal == true ? 5000 : 1000;
+    private long lastLoadNotice;
 
     private readonly List<LibTrack> tracks = new();
     private readonly Dictionary<string, LibTrack> byUrl = new(StringComparer.OrdinalIgnoreCase);
@@ -21,6 +23,400 @@ public sealed partial class LibraryService
     private int total;
 
     public IReadOnlyList<LibTrack> Tracks => tracksSorted;
+
+    // ---- categories: the library shows one at a time (modern, classical, soundtracks)
+    private string category = "modern";     // shown
+    private string wanted = "modern";       // asked for (shown once it has songs)
+    private List<string> present = new() { "modern" };
+
+    /// <summary>The category shown: its artists (composers, franchises), albums (works) and songs.</summary>
+    public string Category => category;
+
+    /// <summary>The categories that have songs (modern always), in order.</summary>
+    public IReadOnlyList<string> Categories => present;
+
+    /// <summary>Shows another category (the lists are rebuilt for it).</summary>
+    public void SetCategory(string value)
+    {
+        wanted = value is "classical" or "soundtracks" ? value : "modern";
+        if (wanted == category) return;
+        Build();
+        Changed?.Invoke();
+    }
+
+    // ---- what a tab lists: the main grouping, or the second one (classical performers and albums; soundtrack composers),
+    //      or soundtrack albums of one medium (games, movies, shows)
+    private List<ArtistEntry> secondArtists = new();
+    private List<AlbumInfo> secondAlbums = new();
+    private string artistSource = "main", albumSource = "main";
+
+    /// <summary>Chooses what GetArtists and GetAlbums list: main | second, and main | second | games | movies | shows.</summary>
+    public void UseSources(string artists, string albums)
+    {
+        artistSource = artists;
+        albumSource = albums;
+    }
+
+    private IReadOnlyList<ArtistEntry> ArtistPool => artistSource switch
+    {
+        "second" => secondArtists,
+        "genre" => GenreChildren(null),
+        _ => artists,
+    };
+
+    // ---- the Genres tab (modern): every genre an entry, its albums those of it and of its sub-genres; the tree is the
+    // same as the desktop's left panel (guessed from the names, or set by hand: Settings › Genres)
+
+    /// <summary>The parents chosen by hand (the config's), set by the screen before the tab is shown.</summary>
+    public IReadOnlyDictionary<string, string> ChosenGenreParents { get; set; } = new Dictionary<string, string>();
+
+    private Dictionary<string, ArtistEntry>? genreEntries;
+    private Dictionary<string, string> genreParents = new(StringComparer.OrdinalIgnoreCase);
+    private string genreSig = "";
+
+    private void BuildGenres()
+    {
+        string sig = albums.Count + "|" + tracks.Count + "|" + string.Join(";", ChosenGenreParents.Select(kv => kv.Key + ">" + kv.Value));
+        if (genreEntries != null && sig == genreSig) return;
+        genreSig = sig;
+        List<(AlbumInfo Album, List<string> Genres)> each = albums
+            .Select(a => (a, a.Tracks.SelectMany(t => GenreTree.All(t.Genre)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())).ToList();
+        HashSet<string> names = new(each.SelectMany(x => x.Genres), StringComparer.OrdinalIgnoreCase);
+        genreParents = GenreTree.Parents(names, ChosenGenreParents);
+        foreach (string chosenParent in genreParents.Values.Where(v => v.Length > 0)) names.Add(chosenParent);
+        genreEntries = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string g in names)
+        {
+            HashSet<string> under = GenreTree.WithDescendants(g, genreParents);
+            ArtistEntry e = new() { Name = g, Kind = "genre" };
+            foreach ((AlbumInfo a, List<string> gs) in each)
+                if (gs.Any(under.Contains)) e.Albums.Add(a);
+            if (e.Albums.Count == 0) continue;
+            e.TrackCount = e.Albums.Sum(a => a.Tracks.Count);
+            genreEntries[g] = e;
+        }
+    }
+
+    /// <summary>The genres under one (null: the top level), with albums.</summary>
+    public IReadOnlyList<ArtistEntry> GenreChildren(string? parent)
+    {
+        BuildGenres();
+        return genreEntries!.Values.Where(e =>
+        {
+            string p = genreParents.GetValueOrDefault(e.Name, "");
+            return parent == null ? p.Length == 0 || !genreEntries.ContainsKey(p) : string.Equals(p, parent, StringComparison.OrdinalIgnoreCase);
+        }).OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>A genre has sub-genres (with albums) under it.</summary>
+    public bool HasSubgenres(string genre) => GenreChildren(genre).Count > 0;
+
+    private IReadOnlyList<AlbumInfo> AlbumPool => albumSource switch
+    {
+        "second" => secondAlbums,
+        "games" or "movies" or "shows" => albums.Where(a => a.Group == albumSource).ToList(),
+        _ => albums,
+    };
+
+    /// <summary>Composers' years (from MusicBrainz, through the engine): name → (born, died); 0 = not known.</summary>
+    private readonly Dictionary<string, (int Born, int Died)> composerYears = new(StringComparer.OrdinalIgnoreCase);
+
+    public void SetComposerYears(IEnumerable<(string Name, int Born, int Died)> years)
+    {
+        // (the engine answers again each time Classical opens: the same years were a second refresh of everything, a second later)
+        bool changed = false;
+        foreach ((string name, int born, int died) in years)
+        {
+            if (composerYears.TryGetValue(name, out (int Born, int Died) had) && had == (born, died)) continue;
+            composerYears[name] = (born, died);
+            changed = true;
+        }
+        if (changed && category == "classical") { Build(); Changed?.Invoke(); }
+    }
+
+    // ---- soundtracks: what each album is for, and the franchises (found online by the engine)
+    private readonly Dictionary<string, SoundtrackTitle> soundtrackTitles = new(StringComparer.OrdinalIgnoreCase);   // album → what it is for
+    private readonly Dictionary<string, FranchiseDetails> franchises = new(StringComparer.OrdinalIgnoreCase);
+
+    public void SetSoundtrackTitles(IEnumerable<(string Album, SoundtrackTitle Info)> items)
+    {
+        bool changed = false;
+        foreach ((string album, SoundtrackTitle info) in items)
+        {
+            string key = album.Trim();
+            if (soundtrackTitles.TryGetValue(key, out SoundtrackTitle? had) && had == info) continue;
+            soundtrackTitles[key] = info;
+            changed = true;
+        }
+        if (!changed) return;   // (the same answers, again: nothing to redraw)
+        foreach (LibTrack t in tracks) if (t.Category == "soundtracks") FillSoundtrack(t);   // every soundtrack, whatever category is shown
+        sortCache.Clear();
+        if (category == "soundtracks") Build();
+        Changed?.Invoke();
+    }
+
+    public void SetFranchises(IEnumerable<FranchiseDetails> items)
+    {
+        bool changed = false;
+        foreach (FranchiseDetails f in items)
+        {
+            string key = f.Name.Trim();
+            if (franchises.TryGetValue(key, out FranchiseDetails? had) && had == f) continue;
+            franchises[key] = f;
+            changed = true;
+        }
+        if (changed) Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// A detail changed by hand (st_title, st_type, franchise, st_year, st_studio, st_about) for these albums: kept here at once
+    /// as changed by hand, so rebuilding the lists before the engine answers doesn't put the old one back.
+    /// </summary>
+    public void EditSoundtrackTitles(IEnumerable<string> albums, string field, string value)
+    {
+        foreach (string name in albums.Select(a => a.Trim()).Where(a => a.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            SoundtrackTitle info = soundtrackTitles.GetValueOrDefault(name) ?? new SoundtrackTitle("", "", "", "", "", "", "", "");
+            info = field switch
+            {
+                "st_title" => info with { Title = value },
+                "st_type" => info with { Kind = value },
+                "franchise" => info with { Franchise = value, NoFranchise = info.NoFranchise && value.Length == 0 },
+                "no_franchise" => info with { NoFranchise = value.Length > 0, Franchise = value.Length > 0 ? "" : info.Franchise },
+                "st_year" => info with { Year = value },
+                "st_studio" => info with { Studio = value },
+                "st_about" => info with { Description = value },
+                _ => info,
+            };
+            soundtrackTitles[name] = info with { Edited = true };
+        }
+    }
+
+    public bool HasSoundtrackTitle(string album) => soundtrackTitles.ContainsKey(album.Trim());
+
+    // ---- the search keyboard's autofill: the library's names (artists, albums, songs, composers), in every category
+    private List<(string Name, string Key)>? suggestNames;
+    private int suggestFor = -1;
+
+    /// <summary>Names that start like what is typed (first), or that have its words with the last one started.</summary>
+    public IReadOnlyList<string> SuggestNames(string text, int max = 7)
+    {
+        string[] tokens = SearchText.Tokens(text);
+        if (tokens.Length == 0 || !Loaded) return Array.Empty<string>();
+        if (suggestNames == null || suggestFor != tracks.Count)
+        {
+            suggestFor = tracks.Count;
+            suggestNames = tracks.SelectMany(t => new[] { t.Artist, t.AlbumArtist, t.Album, t.DisplayTitle, t.Composer })
+                .Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(n => (n, SearchText.Normalize(n))).ToList();
+        }
+        string whole = string.Join(' ', tokens), last = tokens[^1];
+        string[] others = tokens[..^1];
+        List<(string Name, int Rank)> found = new();
+        foreach ((string name, string key) in suggestNames)
+        {
+            if (key == whole) continue;
+            if (key.StartsWith(whole, StringComparison.Ordinal)) found.Add((name, 0));
+            else if (SearchText.Matches(key, others) && key.Split(' ').Any(w => w.StartsWith(last, StringComparison.Ordinal))) found.Add((name, 1));
+            if (found.Count > 400) break;
+        }
+        return found.OrderBy(f => f.Rank).ThenBy(f => f.Name.Length).Take(max).Select(f => f.Name).ToList();
+    }
+
+    /// <summary>What a title (a game, movie or show) is, found online: by the albums it has.</summary>
+    public SoundtrackTitle? TitleInfoOf(IEnumerable<AlbumInfo> albums) =>
+        albums.Select(a => soundtrackTitles.GetValueOrDefault(a.Title.Trim())).FirstOrDefault(x => x != null);
+
+    public SoundtrackTitle? TitleInfoOf(string album) => soundtrackTitles.GetValueOrDefault(album.Trim());
+
+    public FranchiseDetails? FranchiseOf(string name) => franchises.GetValueOrDefault(name.Trim());
+
+    /// <summary>
+    /// The phone remote's songs: soundtracks with what was found online (franchise, what they are for), classical songs with their
+    /// work (read from the title when untagged), as the library shows them, whatever category the PC shows now.
+    /// </summary>
+    public void FillForPhone()
+    {
+        foreach (LibTrack t in tracks)
+        {
+            if (t.Category == "soundtracks") FillSoundtrack(t);
+            else if (t.Category == "classical") GuessWork(t);
+        }
+        InferFranchises(tracks.Where(t => t.Category == "soundtracks").ToList());
+    }
+
+    /// <summary>
+    /// Soundtracks with no franchise get one when the library already knows it: another album for the same game, show or film
+    /// has one ("Halo 3" → Halo), or the title starts with a franchise's name ("Halo 3: ODST" → Halo). Shown only; not written.
+    /// An album marked "Not a franchise" stays on its own.
+    /// </summary>
+    private void InferFranchises(List<LibTrack> pool)
+    {
+        Dictionary<string, string> byTitle = new(StringComparer.OrdinalIgnoreCase);
+        foreach (LibTrack t in pool)
+            if (t.Franchise.Length > 0 && t.SoundtrackFor.Length > 0) byTitle.TryAdd(t.SoundtrackFor.Trim(), t.Franchise);
+        List<string> names = pool.Select(t => t.Franchise).Concat(franchises.Keys)
+            .Where(n => n.Trim().Length >= 3).Select(n => n.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length).ToList();
+        static bool StartsWithWord(string text, string start) =>
+            text.StartsWith(start, StringComparison.OrdinalIgnoreCase) && (text.Length == start.Length || !char.IsLetterOrDigit(text[start.Length]));
+        foreach (LibTrack t in pool)
+        {
+            if (t.Franchise.Length > 0) continue;
+            if (soundtrackTitles.TryGetValue(t.Album.Trim(), out SoundtrackTitle? info) && info.NoFranchise) continue;
+            string title = t.SoundtrackFor.Trim();
+            string? found = title.Length > 0 && byTitle.TryGetValue(title, out string? f) ? f : null;
+            if (found == null)
+            {
+                string text = title.Length > 0 ? title : t.Album.Trim();
+                found = names.FirstOrDefault(n => StartsWithWord(text, n));
+            }
+            if (found == null) continue;
+            t.Franchise = found;
+            t.StGuessed = true;
+        }
+    }
+
+    /// <summary>A soundtrack without its own tags takes what was found online (shown only; written when chosen).</summary>
+    private void FillSoundtrack(LibTrack t)
+    {
+        if (!soundtrackTitles.TryGetValue(t.Album.Trim(), out SoundtrackTitle? info)) return;
+        bool any = false;
+        // what was changed by hand wins over the tags; what was found only fills what the tags lack
+        bool Takes(string have, string value) => value.Length > 0 && (have.Length == 0 || info.Edited && !have.Equals(value, StringComparison.Ordinal));
+        if (Takes(t.SoundtrackFor, info.Title)) { t.SoundtrackFor = info.Title; any = true; }
+        if (Takes(t.SoundtrackType, info.Kind)) { t.SoundtrackType = info.Kind; any = true; }
+        if (info.NoFranchise) { if (t.Franchise.Length > 0) { t.Franchise = ""; any = true; } }   // on its own, whatever the tags say
+        else if (Takes(t.Franchise, info.Franchise)) { t.Franchise = info.Franchise; any = true; }
+        if (any) t.StGuessed = true;
+    }
+
+    /// <summary>
+    /// The folder an album's songs are in (the one above when they are in disc folders: CD1, Disc 2), where its soundtrack.json
+    /// goes; "" when the songs are not files on this computer.
+    /// </summary>
+    public static string FolderOf(IEnumerable<LibTrack> songs)
+    {
+        List<string> dirs = songs.Select(t => t.Url).Where(u => u.Length > 2 && !u.Contains("://") && Path.IsPathRooted(u))
+            .Select(u => Path.GetDirectoryName(u) ?? "").Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (dirs.Count == 0) return "";
+        static bool Inside(string dir, string root) =>
+            dir.Equals(root, StringComparison.OrdinalIgnoreCase) || dir.StartsWith(root.TrimEnd('\\', '/') + "\\", StringComparison.OrdinalIgnoreCase)
+            || dir.StartsWith(root.TrimEnd('\\', '/') + "/", StringComparison.OrdinalIgnoreCase);
+        string common = dirs[0];
+        foreach (string d in dirs.Skip(1))
+            while (common.Length > 0 && !Inside(d, common)) common = Path.GetDirectoryName(common) ?? "";
+        if (common.Length == 0) return "";
+        if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(common), @"^(cd|dis[ck])\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            common = Path.GetDirectoryName(common) ?? common;
+        return Path.GetDirectoryName(common) == null ? "" : common;   // never a drive's root
+    }
+
+    /// <summary>The soundtrack details found online for these songs, to write them into their tags.</summary>
+    public static Dictionary<string, Dictionary<string, string>> GuessedSoundtrackTags(IEnumerable<LibTrack> songs)
+    {
+        Dictionary<string, Dictionary<string, string>> result = new(StringComparer.OrdinalIgnoreCase);
+        foreach (LibTrack t in songs.Where(t => t.StGuessed))
+            result[t.Url] = new Dictionary<string, string> { ["st_title"] = t.SoundtrackFor, ["st_type"] = t.SoundtrackType, ["franchise"] = t.Franchise }
+                .Where(kv => kv.Value.Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value);
+        return result;
+    }
+
+    // ---- works' details (composed, catalogue, key, description), from the engine
+    private readonly Dictionary<string, WorkDetails> workDetails = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string WorkKey(string composer, string work) => composer.Trim() + "\u0001" + work.Trim();
+
+    public void SetWorkDetails(IEnumerable<(string Composer, string Work, WorkDetails Details)> items)
+    {
+        foreach ((string composer, string work, WorkDetails details) in items) workDetails[WorkKey(composer, work)] = details;
+        sortCache.Clear();
+        Changed?.Invoke();
+    }
+
+    /// <summary>A work's details (null: not known yet, or not a work).</summary>
+    public WorkDetails? DetailsOf(AlbumInfo album)
+    {
+        if (!album.IsWork) return null;
+        workDetails.TryGetValue(WorkKey(album.Artist, album.Title), out WorkDetails? found);
+        // the work's own tags (COMPOSED, OPUS, KEY) win over what was looked up
+        string Tag(Func<LibTrack, string> get) => album.Tracks.Select(get).FirstOrDefault(v => v.Length > 0) ?? "";
+        string composed = Tag(t => t.Composed), opus = Tag(t => t.Opus), key = Tag(t => t.WorkKey);
+        if (found == null && composed.Length == 0 && opus.Length == 0 && key.Length == 0) return null;
+        found ??= new WorkDetails("", "", "", "", "", "");
+        return found with
+        {
+            Composed = composed.Length > 0 ? composed : found.Composed,
+            Catalog = opus.Length > 0 ? opus : found.Catalog,
+            Key = key.Length > 0 ? key : found.Key,
+        };
+    }
+
+    public bool HasDetails(AlbumInfo album) => workDetails.ContainsKey(WorkKey(album.Artist, album.Title));
+
+    /// <summary>The composers whose years are not known yet (to ask for).</summary>
+    public IEnumerable<string> ComposersWithoutYears => category == "classical" ? artists.Select(a => a.Name).Where(n => !composerYears.ContainsKey(n)) : Enumerable.Empty<string>();
+
+    /// <summary>A composer's period from their years: renaissance, baroque, classical, romantic, modern20, contemporary.</summary>
+    /// <summary>A composer's period key (renaissance, baroque...), from the years known; "" if not known.</summary>
+    public string PeriodOfComposer(string name) =>
+        composerYears.TryGetValue(name.Trim(), out var y) && (y.Born > 0 || y.Died > 0) ? PeriodOf(y.Born, y.Died) : "";
+
+    public static string PeriodOf(int born, int died)
+    {
+        int active = born > 0 ? born + 35 : died > 0 ? died - 15 : 0;
+        return active switch
+        {
+            0 => "",
+            < 1600 => "renaissance",
+            < 1750 => "baroque",
+            < 1820 => "classical",
+            < 1910 => "romantic",
+            < 1975 => "modern20",
+            _ => "contemporary",
+        };
+    }
+
+    /// <summary>A work's form from its title (for grouping a composer's works).</summary>
+    public static string FormOf(string title)
+    {
+        string t = title.ToLowerInvariant();
+        (string Key, string[] Words)[] forms =
+        {
+            ("symphony", new[] { "symphon", "sinfonia", "sinfonie" }), ("concerto", new[] { "concert" }), ("sonata", new[] { "sonat" }),
+            ("quartet", new[] { "quartet", "quatuor", "quartett" }), ("opera", new[] { "opera", "oper " }), ("mass", new[] { "mass", "messe", "missa", "requiem" }),
+            ("suite", new[] { "suite", "partita" }), ("piano", new[] { "prelude", "étude", "etude", "nocturne", "waltz", "valse", "mazurka", "ballade", "impromptu", "variations", "fugue" }),
+        };
+        foreach ((string key, string[] words) in forms)
+            if (words.Any(w => t.Contains(w, StringComparison.Ordinal))) return key;
+        return "other";
+    }
+
+    private static readonly string[] FormOrder = { "symphony", "concerto", "sonata", "quartet", "piano", "suite", "opera", "mass", "other" };
+
+    /// <summary>A soundtrack's medium from its "soundtrack type" field: games, movies, shows ("" = not known).</summary>
+    public static string MediumOf(IEnumerable<LibTrack> tracks)
+    {
+        string type = tracks.Select(t => t.SoundtrackType).FirstOrDefault(x => x.Length > 0)?.ToLowerInvariant() ?? "";
+        if (type.Length == 0)
+        {
+            // no Soundtrack type tag: the genre or the album's name often says it ("Video Game Music", "Original Game Soundtrack", "Anime")
+            string text = string.Join(" ", tracks.Take(4).Select(t => t.Genre + " " + t.Album)).ToLowerInvariant();
+            if (Regex.IsMatch(text, @"\bgames?\b|\bvgm\b|video ?game|ゲーム")) return "games";
+            if (Regex.IsMatch(text, @"anime|アニメ|\btv\b|series|drama")) return "shows";
+            if (Regex.IsMatch(text, @"\bfilm\b|movie|motion picture|cinema|映画")) return "movies";
+            return "";
+        }
+        if (type.Contains("game") || type.Contains("jogo") || type.Contains("juego")) return "games";
+        if (type.Contains("movie") || type.Contains("film") || type.Contains("pel")) return "movies";
+        return "shows";
+    }
+
+    /// <summary>All songs, whatever the category (the lists only have the one shown).</summary>
+    public IEnumerable<LibTrack> AllTracks => tracks;
+
+    /// <summary>A song by its file (any category).</summary>
+    public LibTrack? Find(string url) => byUrl.TryGetValue(url, out LibTrack? t) ? t : null;
     public IReadOnlyList<AlbumInfo> Albums => albums;
     public IReadOnlyList<ArtistEntry> Artists => artists;
 
@@ -114,9 +510,12 @@ public sealed partial class LibraryService
     /// <summary>A biblioteca mudou no MusicBee: a próxima abertura da tela recarrega.</summary>
     public void Invalidate()
     {
-        if (Loading) return;
+        // while it is loading, what changed would be lost (a folder's category, a CATEGORY tag): it loads again once done
+        if (Loading) { reloadWhenLoaded = true; return; }
         Loaded = false;
     }
+
+    private bool reloadWhenLoaded;
 
     public void OnTracks(JsonElement message)
     {
@@ -138,10 +537,22 @@ public sealed partial class LibraryService
         if (received > 0 && tracks.Count < total)
         {
             client?.Send(new { cmd = "get_tracks", offset = tracks.Count, limit = PageSize });
-            Changed?.Invoke();
+            // (how far it is, at most 4 times a second: every screen listening redraws its "loading")
+            if (Environment.TickCount64 - lastLoadNotice > 250)
+            {
+                lastLoadNotice = Environment.TickCount64;
+                Changed?.Invoke();
+            }
             return;
         }
 
+        if (reloadWhenLoaded)
+        {
+            reloadWhenLoaded = false;
+            RestartLoad();   // something changed while these pages came: all of it again, as it is now
+            Changed?.Invoke();
+            return;
+        }
         Build();
         Loading = false;
         Loaded = true;
@@ -183,6 +594,20 @@ public sealed partial class LibraryService
             case "release_type": track.ReleaseType = NormalizeType(text); break;
             case "media_type": track.MediaType = NormalizeType(text); break;
             case "disc_name": track.DiscName = text; break;
+            case "composer": track.Composer = text; break;
+            case "conductor": track.Conductor = text; break;
+            case "work": track.Work = text; track.WorkGuessed = false; break;
+            case "movement_name": track.MovementName = text; break;
+            case "movement": track.Movement = LeadingNumber(text); break;
+            case "franchise": track.Franchise = text; break;
+            case "st_type": track.SoundtrackType = text; break;
+            case "st_title": track.SoundtrackFor = text; break;
+            case "opus": track.Opus = text; break;
+            case "work_key": track.WorkKey = text; break;
+            case "composed": track.Composed = text; break;
+            case "orchestra": track.Orchestra = text; break;
+            case "soloists": track.Soloists = text; break;
+            case "choir": track.Choir = text; break;
         }
     }
 
@@ -247,6 +672,21 @@ public sealed partial class LibraryService
             Favorite = t.Bool("favorite"),
             Banned = t.Bool("banned"),
             Length = t.Str("length") ?? "",
+            Category = t.Str("category") is { Length: > 0 } category ? category : "modern",
+            Composer = (t.Str("composer") ?? "").Trim(),
+            Conductor = (t.Str("conductor") ?? "").Trim(),
+            Work = (t.Str("work") ?? "").Trim(),
+            MovementName = (t.Str("movement_name") ?? "").Trim(),
+            Movement = ParseNumber(t.Str("movement")),
+            Franchise = (t.Str("franchise") ?? "").Trim(),
+            SoundtrackType = (t.Str("st_type") ?? "").Trim(),
+            SoundtrackFor = (t.Str("st_title") ?? "").Trim(),
+            Opus = (t.Str("opus") ?? "").Trim(),
+            WorkKey = (t.Str("work_key") ?? "").Trim(),
+            Composed = (t.Str("composed") ?? "").Trim(),
+            Orchestra = (t.Str("orchestra") ?? "").Trim(),
+            Soloists = (t.Str("soloists") ?? "").Trim(),
+            Choir = (t.Str("choir") ?? "").Trim(),
         };
     }
 
@@ -273,7 +713,7 @@ public sealed partial class LibraryService
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
         IEnumerable<string> parts = raw.Split(new[] { ';', ',', '/', '|' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase);
+            .Select(Local.TagTools.NiceReleaseType).Distinct(StringComparer.OrdinalIgnoreCase);
         return string.Join(" / ", parts);
     }
 
@@ -282,16 +722,41 @@ public sealed partial class LibraryService
     private void Build()
     {
         sortCache.Clear();
+        genreEntries = null;
         byUrl.Clear();
         foreach (LibTrack t in tracks) byUrl[t.Url] = t;
         StringComparer comparer = StringComparer.CurrentCultureIgnoreCase;
 
+        // the category shown (a category with no songs left falls back to modern)
+        string[] order = { "modern", "classical", "soundtracks" };
+        HashSet<string> has = tracks.Select(t => t.Category).ToHashSet();
+        present = order.Where(c => c == "modern" || has.Contains(c)).ToList();
+        category = present.Contains(wanted) ? wanted : "modern";
+        string cat = category;
+        List<LibTrack> pool = tracks.Where(t => t.Category == cat).ToList();
+        if (cat == "classical") foreach (LibTrack t in pool) GuessWork(t);
+        if (cat == "soundtracks")
+        {
+            foreach (LibTrack t in pool) FillSoundtrack(t);
+            InferFranchises(pool);
+        }
+
+        // who an album belongs to, and what it is: composers and works for classical, franchises for soundtracks
+        string GroupArtist(LibTrack t) => cat switch
+        {
+            "classical" => t.Composer.Length > 0 ? t.Composer : t.ArtistKey,
+            // a franchise, else what it is for, else the album itself: never the album's artist under Franchises
+            "soundtracks" => t.Franchise.Length > 0 ? t.Franchise : t.SoundtrackFor.Length > 0 ? t.SoundtrackFor : t.Album.Trim().Length > 0 ? t.Album.Trim() : t.ArtistKey,
+            _ => t.ArtistKey,
+        };
+        bool IsWork(LibTrack t) => cat == "classical" && t.Work.Length > 0;   // every classical song has one (its tag, or read from its title)
+
         // 1) Álbuns: (artista do álbum, título). Se o MESMO título/artista aparece com tipos de lançamento diferentes
         //    (ex.: o "Album" e a "Compilation" com o mesmo nome), cada tipo vira um álbum separado.
         Dictionary<string, List<LibTrack>> byAlbum = new(StringComparer.OrdinalIgnoreCase);
-        foreach (LibTrack t in tracks)
+        foreach (LibTrack t in pool)
         {
-            string key = t.ArtistKey + "\u0001" + t.Album;
+            string key = GroupArtist(t) + "\u0001" + (IsWork(t) ? "\u0002" + t.Work : t.Album);
             if (!byAlbum.TryGetValue(key, out List<LibTrack>? list))
             {
                 list = new List<LibTrack>();
@@ -305,14 +770,19 @@ public sealed partial class LibraryService
         {
             // Mesmo título e artista com "MediaType" diferente (ex.: o LP e o EP): cada um vira um álbum
             int distinctTypes = list.Select(t => t.MediaType).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            if (distinctTypes >= 2)
+            string artistName = GroupArtist(list[0]);
+            if (IsWork(list[0]))
+            {
+                built.Add(MakeWork(key, list, comparer, artistName));
+            }
+            else if (distinctTypes >= 2)
             {
                 foreach (IGrouping<string, LibTrack> group in list.GroupBy(t => t.MediaType, StringComparer.OrdinalIgnoreCase))
-                    built.Add(MakeAlbum(key + "\u0001" + group.Key, group.ToList(), comparer));
+                    built.Add(MakeAlbum(key + "\u0001" + group.Key, group.ToList(), comparer, artistName));
             }
             else
             {
-                built.Add(MakeAlbum(key, list, comparer));
+                built.Add(MakeAlbum(key, list, comparer, artistName));
             }
         }
 
@@ -340,6 +810,38 @@ public sealed partial class LibraryService
             });
         }
 
+        // classical: composers' years and periods, their works by form; soundtracks: each album's medium, a franchise's by medium
+        foreach (AlbumInfo album in built)
+        {
+            if (cat == "classical") album.Group = album.IsWork ? FormOf(album.Title) : "";
+            else if (cat == "soundtracks") album.Group = MediumOf(album.Tracks);
+        }
+        foreach (ArtistEntry artist in byArtist.Values)
+        {
+            artist.Kind = cat switch { "classical" => "composer", "soundtracks" => "franchise", _ => "artist" };
+            if (cat == "classical" && composerYears.TryGetValue(artist.Name, out var years) && (years.Born > 0 || years.Died > 0))
+            {
+                artist.Born = years.Born;
+                artist.Period = PeriodOf(years.Born, years.Died);
+                artist.Info = (years.Born > 0 ? years.Born.ToString(CultureInfo.InvariantCulture) : "?") + "–" + (years.Died > 0 ? years.Died.ToString(CultureInfo.InvariantCulture) : "");
+            }
+            if (cat == "classical")
+                artist.Albums.Sort((a, b) =>
+                {
+                    int c = Array.IndexOf(FormOrder, a.IsWork ? a.Group : "other").CompareTo(Array.IndexOf(FormOrder, b.IsWork ? b.Group : "other"));
+                    return c != 0 ? c : comparer.Compare(a.Title, b.Title);
+                });
+            else if (cat == "soundtracks")
+                artist.Albums.Sort((a, b) =>
+                {
+                    int c = MediumRank(a.Group).CompareTo(MediumRank(b.Group));
+                    if (c != 0) return c;
+                    c = string.Compare(BlankLast(a.Year), BlankLast(b.Year), StringComparison.Ordinal);
+                    return c != 0 ? c : comparer.Compare(a.Title, b.Title);
+                });
+        }
+        BuildSecond(cat, pool, comparer);
+
         artists = byArtist.Values.OrderBy(a => a.Name, comparer).ToList();
         albums = built
             .OrderBy(a => a.Artist, comparer)
@@ -347,13 +849,131 @@ public sealed partial class LibraryService
             .ThenBy(a => a.Title, comparer)
             .ThenBy(a => a.ReleaseType, comparer)
             .ToList();
-        tracksSorted = tracks.OrderBy(t => t.DisplayTitle, comparer).ToList();
+        tracksSorted = pool.OrderBy(t => t.DisplayTitle, comparer).ToList();
     }
 
-    private static AlbumInfo MakeAlbum(string key, List<LibTrack> list, StringComparer comparer)
+    private static readonly Regex RomanStart = new(@"^(?<n>[IVX]+|\d{1,2})[.):]\s+(?<rest>.+)$", RegexOptions.Compiled);
+    private static readonly Regex WorkSplit = new(@"^(?<work>.{3,}?)(?::\s+|\s+[-–—]\s+)(?<rest>.+)$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// A classical song without a WORK tag gets its work and movement from its title: "Symphony No. 5 in C minor, Op. 67:
+    /// I. Allegro con brio" → the work, movement I "Allegro con brio". A title that is only a movement ("I. Allegro") belongs
+    /// to its album's work (the album's title without "Composer: "); a title with neither is a work of its own. Only shown:
+    /// the tags are written when you choose to (the work's options).
+    /// </summary>
+    private static void GuessWork(LibTrack t)
+    {
+        if (t.Work.Length > 0 && !t.WorkGuessed) return;
+        string title = t.DisplayTitle.Trim();
+        string work = title, movementName = "";
+        int number = 0;
+        if (RomanStart.Match(title) is { Success: true } only)
+        {
+            // "I. Allegro con brio": the album is the work
+            work = Regex.Replace(t.Album, @"^[^:]{2,40}:\s+", "").Trim();
+            if (work.Length == 0) work = title;
+            movementName = only.Groups["rest"].Value.Trim();
+            number = NumberOf(only.Groups["n"].Value);
+        }
+        else if (WorkSplit.Match(title) is { Success: true } split)
+        {
+            work = split.Groups["work"].Value.Trim().TrimEnd(',', ';');
+            string rest = split.Groups["rest"].Value.Trim();
+            // "Beethoven - Für Elise": the part before is who, not the work
+            string last = t.Composer.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+            if (new[] { t.Composer, t.Artist, t.AlbumArtist, last }.Any(n => n.Length > 0 && string.Equals(n, work, StringComparison.OrdinalIgnoreCase)))
+            {
+                work = rest;
+                rest = "";
+            }
+            if (RomanStart.Match(rest) is { Success: true } numbered)
+            {
+                number = NumberOf(numbered.Groups["n"].Value);
+                rest = numbered.Groups["rest"].Value.Trim();
+            }
+            movementName = rest;
+        }
+        t.Work = work;
+        t.WorkGuessed = true;
+        if (t.MovementName.Length == 0) t.MovementName = movementName;
+        if (t.Movement == 0) t.Movement = number;
+    }
+
+    private static int NumberOf(string text)
+    {
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) return n;
+        Dictionary<char, int> values = new() { ['I'] = 1, ['V'] = 5, ['X'] = 10, ['L'] = 50, ['C'] = 100 };
+        int total = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            int v = values.GetValueOrDefault(text[i]);
+            int next = i + 1 < text.Length ? values.GetValueOrDefault(text[i + 1]) : 0;
+            total += v < next ? -v : v;
+        }
+        return total;
+    }
+
+    /// <summary>The works and movements read from the titles of these songs, to write them into the tags (WORK, MOVEMENTNAME, MOVEMENT).</summary>
+    public static Dictionary<string, Dictionary<string, string>> GuessedWorkTags(IEnumerable<LibTrack> songs)
+    {
+        Dictionary<string, Dictionary<string, string>> result = new(StringComparer.OrdinalIgnoreCase);
+        foreach (LibTrack t in songs.Where(t => t.WorkGuessed))
+        {
+            Dictionary<string, string> tags = new() { ["work"] = t.Work };
+            if (t.MovementName.Length > 0) tags["movement_name"] = t.MovementName;
+            if (t.Movement > 0) tags["movement"] = t.Movement.ToString(CultureInfo.InvariantCulture);
+            result[t.Url] = tags;
+        }
+        return result;
+    }
+
+    private static int MediumRank(string medium) => medium switch { "games" => 0, "movies" => 1, "shows" => 2, _ => 3 };
+
+    /// <summary>
+    /// The second grouping of a category: classical performers (conductor, else the album artist) with their albums, and
+    /// the albums themselves (not works); soundtrack composers with their albums.
+    /// </summary>
+    private void BuildSecond(string cat, List<LibTrack> pool, StringComparer comparer)
+    {
+        secondArtists = new();
+        secondAlbums = new();
+        if (cat == "modern") return;
+        Dictionary<string, List<LibTrack>> byAlbum = new(StringComparer.OrdinalIgnoreCase);
+        foreach (LibTrack t in pool)
+        {
+            string key = t.ArtistKey + "\u0001" + t.Album;
+            if (!byAlbum.TryGetValue(key, out List<LibTrack>? list)) byAlbum[key] = list = new();
+            list.Add(t);
+        }
+        List<AlbumInfo> realAlbums = byAlbum.Select(kv => MakeAlbum("2\u0001" + kv.Key, kv.Value, comparer)).ToList();
+        foreach (AlbumInfo album in realAlbums) if (cat == "soundtracks") album.Group = MediumOf(album.Tracks);
+        string Who(LibTrack t) => cat == "classical"
+            ? (t.Conductor.Length > 0 ? t.Conductor : t.ArtistKey)
+            : (t.Composer.Length > 0 ? t.Composer : t.ArtistKey);
+        Dictionary<string, ArtistEntry> people = new(StringComparer.OrdinalIgnoreCase);
+        foreach (AlbumInfo album in realAlbums)
+        {
+            foreach (string name in album.Tracks.Select(Who).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!people.TryGetValue(name, out ArtistEntry? person)) people[name] = person = new ArtistEntry { Name = name, Kind = cat == "classical" ? "performer" : "st_composer" };
+                person.Albums.Add(album);
+                person.TrackCount += album.Tracks.Count(t => string.Equals(Who(t), name, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        foreach (ArtistEntry person in people.Values)
+            person.Albums.Sort((a, b) =>
+            {
+                int c = string.Compare(BlankLast(a.Year), BlankLast(b.Year), StringComparison.Ordinal);
+                return c != 0 ? c : comparer.Compare(a.Title, b.Title);
+            });
+        secondArtists = people.Values.OrderBy(p => p.Name, comparer).ToList();
+        secondAlbums = realAlbums.OrderBy(a => a.Artist, comparer).ThenBy(a => BlankLast(a.Year), StringComparer.Ordinal).ThenBy(a => a.Title, comparer).ToList();
+    }
+
+    private static AlbumInfo MakeAlbum(string key, List<LibTrack> list, StringComparer comparer, string? artistName = null)
     {
         LibTrack first = list[0];
-        AlbumInfo album = new() { Key = key, Title = first.Album, Artist = first.ArtistKey };
+        AlbumInfo album = new() { Key = key, Title = first.Album, Artist = artistName ?? first.ArtistKey };
 
         album.Tracks.AddRange(list);
         album.Tracks.Sort((a, b) =>
@@ -370,8 +990,9 @@ public sealed partial class LibraryService
             .GroupBy(x => x, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? "";
 
         // Discos: quantos existem e como se chamam
-        int maxDisc = list.Max(t => Math.Max(t.DiscNo, t.DiscTotal));
-        album.DiscCount = Math.Max(1, maxDisc);
+        // (only the discs that are here: a "disc 1 of 2" with disc 2 missing is one disc, shown without a "Disc 1" heading)
+        int present = list.Select(t => Math.Max(1, t.DiscNo)).Distinct().Count();
+        album.DiscCount = present > 1 ? Math.Max(present, list.Max(t => t.DiscNo)) : 1;
         foreach (LibTrack t in list)
         {
             if (t.DiscName.Length > 0 && !album.DiscNames.ContainsKey(t.DiscNo)) album.DiscNames[t.DiscNo] = t.DiscName;
@@ -387,5 +1008,54 @@ public sealed partial class LibraryService
             t.CoverUrl = album.DiscCount > 1 ? discCover[t.DiscNo] : cover;
         }
         return album;
+    }
+
+    /// <summary>
+    /// A classical work: every recording of it in the library, each recording a section (in place of a disc) named by
+    /// who plays it (conductor or performers · album · year), the movements in order inside it.
+    /// </summary>
+    private static AlbumInfo MakeWork(string key, List<LibTrack> list, StringComparer comparer, string composer)
+    {
+        LibTrack first = list[0];
+        AlbumInfo work = new() { Key = key, Title = first.Work, Artist = composer, IsWork = true, Sections = new(StringComparer.OrdinalIgnoreCase) };
+        var recordings = list.GroupBy(t => (t.Album + "\u0001" + t.AlbumArtist + "\u0001" + t.Conductor).ToLowerInvariant())
+            .Select(g => g.ToList())
+            .OrderBy(g => BlankLast(g.Select(t => t.Year).Where(y => y.Length > 0).DefaultIfEmpty("").Min() ?? ""), StringComparer.Ordinal)
+            .ThenBy(g => g[0].Album, comparer)
+            .ToList();
+        int section = 0;
+        foreach (List<LibTrack> recording in recordings)
+        {
+            section++;
+            LibTrack r = recording[0];
+            string who = r.Conductor.Length > 0 ? r.Conductor + (r.AlbumArtist.Length > 0 && r.AlbumArtist != r.Conductor ? " · " + r.AlbumArtist : "")
+                       : r.AlbumArtist.Length > 0 ? r.AlbumArtist : r.Artist;
+            string year = recording.Select(t => t.Year).Where(y => y.Length > 0).DefaultIfEmpty("").Min() ?? "";
+            work.DiscNames[section] = string.Join(" · ", new[] { who, r.Album, year }.Where(x => x.Length > 0));
+            foreach (LibTrack t in recording) work.Sections[t.Url] = section;
+        }
+        work.Tracks.AddRange(list);
+        work.Tracks.Sort((a, b) =>
+        {
+            int c = work.SectionOf(a).CompareTo(work.SectionOf(b));
+            if (c != 0) return c;
+            c = (a.Movement > 0 && b.Movement > 0 ? a.Movement.CompareTo(b.Movement) : 0);
+            if (c != 0) return c;
+            c = a.DiscNo.CompareTo(b.DiscNo);
+            if (c != 0) return c;
+            c = a.TrackNo.CompareTo(b.TrackNo);
+            return c != 0 ? c : comparer.Compare(a.DisplayTitle, b.DisplayTitle);
+        });
+        work.Year = list.Select(t => t.Year).Where(y => y.Length > 0).OrderBy(y => y, StringComparer.Ordinal).FirstOrDefault() ?? "";
+        work.DiscCount = Math.Max(1, section);
+        // each recording shows its own album's cover
+        Dictionary<int, string> sectionCover = new();
+        foreach (LibTrack t in work.Tracks)
+        {
+            int s = work.SectionOf(t);
+            if (!sectionCover.ContainsKey(s)) sectionCover[s] = t.Url;
+            t.CoverUrl = sectionCover[s];
+        }
+        return work;
     }
 }

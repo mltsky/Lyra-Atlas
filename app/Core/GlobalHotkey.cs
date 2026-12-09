@@ -12,7 +12,10 @@ public sealed class GlobalHotkey : IDisposable
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     private const int WmHotkey = 0x0312;
-    private const int HotkeyId = 0x4D49;
+    private readonly int HotkeyId;
+
+    /// <summary>(each shortcut its own id: two on the same window would take each other's place)</summary>
+    public GlobalHotkey(int id = 0x4D49) => HotkeyId = id;
     private const uint ModAlt = 0x1, ModControl = 0x2, ModShift = 0x4, ModWin = 0x8, ModNoRepeat = 0x4000;
 
     private HwndSource? source;

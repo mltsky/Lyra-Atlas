@@ -22,6 +22,12 @@ public sealed class SpectrumView : FrameworkElement
     public Color Accent { get; set; } = Colors.DodgerBlue;
     public Color Secondary { get; set; } = Colors.White;
     public double BarOpacity { get; set; } = 0.55;
+    /// <summary>How tall the bars get for the same sound (1: as it is).</summary>
+    public double Gain { get; set; } = 1;
+    /// <summary>How slowly the bars come down (0.7: at once, 0.97: slowly).</summary>
+    public double Fall { get; set; } = 0.88;
+    /// <summary>A small mark at each bar's recent top (bars and mirror), coming down slowly.</summary>
+    public bool ShowPeaks { get; set; }
 
     public SpectrumView(AudioSpectrum source)
     {
@@ -59,8 +65,9 @@ public sealed class SpectrumView : FrameworkElement
         // Sobe rápido, desce devagar (e o "pico" desce ainda mais devagar)
         for (int i = 0; i < count; i++)
         {
-            float target = raw[i];
-            shown[i] = target > shown[i] ? shown[i] + (target - shown[i]) * 0.6f : shown[i] * 0.88f;
+            float target = (float)Math.Min(1, raw[i] * Gain);
+            float fall = (float)Math.Clamp(Fall, 0.5, 0.99);
+            shown[i] = target > shown[i] ? shown[i] + (target - shown[i]) * 0.6f : shown[i] * fall;
             peaks[i] = shown[i] > peaks[i] ? shown[i] : Math.Max(0, peaks[i] - 0.012f);
         }
         InvalidateVisual();
@@ -110,6 +117,12 @@ public sealed class SpectrumView : FrameworkElement
                     double bh = Math.Max(2, shown[i] * h * 0.5);
                     double x = i * slot + (slot - bar) / 2;
                     dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h / 2 - bh, bar, bh * 2), bar / 2, bar / 2);
+                    if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
+                    {
+                        double ph = peaks[i] * h * 0.5;
+                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 - ph - 2, bar, 2));
+                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 + ph, bar, 2));
+                    }
                 }
                 return;
 
@@ -139,6 +152,8 @@ public sealed class SpectrumView : FrameworkElement
                     double bh = Math.Max(2, shown[i] * h);
                     double x = i * slot + (slot - bar) / 2;
                     dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h - bh, bar, bh), bar / 2, bar / 2);
+                    if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
+                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h - peaks[i] * h - 3, bar, 2.5));
                 }
                 return;
         }

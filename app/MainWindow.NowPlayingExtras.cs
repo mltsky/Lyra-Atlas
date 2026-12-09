@@ -256,7 +256,9 @@ public partial class MainWindow
         List<ArtistService.PictureCandidate> found;
         try
         {
-            found = await artists.GetGalleryAsync(artist, BioLanguage(), config.AudioDbKey);
+            // its other form too (romanized or translated: "宇多田ヒカル" and "Hikaru Utada"), and the pictures kept for the background
+            string? other = romanizer.Current(artist) ?? romanizer.TryGet(artist);
+            found = await artists.GetGalleryAsync(artist, BioLanguage(), config.AudioDbKey, other != null ? new[] { other } : null);
         }
         catch (Exception ex)
         {

@@ -21,6 +21,16 @@ public sealed class MiniNowPlayingPage : MiniPage
     private readonly Border coverBox = new() { Width = 210, Height = 210, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
     private readonly CrossfadeImage cover = new() { Stretch = Stretch.UniformToFill };
 
+    // a video playing in the background takes the place of the cover (the picture is the player's own, lent here)
+    private readonly Border videoBox = new() { Background = Brushes.Black, Visibility = Visibility.Collapsed };
+
+    /// <summary>The background video's picture in place of the cover (null: the cover again).</summary>
+    public void SetVideo(FrameworkElement? picture)
+    {
+        videoBox.Child = picture;
+        videoBox.Visibility = picture == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private readonly TextBlock titleText = new() { FontSize = 22, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock artistText = new() { FontSize = 15, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0), Cursor = Cursors.Hand };
     private readonly TranslateTransform titleShift = new();
@@ -77,11 +87,29 @@ public sealed class MiniNowPlayingPage : MiniPage
         ApplyRowLayout();
 
         // ---- capa / letra
-        coverBox.Child = cover;
+        Grid coverLayers = new();
+        coverLayers.Children.Add(cover);
+        coverLayers.Children.Add(videoBox);
+        coverBox.Child = coverLayers;
         coverBox.SizeChanged += (_, _) => CellHelper.RoundClip(coverBox, 16);
         coverBox.MouseLeftButtonUp += (_, _) => ToggleLyrics();
+        coverBox.MouseRightButtonUp += (_, e) => { OpenOptions(); e.Handled = true; };
         lyricsHost.Children.Add(lyricsScrim);
         lyricsHost.Children.Add(lyricsView);
+        // a click on the lyrics: the other kind (over the cover ⇄ in its place); a right click: no lyrics (the cover)
+        lyricsHost.Background = Brushes.Transparent;
+        lyricsHost.Cursor = System.Windows.Input.Cursors.Hand;
+        lyricsHost.MouseLeftButtonUp += (_, e) =>
+        {
+            // (the next of the lyrics' places, as a click on the cover: the lyrics cover it, so the click lands here)
+            ToggleLyrics();
+            e.Handled = true;
+        };
+        lyricsHost.MouseRightButtonUp += (_, e) =>
+        {
+            ToggleLyrics();
+            e.Handled = true;
+        };
         lyricsHost.SizeChanged += (_, _) => CellHelper.RoundClip(lyricsHost, Host.Config.MiniLyricsOverlay ? 16 : 0);
         Grid area = new() { Height = 214, Margin = new Thickness(0, 2, 0, 12) };
         area.Children.Add(coverBox);
@@ -306,6 +334,7 @@ public sealed class MiniNowPlayingPage : MiniPage
                 Refresh();
                 return true;
             case InputAction.RateTrack: OpenRating(); return true;
+            case InputAction.Options: OpenOptions(); return true;
 
             case InputAction.LyricsScrollUp:
             case InputAction.LyricsScrollDown:
@@ -324,6 +353,32 @@ public sealed class MiniNowPlayingPage : MiniPage
                 break;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The song playing's options (Select / O, or a right click on the cover): the equalizer, its music video, rate it.
+    /// </summary>
+    private void OpenOptions()
+    {
+        if (Host.CurrentTrack is not TrackInfo t) return;
+        List<PopupItem> items = new()
+        {
+            new PopupItem
+            {
+                Label = Host.Loc["eq.title"], IsGroup = true,
+                Value = () => Host.Loc[Host.Config.EqEnabled ? "value.on" : "value.off"] + "  ›",
+                Activate = () => Dispatcher.BeginInvoke(new Action(() => Shell.ShowPopup(Host.Loc["eq.title"], Host.EqualizerItems()))),
+            },
+        };
+        PluginContext song = new()
+        {
+            Place = "nowplaying", Title = t.Title, Artist = t.Artist, AlbumArtist = t.AlbumArtist, Album = t.Album,
+            Year = t.Year, Genre = t.Genre, Path = t.Url, Seconds = Host.DurationMs / 1000,
+        };
+        if (Host.MusicVideoItem(song) is PopupItem watch) items.Add(watch);
+        items.AddRange(Host.PluginItems(song));   // (a plugin's "watch the music video" plays in the mini player too)
+        items.Add(new PopupItem { Label = Host.Loc["rate.title"], IsGroup = true, Value = () => "›", Activate = () => Dispatcher.BeginInvoke(new Action(OpenRating)) });
+        Shell.ShowPopup(t.Title, items);
     }
 
     private void OpenRating()
@@ -371,9 +426,19 @@ public sealed class MiniNowPlayingPage : MiniPage
 
     // ================================================================ letra no lugar da capa
 
+    /// <summary>
+    /// A click on the cover (or on the lyrics) cycles the lyrics' three places: the lines under the volume (the cover
+    /// shown) → the lyrics in the cover's place → the lyrics over the cover → under the volume again.
+    /// </summary>
     private void ToggleLyrics()
     {
-        Host.Config.MiniLyrics = !Host.Config.MiniLyrics;
+        AppConfig c = Host.Config;
+        int now = c.MiniLyrics ? (c.MiniLyricsOverlay ? 2 : 1) : 0;
+        int next = (now + 1) % 3;
+        c.MiniLyricsSnippet = true;   // (the lines under the volume: their place when the lyrics aren't open)
+        c.MiniLyrics = next >= 1;
+        c.MiniLyricsOverlay = next == 2;
+        c.Save();
         ApplyLyricsMode(animate: true);
         Refresh();
     }
@@ -526,7 +591,7 @@ public sealed class MiniNowPlayingPage : MiniPage
             dotShift.BeginAnimation(TranslateTransform.XProperty, null);
             dotShift.X = now;
             progressDot.Visibility = Host.Config.MiniProgressDot ? Visibility.Visible : Visibility.Collapsed;
-            if (Host.Player.IsPlaying && duration > 0 && Shell.Ms(1) > 0)
+            if (Host.IsPlaying && duration > 0 && Shell.Ms(1) > 0)
             {
                 double ahead = width * Math.Clamp((position + 250) / duration, 0, 1);
                 progressFill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(now, ahead, TimeSpan.FromMilliseconds(250)));
@@ -538,7 +603,7 @@ public sealed class MiniNowPlayingPage : MiniPage
         // ---- botões
         PlayerState player = Host.Player;
         Color on = style.Accent, off = style.Dim, normal = style.Text;
-        buttons[1].Icon.SetKind(player.IsPlaying ? "pause" : "play");
+        buttons[1].Icon.SetKind(Host.IsPlaying ? "pause" : "play");
         foreach (int i in new[] { 0, 1, 2 }) buttons[i].Icon.Foreground = new SolidColorBrush(normal);
         buttons[3].Icon.Foreground = new SolidColorBrush(player.Shuffle ? on : off);
         buttons[4].Icon.SetKind(player.Repeat == "one" ? "repeat_one" : "repeat");
@@ -579,7 +644,12 @@ public sealed class MiniNowPlayingPage : MiniPage
                 if (index + 1 < doc.Lines.Count) next1 = doc.Lines[index + 1].Text;
             }
         }
-        string signature = now1 + "\n" + next1;
+        // (romanized lyrics: the line's romanization under it, or only the romanization)
+        string? nowRoman = LyricsRoman.Under(now1);
+        now1 = LyricsRoman.Shown(now1);
+        next1 = LyricsRoman.Shown(next1);
+        if (nowRoman != null) now1 += "\n" + nowRoman;
+        string signature = now1 + "\n" + next1 + "|" + LyricsRoman.Version;
         if (signature != lyricSignature)
         {
             lyricSignature = signature;
@@ -587,7 +657,7 @@ public sealed class MiniNowPlayingPage : MiniPage
             lyricNext.Text = next1;
             MiniMotion.Fade(lyricNow, 1, Shell.Ms(240), from: 0.1);
         }
-        snippet.Visibility = Host.Config.MiniLyrics || signature.Trim().Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        snippet.Visibility = !Host.Config.MiniLyricsSnippet || Host.Config.MiniLyrics || signature.Trim().Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         // ---- volume: aparece um instante quando muda
         double volume = Host.Player.Mute ? 0 : Host.Player.Volume;
@@ -624,7 +694,34 @@ public sealed class MiniNowPlayingPage : MiniPage
 /// </summary>
 internal sealed class MiniLyricsView : Grid
 {
-    private const double LineSize = 15;
+    private double lineSize = 15;
+
+    /// <summary>Every mini lyrics view's size, as a share of its usual one (Settings › Mini player › Lyrics size).</summary>
+    public static double Scale { get; set; } = 1.0;
+    private double builtScale = 1.0;
+
+    /// <summary>The lines' size (15 on Now Playing; larger on the Lyrics page).</summary>
+    public double LineSize
+    {
+        get => lineSize;
+        set
+        {
+            if (Math.Abs(lineSize - value) < 0.1) return;
+            lineSize = value;
+            foreach (TextBlock line in lines) line.FontSize = value * Scale;
+            measuredWidth = -1;
+            shownIndex = int.MinValue;
+        }
+    }
+
+    /// <summary>The line sung in this color (the Lyrics page: the accent); null: the theme's text color.</summary>
+    public Brush? Highlight { get; set; }
+
+    /// <summary>How strong the other lines are (1: as drawn; less: fainter, the line sung stands out more).</summary>
+    public double DimScale { get; set; } = 1;
+
+    /// <summary>An effect on the line sung (a glow); null: none.</summary>
+    public System.Windows.Media.Effects.Effect? HighlightEffect { get; set; }
     private static readonly Brush LightDim = MakeLightDim();
 
     private static Brush MakeLightDim()
@@ -718,6 +815,20 @@ internal sealed class MiniLyricsView : Grid
         foreach (TextBlock line in lines) line.BeginAnimation(UIElement.OpacityProperty, null);
     }
 
+    private bool threeLines;
+
+    /// <summary>Only the line before, the one sung and the next (the others hidden; the list still slides to each line).</summary>
+    public bool ThreeLines
+    {
+        get => threeLines;
+        set
+        {
+            if (threeLines == value) return;
+            threeLines = value;
+            shownIndex = int.MinValue;
+        }
+    }
+
     /// <summary>Mostra só a linha atual (as outras ficam escondidas).</summary>
     public bool SingleLine
     {
@@ -735,9 +846,14 @@ internal sealed class MiniLyricsView : Grid
         IsHitTestVisible = false;
         ClipToBounds = true;
         list.RenderTransform = shift;
-        Children.Add(list);
+        // the list on a Canvas, as wide as the view and as tall as its lines: laid out straight in the view, a list taller
+        // than the view was cut at the view's height before it moved, so the lines further down came up blank
+        Canvas board = new();
+        board.Children.Add(list);
+        Children.Add(board);
         SizeChanged += (_, _) =>
         {
+            list.Width = Math.Max(0, ActualWidth);
             measuredWidth = -1;
             shownIndex = int.MinValue;   // refaz a posição com o novo tamanho
         };
@@ -749,6 +865,15 @@ internal sealed class MiniLyricsView : Grid
         foreach (TextBlock line in lines) line.FontFamily = theme.Font;
         shownIndex = int.MinValue;   // refaz as cores
     }
+
+    /// <summary>Romanizes a lyrics line (null: off, or not known yet); set by the app from its setting.</summary>
+    public static Func<string, string?>? Romanize { get; set; }
+    /// <summary>Goes up when romanizations arrive (or the setting changes): the lines are made again.</summary>
+    public static int RomanVersion { get => LyricsRoman.Version; set => LyricsRoman.Version = value; }
+    private bool instantPaint;
+    private int jumpTo = int.MinValue;
+    private DateTime jumpSeen;
+    private int shownRomanVersion;
 
     private void Rebuild(LyricsDoc? doc, Localizer loc)
     {
@@ -762,11 +887,25 @@ internal sealed class MiniLyricsView : Grid
             TextBlock line = new()
             {
                 Text = text.Trim().Length == 0 ? "♪" : text,
-                FontSize = LineSize,
+                FontSize = lineSize * Scale,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(12, 5, 12, 5),
             };
+            // lyrics in another script: their romanization, small, under each line — or only the romanization (Settings ›
+            // Lyrics › Romanized lyrics)
+            if (!noLyrics && text.Trim().Length > 0)
+            {
+                string main = LyricsRoman.Shown(text);
+                if (LyricsRoman.Under(text) is { Length: > 0 } roman)
+                {
+                    line.Inlines.Clear();
+                    line.Inlines.Add(new System.Windows.Documents.Run(main));
+                    line.Inlines.Add(new System.Windows.Documents.LineBreak());
+                    line.Inlines.Add(new System.Windows.Documents.Run(roman) { FontSize = Math.Max(9, lineSize * Scale * LyricsRoman.Scale), FontStyle = FontStyles.Italic });
+                }
+                else line.Text = main;
+            }
             if (style != null) line.FontFamily = style.Font;
             lines.Add(line);
             list.Children.Add(line);
@@ -795,29 +934,70 @@ internal sealed class MiniLyricsView : Grid
     public void Update(LyricsDoc? doc, double positionMs, double durationMs, Localizer loc, bool animate)
     {
         if (ActualWidth < 40 || ActualHeight < 40) return;   // escondida ou ainda sem tamanho
+        if (Math.Abs(builtScale - Scale) > 0.001)
+        {
+            // the size changed: the lines made again at the new size
+            builtScale = Scale;
+            shownDoc = null;
+        }
 
         int center;
         if (doc == null || doc.Lines.Count == 0) center = 0;
         else if (doc.IsSynced) center = doc.IndexAt(positionMs);
         else center = durationMs > 0 ? Math.Clamp((int)(positionMs / durationMs * doc.Lines.Count), 0, doc.Lines.Count - 1) : 0;
 
-        bool docChanged = !ReferenceEquals(doc, shownDoc) || lines.Count == 0;
+        // (only new romanizations for the same lyrics: redrawn in place, without fading the lines in again; it flashed)
+        bool romanOnly = ReferenceEquals(doc, shownDoc) && lines.Count > 0 && shownRomanVersion != RomanVersion;
+        bool docChanged = !ReferenceEquals(doc, shownDoc) || lines.Count == 0 || shownRomanVersion != RomanVersion;
+        shownRomanVersion = RomanVersion;
         if (docChanged)
         {
             shownDoc = doc;
             Rebuild(doc, loc);
             shownIndex = int.MinValue;
         }
-        if (center == shownIndex) return;
+        instantPaint = romanOnly;
+        if (center == shownIndex)
+        {
+            jumpTo = int.MinValue;
+            return;
+        }
+        // a big jump (a click on the seek bar) waits until the new place holds for a moment: right after a seek the
+        // player still reports the old time once or twice, and the lyrics went there, back, and there again
+        if (shownIndex != int.MinValue && !docChanged && Math.Abs(center - shownIndex) > 2)
+        {
+            if (jumpTo != center)
+            {
+                jumpTo = center;
+                jumpSeen = DateTime.UtcNow;
+                return;
+            }
+            if (DateTime.UtcNow - jumpSeen < TimeSpan.FromMilliseconds(220)) return;
+        }
+        jumpTo = int.MinValue;
 
         bool first = shownIndex == int.MinValue;
         shownIndex = center;
-        Measure();
+        // first the new look (the line sung in semibold can wrap onto another line), then where the lines really are:
+        // measuring before painting left the positions of the old look, and the list jumped or stopped off-center
         Paint(center);
+        int focus = Math.Clamp(center, 0, lines.Count - 1);
+        double focusMiddle;
+        try
+        {
+            list.UpdateLayout();
+            TextBlock line = lines[focus];
+            focusMiddle = line.TranslatePoint(new Point(0, 0), list).Y + line.ActualHeight / 2;
+        }
+        catch
+        {
+            measuredWidth = -1;
+            Measure();
+            focusMiddle = tops[focus] + heights[focus] / 2;
+        }
 
         // centraliza a linha atual (antes da primeira linha, a primeira fica no centro)
-        int focus = Math.Clamp(center, 0, lines.Count - 1);
-        double target = ActualHeight / 2 - (tops[focus] + heights[focus] / 2);
+        double target = ActualHeight / 2 - focusMiddle;
         double from = shift.Y;
         shift.BeginAnimation(TranslateTransform.YProperty, null);
         shift.Y = from;
@@ -840,14 +1020,16 @@ internal sealed class MiniLyricsView : Grid
         for (int i = 0; i < lines.Count; i++)
         {
             int distance = Math.Abs(i - center);
-            double opacity = noLyrics ? 0.8 : distance == 0 ? 1.0 : singleLine ? 0.0 : distance == 1 ? 0.62 : distance == 2 ? 0.42 : 0.24;
+            double opacity = noLyrics ? 0.8 : distance == 0 ? 1.0 : singleLine ? 0.0 : distance == 1 ? 0.62 : threeLines ? 0.0 : distance == 2 ? 0.42 : 0.24;
+            if (distance > 0 && !noLyrics) opacity *= DimScale;
             TextBlock line = lines[i];
+            line.Effect = distance == 0 && !noLyrics ? HighlightEffect : null;
             line.FontWeight = distance == 0 && !noLyrics ? FontWeights.SemiBold : FontWeights.Normal;
             line.FontStyle = italic ? FontStyles.Italic : FontStyles.Normal;
             if (onScrim) line.Foreground = distance == 0 ? Brushes.White : LightDim;
-            else if (style != null) line.Foreground = distance == 0 ? style.TextBrush : style.SecondaryBrush;
+            else if (style != null) line.Foreground = distance == 0 ? (noLyrics ? style.SecondaryBrush : Highlight ?? style.TextBrush) : style.SecondaryBrush;
 
-            if (distance <= 3) MiniMotion.Fade(line, opacity, 240, from: line.Opacity);
+            if (distance <= 3 && !instantPaint) MiniMotion.Fade(line, opacity, 240, from: line.Opacity);
             else
             {
                 line.BeginAnimation(UIElement.OpacityProperty, null);

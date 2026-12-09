@@ -145,6 +145,9 @@ public sealed class ArtistService
     }
 
     /// <summary>Devolve null se não achou nada (ou sem internet). Chamadas repetidas reaproveitam o mesmo resultado.</summary>
+    /// <summary>How many artists' pictures are kept in memory (for the trace).</summary>
+    public int CachedCount { get { lock (tasks) return tasks.Count; } }
+
     public Task<ArtistData?> GetAsync(string artist, string language, string apiKey)
     {
         string name = artist.Trim();
@@ -162,7 +165,7 @@ public sealed class ArtistService
             order.Enqueue(key);
 
             // Mantém só os últimos artistas em memória (as imagens decodificadas ocupam espaço).
-            while (order.Count > 8)
+            while (order.Count > 2)   // (the one playing and the one before: each holds its photo and up to 5 wide pictures)
             {
                 string old = order.Dequeue();
                 tasks.Remove(old);
@@ -262,7 +265,60 @@ public sealed class ArtistService
 
     // ================================================================ foto leve (listas) e foto do MusicBee
 
+    /// <summary>The list photos' width: the desktop's left panel shows them at 38 px, the TV's artist tiles at up to ~200
+    /// (decoded at 300 px, the hundreds kept held ~100 MB, and about twice that once drawn).</summary>
+    private const int ThumbWidth = 220;
+
+    /// <summary>The list photos kept in memory let go (memory over its limit): they come back from disk when shown.</summary>
+    public void TrimThumbs()
+    {
+        lock (thumbTasks) thumbTasks.Clear();
+    }
+
+    /// <summary>Every artist's pictures let go (nothing on screen): loaded again from disk when next shown.</summary>
+    public void TrimAll()
+    {
+        lock (tasks) { tasks.Clear(); order.Clear(); }
+    }
+
+
     /// <summary>A foto do disco na ordem: escolhida pelo usuário, baixada, do MusicBee.</summary>
+    /// <summary>
+    /// A picture from the artist's folder at the width it's shown at, through a small JPEG copy made the first time (in the
+    /// folder's "small" folder). The photos and fan art saved are PNGs of 700–1280 px and ~1–2 MB under a .jpg name: each
+    /// was read and decoded whole every time a list or the backdrop showed it. The copy is made again when the picture is
+    /// newer; a missing picture is never read from its copy.
+    /// </summary>
+    private static readonly SemaphoreSlim fullDecodes = new(3);
+
+    private static BitmapSource? ReadSized(string path, int width)
+    {
+        string small = Path.Combine(Path.GetDirectoryName(path)!, "small", Path.GetFileNameWithoutExtension(path) + "-" + width + ".jpg");
+        try
+        {
+            if (File.Exists(small) && File.GetLastWriteTimeUtc(small) >= File.GetLastWriteTimeUtc(path))
+                return ImageTools.DecodeUntrusted(File.ReadAllBytes(small), width);
+        }
+        catch { /* made again below */ }
+        // (a PNG is decoded whole before it's made smaller — 4 MB for a 1000 px photo: a list asking for 100 at once
+        // made the app hold ~500 MB outside .NET for good. Three at a time.)
+        BitmapSource? image;
+        fullDecodes.Wait();
+        try { image = ImageGuard.ReadFile(path, bytes => ImageTools.DecodeUntrusted(bytes, width), trace: true); }
+        finally { fullDecodes.Release(); }
+        if (image == null) return null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(small)!);
+            System.Windows.Media.Imaging.JpegBitmapEncoder jpeg = new() { QualityLevel = 88 };
+            jpeg.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using FileStream output = File.Create(small);
+            jpeg.Save(output);
+        }
+        catch { /* no copy: the picture itself next time */ }
+        return image;
+    }
+
     private static BitmapSource? ReadThumbFromDisk(string folder, int width)
     {
         foreach (string file in new[] { "custom.jpg", "thumb.jpg", "musicbee.jpg" })
@@ -271,7 +327,7 @@ public sealed class ArtistService
             if (!File.Exists(path)) continue;
             try
             {
-                System.Windows.Media.Imaging.BitmapImage? image = ImageGuard.ReadFile(path, bytes => ImageTools.DecodeUntrusted(bytes, width), trace: true);
+                BitmapSource? image = ReadSized(path, width);
                 if (image != null) return image;
             }
             catch
@@ -311,7 +367,7 @@ public sealed class ArtistService
                     thumbRetryAt[name] = Environment.TickCount64 + 60_000;
                 }
             }, TaskScheduler.Default);
-            if (thumbTasks.Count > 800) thumbTasks.Clear();   // limite simples de memória
+            if (thumbTasks.Count > 250) thumbTasks.Clear();   // limite simples de memória (as fotos voltam do disco)
             return task;
         }
     }
@@ -321,7 +377,7 @@ public sealed class ArtistService
         try
         {
             string folder = FolderFor(name);
-            BitmapSource? onDisk = ReadThumbFromDisk(folder, 300);
+            BitmapSource? onDisk = ReadThumbFromDisk(folder, ThumbWidth);
             if (onDisk != null) return onDisk;
 
             await thumbGate.WaitAsync().ConfigureAwait(false);
@@ -342,7 +398,7 @@ public sealed class ArtistService
                 if (!knownMissing) await FetchThumbOnlyAsync(name, lang, apiKey, folder, infoPath).ConfigureAwait(false);
 
                 await EnsureMusicBeeThumbAsync(name, folder).ConfigureAwait(false);
-                return ReadThumbFromDisk(folder, 300);
+                return ReadThumbFromDisk(folder, ThumbWidth);
             }
             finally
             {
@@ -449,7 +505,7 @@ public sealed class ArtistService
 
     public sealed record PictureCandidate(string Label, byte[] Bytes);
 
-    private static string FolderFor(string name) => Path.Combine(CacheRoot, Sha1(name.Trim().ToLowerInvariant()));
+    internal static string FolderFor(string name) => Path.Combine(CacheRoot, Sha1(name.Trim().ToLowerInvariant()));
 
     /// <summary>Guarda a foto escolhida (fica em %AppData%\HtpcPlayer\Artists\...\custom.jpg e passa a valer no lugar da baixada).</summary>
     /// <summary>
@@ -538,25 +594,54 @@ public sealed class ArtistService
         Path.Combine(AppConfig.DataDir, "Gallery", Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(artist.Trim().ToLowerInvariant()))));
 
     /// <summary>
-    /// A galeria do artista: na primeira vez busca online e GUARDA as imagens; nas próximas abre só o que foi guardado
-    /// (sem consultar a internet de novo).
+    /// The artist's gallery: first the pictures already kept for this artist (the ones the rotating background shows, the
+    /// chosen photo and background), then what the sites have for the name and for its other forms (romanized or translated),
+    /// once each picture. The online part is kept for a week (it used to be kept forever, so a search that failed once left
+    /// the gallery poorer than the background).
     /// </summary>
-    public async Task<List<PictureCandidate>> GetGalleryAsync(string artist, string language, string apiKey)
+    /// <summary>The artist the biography is about: the main one ("A feat. B", "A (ft. B)", "A featuring B", "A with B" → A).
+    /// Names that are one act ("Simon & Garfunkel", "Earth, Wind & Fire") stay whole.</summary>
+    public static string BioName(string artist)
     {
+        string s = System.Text.RegularExpressions.Regex.Replace(artist, @"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\)\]]", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        s = System.Text.RegularExpressions.Regex.Split(s, @"\s+(?:feat\.?|ft\.?|featuring|with)\s+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)[0];
+        return s.Trim().Length >= 1 ? s.Trim() : artist;
+    }
+
+    public async Task<List<PictureCandidate>> GetGalleryAsync(string artist, string language, string apiKey, IEnumerable<string>? alsoAs = null, bool refresh = false)
+    {
+        List<string> names = new() { artist.Trim() };
+        foreach (string other in alsoAs ?? Enumerable.Empty<string>())
+            if (!string.IsNullOrWhiteSpace(other) && !names.Contains(other.Trim(), StringComparer.OrdinalIgnoreCase)) names.Add(other.Trim());
+
+        List<PictureCandidate> result = new();
+        HashSet<string> seen = new();
+        void AddUnique(PictureCandidate c)
+        {
+            if (seen.Add(HashOf(c.Bytes))) result.Add(c);
+        }
+
+        // 1) what is kept already (shared with the rotating background)
+        foreach (string name in names)
+            foreach (PictureCandidate kept in KeptPictures(name)) AddUnique(kept);
+
+        // 2) the sites: kept for good once found (refresh: the gallery's "Look again"); an empty search is asked again after a week
         string dir = GalleryDir(artist);
+        List<PictureCandidate> online = new();
+        bool askedLately = false;
         try
         {
             string index = Path.Combine(dir, "index.json");
+            if (refresh && Directory.Exists(dir)) Directory.Delete(dir, true);
             if (File.Exists(index))
             {
-                List<PictureCandidate> saved = new();
+                askedLately = DateTime.UtcNow - File.GetLastWriteTimeUtc(index) < TimeSpan.FromDays(7);
                 string[]? labels = JsonSerializer.Deserialize<string[]>(File.ReadAllText(index));
                 for (int i = 0; labels != null && i < labels.Length; i++)
                 {
                     string file = Path.Combine(dir, i + ".img");
-                    if (File.Exists(file)) saved.Add(new PictureCandidate(labels[i], File.ReadAllBytes(file)));
+                    if (File.Exists(file)) online.Add(new PictureCandidate(labels[i], File.ReadAllBytes(file)));
                 }
-                if (saved.Count > 0) return saved;
             }
         }
         catch (Exception ex)
@@ -564,22 +649,50 @@ public sealed class ArtistService
             CrashLog.Write("galeria: ler as imagens guardadas", ex);
         }
 
-        List<PictureCandidate> found = await GetCandidatesAsync(artist, language, apiKey).ConfigureAwait(false);
-        if (found.Count == 0) return found;
-        try
+        if (online.Count == 0 && !askedLately)
         {
-            Directory.CreateDirectory(dir);
-            for (int i = 0; i < found.Count; i++) File.WriteAllBytes(Path.Combine(dir, i + ".img"), found[i].Bytes);
-            File.WriteAllText(Path.Combine(dir, "index.json"), JsonSerializer.Serialize(found.Select(c => c.Label).ToArray()));
+            foreach (string name in names)
+                online.AddRange(await GetCandidatesAsync(name, language, apiKey, names).ConfigureAwait(false));
+            try
+                {
+                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                    Directory.CreateDirectory(dir);
+                    for (int i = 0; i < online.Count; i++) File.WriteAllBytes(Path.Combine(dir, i + ".img"), online[i].Bytes);
+                    File.WriteAllText(Path.Combine(dir, "index.json"), JsonSerializer.Serialize(online.Select(c => c.Label).ToArray()));
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Write("galeria: guardar as imagens", ex);
+                }
         }
-        catch (Exception ex)
-        {
-            CrashLog.Write("galeria: guardar as imagens", ex);
-        }
-        return found;
+        foreach (PictureCandidate c in online) AddUnique(c);
+        return result;
     }
 
-    public async Task<List<PictureCandidate>> GetCandidatesAsync(string artist, string language, string apiKey)
+    /// <summary>The pictures kept in the artist's folder: chosen photo and background, MusicBee's, the photo, the fan arts.</summary>
+    private static IEnumerable<PictureCandidate> KeptPictures(string name)
+    {
+        string folder = FolderFor(name);
+        if (!Directory.Exists(folder)) yield break;
+        List<(string File, string Label)> files = new()
+        {
+            ("custom_bg.jpg", "Chosen · background"), ("custom.jpg", "Chosen · photo"), ("musicbee.jpg", "MusicBee · photo"), ("thumb.jpg", "TheAudioDB · photo"),
+        };
+        for (int i = 1; i <= 12; i++) files.Add(($"fanart{i}.jpg", $"TheAudioDB · fan art {i}"));
+        foreach ((string file, string label) in files)
+        {
+            string path = Path.Combine(folder, file);
+            byte[]? bytes = null;
+            try { if (File.Exists(path)) bytes = File.ReadAllBytes(path); }
+            catch { }
+            if (bytes is { Length: > 1000 }) yield return new PictureCandidate(label, bytes);
+        }
+    }
+
+    public Task<List<PictureCandidate>> GetCandidatesAsync(string artist, string language, string apiKey) => GetCandidatesAsync(artist, language, apiKey, null);
+
+    /// <param name="sameArtist">The names that are this artist (its other forms): Deezer's results with another name are left out.</param>
+    public async Task<List<PictureCandidate>> GetCandidatesAsync(string artist, string language, string apiKey, IReadOnlyList<string>? sameArtist)
     {
         string name = artist.Trim();
         List<(string Label, string Url)> urls = new();
@@ -618,7 +731,13 @@ public sealed class ArtistService
         {
             if (deezer != null && deezer.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
             {
-                foreach (JsonElement item in data.EnumerateArray())
+                // only the artists with this name (Deezer lists look-alikes too: "the wrong ones" in the gallery);
+                // when none has it exactly, its first result, as before
+                static string Plain(string? text) => new string((text ?? "").ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+                HashSet<string> wanted = (sameArtist ?? new[] { name }).Select(Plain).Where(x => x.Length > 0).ToHashSet();
+                List<JsonElement> items = data.EnumerateArray().ToList();
+                List<JsonElement> same = items.Where(i => wanted.Contains(Plain(Pick(i, "name")))).ToList();
+                foreach (JsonElement item in same.Count > 0 ? same : items.Take(1))
                 {
                     string? url = Pick(item, "picture_xl") ?? Pick(item, "picture_big");
                     if (url == null || url.Contains("/images/artist//")) continue;   // sem foto de verdade
@@ -688,6 +807,16 @@ public sealed class ArtistService
                          && DateTime.UtcNow - info.FetchedUtc < (info.Incomplete ? TimeSpan.FromMinutes(10) : TimeSpan.FromDays(info.Found ? 30 : 2));
 
             if (!fresh) info = await FetchAsync(name, lang, apiKey, folder, infoPath).ConfigureAwait(false);
+            // the biographies are kept with the library (library\artist-bios.json): one found is never lost — a later look-up
+            // that finds nothing (offline, a site down) keeps showing it, and a backup of the library carries them
+            if (info != null && !string.IsNullOrWhiteSpace(info.Bio)) StoredBios.Keep(name, lang, info.Bio!, info.BioSource);
+            else if (StoredBios.Find(name, lang) is (string bio, string source))
+            {
+                info ??= new CacheInfo { Name = name, Language = lang, FetchedUtc = DateTime.UtcNow };
+                info.Bio = bio;
+                info.BioSource = source;
+                info.Found = true;
+            }
 
             await EnsureMusicBeeThumbAsync(name, folder).ConfigureAwait(false);
 
@@ -763,7 +892,7 @@ public sealed class ArtistService
             string customBackground = Path.Combine(folder, "custom_bg.jpg");
             if (File.Exists(customBackground))
             {
-                BitmapSource? background = ImageGuard.ReadFile(customBackground, bytes => ImageTools.DecodeUntrusted(bytes, 1280), trace: true);
+                BitmapSource? background = ReadSized(customBackground, 1280);
                 if (background != null)
                 {
                     data.Background = background;
@@ -784,7 +913,7 @@ public sealed class ArtistService
                 if (File.Exists(path))
                 {
                     if (IsBanned(name, $"TheAudioDB · fan art {i}", File.ReadAllBytes(path))) continue;   // imagem banida
-                    BitmapSource? image = ImageGuard.ReadFile(path, bytes => ImageTools.DecodeUntrusted(bytes, 1280), trace: true);
+                    BitmapSource? image = ReadSized(path, 1280);
                     if (image != null) data.Fanart.Add(image);
                 }
             }
@@ -974,5 +1103,56 @@ public sealed class ArtistService
             return extract;
         }
         return null;
+    }
+
+    /// <summary>The artists' biographies, kept with the library (not a cache: they don't expire).</summary>
+    private static class StoredBios
+    {
+        private sealed record Bio(string Text, string Source, DateTime When);
+
+        private static Dictionary<string, Bio>? all;
+        private static readonly object Gate = new();
+        private static string FilePath => Path.Combine(Local.MusicStore.Dir, "artist-bios.json");
+        private static string Key(string name, string lang) => name.Trim().ToLowerInvariant() + "|" + lang;
+
+        private static Dictionary<string, Bio> All()
+        {
+            if (all != null) return all;
+            try
+            {
+                all = File.Exists(FilePath) ? JsonSerializer.Deserialize<Dictionary<string, Bio>>(File.ReadAllText(FilePath)) ?? new() : new();
+            }
+            catch
+            {
+                all = new();
+            }
+            return all;
+        }
+
+        public static void Keep(string name, string lang, string text, string source)
+        {
+            lock (Gate)
+            {
+                Dictionary<string, Bio> map = All();
+                string key = Key(name, lang);
+                if (map.TryGetValue(key, out Bio? had) && had.Text == text) return;
+                map[key] = new Bio(text, source, DateTime.UtcNow);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                    File.WriteAllText(FilePath, JsonSerializer.Serialize(map));
+                }
+                catch
+                {
+                    // (kept in memory; saved with the next one)
+                }
+            }
+        }
+
+        public static (string Text, string Source)? Find(string name, string lang)
+        {
+            lock (Gate)
+                return All().TryGetValue(Key(name, lang), out Bio? b) ? (b.Text, b.Source) : null;
+        }
     }
 }

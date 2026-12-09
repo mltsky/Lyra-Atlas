@@ -6,7 +6,7 @@
     <AssemblyName>mb_HtpcBridge</AssemblyName>
     <RootNamespace>MusicBeePlugin</RootNamespace>
     <LangVersion>9.0</LangVersion>
-    <Version>1.0.0</Version>
+    <Version>2.36.0</Version>
     <Company>HTPC Bridge</Company>
     <Description>Ponte WebSocket para controlar o MusicBee a partir de um app HTPC.</Description>
     <DebugType>none</DebugType>

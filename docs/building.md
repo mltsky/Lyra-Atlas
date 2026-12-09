@@ -31,14 +31,21 @@ dotnet build plugin\HtpcBridge.csproj -c Release -p:MusicBeePluginsDir="C:\Progr
 
 ## Project notes
 
-- **App** (`app/`): WPF, `net8.0-windows`. Themes, icon packs and languages are copied beside the exe as loose files. Languages live in `Languages\{en,pt-BR,es}.json` and must keep the same set of keys.
+- **App** (`app/`): WPF, `net8.0-windows10.0.19041.0` (the Windows SDK projection is used for the Windows media overlay). Themes, icon packs and languages are copied beside the exe as loose files. Languages live in `Languages\{en,pt-BR,es}.json` and must keep the same set of keys.
 - **Plugin** (`plugin/`): `net48`, assembly name `mb_HtpcBridge` (MusicBee only loads DLLs starting with `mb_`). The test page `test-client.html` is embedded in the DLL.
 - The version is `1.0.0` in `app/HtpcPlayer.csproj`, `plugin/HtpcBridge.csproj`, `plugin/Plugin.cs` (the `about.Version*` fields and the two `plugin_version` strings), `app/MainWindow.xaml.cs` (`BuildId`) and `installer/HtpcPlayer.iss` (default). `build.ps1 -Version` overrides the file/installer versions. The app expects plugin ≥ 1.0.0 (`MinPluginVersion` in `app/MainWindow.Features.cs`).
 
 ## Security advisories on dependencies
 
-The app uses `SixLabors.ImageSharp` 3.1.7 to decode artist images that come from the internet. NuGet reports known vulnerabilities for that version (warnings NU1902/NU1903). Before distributing widely, run `dotnet list app\HtpcPlayer.csproj package --vulnerable` and update the package to the version it recommends, then rebuild and test the artist photos/gallery.
+Pictures that come from the internet (artist photos, downloaded covers) are read with Windows' own codecs through `app/Core/SafeDecoder.cs`. ImageSharp was used before 2.27.0 and removed: its fixed versions (3.2 and 4.x) need a Six Labors license key to build.
 
 ## Status of this release
 
 The 1.0 code was written without being compiled in the authoring environment. Build it, run it, and fix anything the compiler or a first run turns up before tagging a release.
+
+## Committing to GitHub
+
+`tools\commit.cmd` (or `tools\commit.ps1` in PowerShell) commits everything and pushes it to
+[mltsky/Lyra-Atlas](https://github.com/mltsky/Lyra-Atlas): `-Message "…"` for your own message (default: "Lyra & Atlas
+<version>"), `-Tag` to tag the version too. The first push asks you to sign in to GitHub (Git Credential Manager, part of
+Git for Windows).

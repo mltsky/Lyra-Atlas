@@ -132,7 +132,7 @@ public sealed class MiniQueuePage : MiniPage
     private void Jump()
     {
         if (!HasSelection) return;
-        Host.Send(new { cmd = "queue_jump", index = AbsoluteIndex, keep = Host.Config.QueueJumpKeepsPrevious });
+        Host.Send(new { cmd = "queue_jump", index = AbsoluteIndex, keep = Host.Config.QueueJumpKeepsPrevious, in_place = true });
     }
 
     private void Remove()
@@ -185,6 +185,7 @@ public sealed class MiniQueuePage : MiniPage
             new PopupItem { Label = Host.Loc["queue.opt_end"], Activate = MoveEnd },
             new PopupItem { Label = Host.Loc["queue.opt_remove"], Activate = Remove },
         };
+        if (Host.MusicVideoItem(PluginContext.FromTrack(track)) is PopupItem watch) items.Add(watch);   // (in the mini player itself)
         items.AddRange(Host.PluginItems(PluginContext.FromTrack(track)));
         Shell.ShowPopup(track.DisplayTitle, items);
     }

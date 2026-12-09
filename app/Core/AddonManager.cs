@@ -37,7 +37,6 @@ public static class AddonManager
     private const long MaxUnpackedBytes = 400L * 1024 * 1024;
     private const int MaxFiles = 6000;
 
-    private static readonly string[] BuiltInSounds = { "crystal", "soft", "click", "retro", "subtle" };
     private static readonly string[] SoundNames = { "move", "select", "back", "tab", "toggle", "open", "close", "error", "success", "startup" };
     private static readonly string[] AudioExtensions = { ".wav", ".mp3", ".flac", ".m4a", ".wma", ".aiff" };
 
@@ -144,6 +143,31 @@ public static class AddonManager
 
     // ---------------------------------------------------------------- listagem
 
+    /// <summary>Plugins that come with Music Player for songs only (music videos on YouTube): Media Center leaves them out.</summary>
+    public static readonly HashSet<string> MusicOnlyPlugins = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Plugins that were replaced by something built in: never loaded, never listed, and their folders deleted
+    /// ("youtube-mv": the music videos are built in since 2.17).</summary>
+    public static readonly HashSet<string> ObsoletePlugins = new(StringComparer.OrdinalIgnoreCase) { "youtube-mv" };
+
+    /// <summary>Deletes the obsolete plugins' folders (beside the program, and the user's copies).</summary>
+    public static void RemoveObsoletePlugins()
+    {
+        foreach (string root in new[] { BundledRoot(AddonKind.Plugin), UserRoot(AddonKind.Plugin) })
+            foreach (string id in ObsoletePlugins)
+            {
+                string folder = Path.Combine(root, id);
+                try
+                {
+                    if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                }
+                catch
+                {
+                    // (in use, or no permission: it's skipped anyway)
+                }
+            }
+    }
+
     /// <summary>Tudo o que existe de um tipo (inclusive escondidos, marcados como tal), ordenado pelo nome.</summary>
     public static List<AddonEntry> List(AddonKind kind)
     {
@@ -155,6 +179,7 @@ public static class AddonManager
             {
                 if (!IsAddonFolder(kind, folder)) continue;
                 string id = Path.GetFileName(folder);
+                if (kind == AddonKind.Plugin && (ObsoletePlugins.Contains(id) || (AppMode.Movies && MusicOnlyPlugins.Contains(id)))) continue;
                 folders.TryGetValue(id, out var current);
                 folders[id] = user ? (folder, current.Bundled) : (current.User, folder);
             }
@@ -166,12 +191,6 @@ public static class AddonManager
         foreach ((string id, (string? user, string? bundled)) in folders)
             list.Add(new AddonEntry(kind, id, NameOf(kind, user ?? bundled!, id), user, bundled, false, IsHidden(kind, id)));
 
-        if (kind == AddonKind.Sound)
-        {
-            foreach (string name in BuiltInSounds)
-                if (!folders.ContainsKey(name))
-                    list.Add(new AddonEntry(kind, name, name, null, null, true, IsHidden(kind, name)));
-        }
         return list.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
