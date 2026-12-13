@@ -1169,6 +1169,8 @@ public sealed class LibraryScreen : ScreenPage
 
         shortcuts.Add(new PopupItem { Label = L("library.go_queue"), Activate = () => Host.Navigate(ScreenId.Queue) });
         shortcuts.AddRange(Host.ReviewItems());   // new music waiting in the review (Music Player)
+        if (PluginService.All.Any(p => p.Enabled && p.IsSource))   // finding music (Soulseek…)
+            shortcuts.Add(new PopupItem { Label = L("menu.find_music"), Activate = Host.OpenFindMusic });
 
         string title = L("library.options");   // sempre "Opções de exibição", em qualquer página
         MenuGroups.Show((t, list) => Host.ShowPopup(t, list), title, new (string, List<PopupItem>)[]
@@ -1396,6 +1398,8 @@ public sealed class LibraryScreen : ScreenPage
         if (SelectedTrack() is LibTrack pluginTrack) plugins.AddRange(Host.PluginItems(PluginContext.FromTrack(pluginTrack)));
         else if (album != null) plugins.AddRange(Host.PluginItems(PluginContext.FromAlbum(album)));
         if (!string.IsNullOrWhiteSpace(artistName)) plugins.AddRange(Host.PluginItems(PluginContext.FromArtist(artistName)));
+        // (the album's and its artist's actions can be the same one — "Find on Soulseek" twice: once)
+        plugins = plugins.GroupBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First()).ToList();
 
         if (!string.IsNullOrWhiteSpace(artistName))
         {
@@ -1541,7 +1545,7 @@ public sealed class LibraryScreen : ScreenPage
     /// </summary>
     private void SaveGuessedWorks(IEnumerable<LibTrack> songs)
     {
-        List<LibTrack> guessed = songs.Where(t => t.WorkGuessed).ToList();
+        List<LibTrack> guessed = songs.Where(t => t.WorkGuessed || t.SectionGuessed).ToList();
         if (guessed.Count == 0) return;
         Host.ShowPopup(Host.Loc.Format("work.save_guessed_ask", guessed.Count), new List<PopupItem>
         {
@@ -1553,7 +1557,7 @@ public sealed class LibraryScreen : ScreenPage
                 {
                     var items = LibraryService.GuessedWorkTags(guessed).Select(kv => new { url = kv.Key, tags = kv.Value }).ToList();
                     Host.Send(new { cmd = "set_tags_each", items });
-                    foreach (LibTrack t in guessed) t.WorkGuessed = false;   // the tags now say the same
+                    foreach (LibTrack t in guessed) t.WorkGuessed = t.SectionGuessed = false;   // the tags now say the same
                     Host.ShowToast(Host.Loc.Format("work.save_guessed_done", guessed.Count));
                 },
             },
@@ -1612,6 +1616,23 @@ public sealed class LibraryScreen : ScreenPage
                 Host.FindSoundtrack(new SoundtrackFindRequest(heading, name, guess, kind.Length > 0 ? kind : info?.Kind ?? "", AlbumRefs(all), "", back));
             },
         };
+    }
+
+    /// <summary>
+    /// A franchise's (or a lone title's) soundtrack actions, asked from the desktop mode's left panel: the TV mode's own
+    /// menus (they show in the desktop window): find it, its details, its pictures, "not a franchise".
+    /// </summary>
+    public void SoundtrackAction(string name, List<LibTrack> all, string what)
+    {
+        void Back() { }
+        switch (what)
+        {
+            case "find": Host.FindSoundtrack(new SoundtrackFindRequest(name, name, "", "", AlbumRefs(all), name, Back)); break;
+            case "details": SoundtrackMenu(all, name, Back); break;
+            case "art": FranchiseArtMenu(name, all, null, Back); break;
+            case "split": SplitFranchise(name, all, Back); break;
+            case "find_title": if (FindItem(all, name, Back).Activate is Action find) find(); break;
+        }
     }
 
     /// <summary>"Not a franchise…": its titles stand on their own (asks first; Edit details › Not part of a franchise undoes one).</summary>
@@ -2081,7 +2102,9 @@ public sealed class LibraryScreen : ScreenPage
         if (view.Kind == Kind.ArtistAlbums && view.Artist is ArtistEntry artist)
         {
             artistPhoto = new ShapedImage(200, CellHelper.ArtistShape(Host));
-            detailVisual.Content = artistPhoto;
+            // (a genre's page has no picture: it looked like an artist's photo)
+            bool genrePage = artist.Kind is "genre" or "genre_all";
+            detailVisual.Content = genrePage ? null : artistPhoto;
             detailTitle.Text = artist.Name;
             // composers: their years and period, then their works and recordings in the category's color
             detailArtist.Text = CategoryText.InfoLine(artist, Host.Loc);
@@ -2098,7 +2121,7 @@ public sealed class LibraryScreen : ScreenPage
             SmoothScroll.Reset(detailBioScroll);
 
             ShapedImage target = artistPhoto;
-            Host.Covers.Request(artist.CoverUrl, bitmap =>
+            if (!genrePage) Host.Covers.Request(artist.CoverUrl, bitmap =>
             {
                 if (version == detailVersion && bitmap != null && target.Source == null) target.Source = bitmap;
             });
@@ -2115,8 +2138,17 @@ public sealed class LibraryScreen : ScreenPage
             string meta = CellHelper.AlbumMeta(album, Host.Loc);
             string count = Host.Loc.Format("library.count_tracks", album.Tracks.Count);
             detailMeta.Text = meta.Length > 0 ? meta + " · " + count : count;
-            // its main genre, and the others it has (under the album's line)
+            // its main genre, and the others it has (under the album's line); classical: the composer's period first
             List<string> genres = album.Tracks.SelectMany(t => GenreTree.All(t.Genre)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (album.Tracks.FirstOrDefault()?.Category == "classical")
+            {
+                if (genres.Count == 0 && WorkStructure.FormOf(album) is var albumForm && albumForm != "other") genres.Add(L("form." + albumForm));
+                if (WorkStructure.PeriodOf(album, Host.Library) is { Length: > 0 } albumPeriod)
+                {
+                    if (genres.Count == 0) genres.Add(L("period." + albumPeriod));
+                    else genres[0] = L("period." + albumPeriod) + "  ·  " + genres[0];
+                }
+            }
             detailMeta.Foreground = Host.Style.DimBrush;
             if (genres.Count > 0)
             {
@@ -2216,7 +2248,12 @@ public sealed class LibraryScreen : ScreenPage
         workMeta.Text = string.Join(" · ", meta.Where(x => x.Length > 0));
 
         List<string> facts = new();
-        if (work.Group.Length > 0 && work.Group != "other") facts.Add(L("form." + work.Group));
+        // the composer's period, the kind of work (its genre, else its form), and how it's built (2 parts · 68 numbers)
+        if (WorkStructure.PeriodOf(work, Host.Library) is { Length: > 0 } period) facts.Add(L("period." + period));
+        string workGenre = work.Tracks.Select(t => GenreTree.Primary(t.Genre)).FirstOrDefault(g => g.Length > 0) ?? "";
+        if (workGenre.Length > 0 && !string.Equals(workGenre, "Classical", StringComparison.OrdinalIgnoreCase)) facts.Add(workGenre);
+        else if (work.Group.Length > 0 && work.Group != "other") facts.Add(L("form." + work.Group));
+        if (WorkShape(work) is { Length: > 0 } shape) facts.Add(shape);
         if (details?.Catalog is { Length: > 0 } catalog && !work.Title.Contains(catalog, StringComparison.OrdinalIgnoreCase)) facts.Add(catalog);
         if (details?.Key is { Length: > 0 } key && !work.Title.Contains(key, StringComparison.OrdinalIgnoreCase)) facts.Add(key);
         if (details?.Premiere is { Length: > 0 } premiere) facts.Add(Host.Loc.Format("work.premiere", premiere));
@@ -2230,6 +2267,18 @@ public sealed class LibraryScreen : ScreenPage
         workAbout.Foreground = style.SecondaryBrush;
         workAbout.FontFamily = style.Font;
         ShowRecordings();
+    }
+
+    /// <summary>How a work is built, in its kind's words: "2 parts · 68 numbers", "3 acts · 27 numbers", "4 movements".</summary>
+    private string WorkShape(AlbumInfo work)
+    {
+        int first = work.Tracks.Count > 0 ? work.SectionOf(work.Tracks[0]) : 0;
+        List<LibTrack> one = work.Tracks.Where(t => work.SectionOf(t) == first).ToList();   // (one recording)
+        if (one.Count < 2) return "";
+        string form = WorkStructure.FormOf(work);
+        int parts = one.Select(t => t.Section).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        string pieces = Host.Loc.Format("library.count_" + WorkStructure.ItemNoun(form) + "s", one.Count);
+        return parts > 1 ? Host.Loc.Format("library.count_" + WorkStructure.SectionNoun(form) + "s", parts) + " · " + pieces : pieces;
     }
 
     /// <summary>The work's recordings as cards: cover, who plays it, the orchestra or album, the year. The one shown is tinted; the cursor is the ring.</summary>
@@ -2786,7 +2835,7 @@ public sealed class LibraryScreen : ScreenPage
         return i >= 0 && i < shownAlbums.Count ? shownAlbums[i] : null;
     }
 
-    private static readonly string[] FormGroups = { "symphony", "concerto", "sonata", "quartet", "piano", "suite", "opera", "mass", "other" };
+    private static readonly string[] FormGroups = WorkStructure.FormOrder;
 
     /// <summary>Works with a heading before each group: their form on a composer's page; the composer, or the form, in the Works tab.</summary>
     private List<object> WorkRows(IReadOnlyList<AlbumInfo> albums)
@@ -3001,8 +3050,16 @@ public sealed class LibraryScreen : ScreenPage
             int section = recordingSections.Count > 0 ? recordingSections[recording] : 0;
             List<LibTrack> movements = album.Tracks.Where(t => album.SectionOf(t) == section).ToList();
             shownTracks = movements;
+            string part = "";
             for (int i = 0; i < movements.Count; i++)
             {
+                // a big work's parts (Part One, Act II…) as headers between its numbers
+                if (movements[i].Section.Length > 0 && !string.Equals(movements[i].Section, part, StringComparison.OrdinalIgnoreCase))
+                {
+                    part = movements[i].Section;
+                    albumItems.Add(new DiscHeader(-1, part));
+                    itemTrackIndex.Add(-1);
+                }
                 albumItems.Add(movements[i]);
                 itemTrackIndex.Add(i);
             }
@@ -3012,6 +3069,11 @@ public sealed class LibraryScreen : ScreenPage
         // discs, or a classical work's recordings (each with who plays it)
         bool multiDisc = album.IsWork || album.DiscCount > 1 || album.Tracks.Select(t => t.DiscNo).Where(d => d > 0).Distinct().Count() > 1;
         int lastDisc = int.MinValue;
+        string lastPart = "", lastWork = "";
+        // a classical album with two works or more: each work as a header, its movements under it
+        static bool InWork(LibTrack x) => x.Work.Length > 0 && !(x.WorkLoose && string.Equals(x.Work, x.DisplayTitle.Trim(), StringComparison.OrdinalIgnoreCase));
+        bool workHeads = album.Tracks.FirstOrDefault()?.Category == "classical"
+            && album.Tracks.Where(InWork).Select(x => x.Work).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2;
         for (int i = 0; i < album.Tracks.Count; i++)
         {
             LibTrack t = album.Tracks[i];
@@ -3022,6 +3084,28 @@ public sealed class LibraryScreen : ScreenPage
                 albumItems.Add(new DiscHeader(section, name));
                 itemTrackIndex.Add(-1);
                 lastDisc = section;
+                lastPart = "";
+            }
+            if (workHeads && (InWork(t) ? t.Work : "") is var work && !string.Equals(work, lastWork, StringComparison.OrdinalIgnoreCase))
+            {
+                lastWork = work;
+                lastPart = "";
+                if (work.Length > 0)
+                {
+                    albumItems.Add(new DiscHeader(-1, work));
+                    itemTrackIndex.Add(-1);
+                }
+            }
+            // a big work's parts (Part One, Act II…), inside the disc (when its name doesn't say it already)
+            if (t.Section.Length > 0 && !string.Equals(t.Section, lastPart, StringComparison.OrdinalIgnoreCase))
+            {
+                lastPart = t.Section;
+                album.DiscNames.TryGetValue(section, out string? discName);
+                if (!string.Equals(discName?.Trim(), t.Section, StringComparison.OrdinalIgnoreCase))
+                {
+                    albumItems.Add(new DiscHeader(-1, t.Section));
+                    itemTrackIndex.Add(-1);
+                }
             }
             albumItems.Add(t);
             itemTrackIndex.Add(i);
@@ -3067,6 +3151,8 @@ public sealed class LibraryScreen : ScreenPage
         double height = Math.Round(Math.Max(34, 54 * Scale / 100.0));
         bool covers = Pictures;
         bool work = album.IsWork;
+        string form = WorkStructure.FormOf(album);
+        bool underWork = !work && albumItems.Any(x => x is DiscHeader { Disc: -1 } h && album.Tracks.Any(t => string.Equals(t.Work, h.Name, StringComparison.OrdinalIgnoreCase)));
 
         EnsureCells(CellType.AlbumList);
         grid.MinCellWidth = 100000;
@@ -3081,9 +3167,10 @@ public sealed class LibraryScreen : ScreenPage
             if (item is LibTrack t)
             {
                 // a movement: its Roman numeral and its own name ("I", "Allegro con brio")
-                number = work ? Roman(t.Movement > 0 ? t.Movement : itemTrackIndex[i] + 1)
+                number = work ? WorkStructure.NumberText(t.Movement > 0 ? t.Movement : itemTrackIndex[i] + 1, form)
                        : t.TrackNo > 0 ? t.TrackNo.ToString() : (itemTrackIndex[i] + 1).ToString();
-                if (work && t.MovementName.Length > 0) title = t.MovementName;
+                // (a work's page, or a classical album shown under its works' headers: the movement's own name)
+                if ((work || underWork) && t.MovementName.Length > 0 && t.Work.Length > 0) title = t.MovementName;
                 playing = t.Url == Host.CurrentTrack?.Url;
             }
             ((AlbumListRow)cell).Bind(item, isCursor, playing, number, Host, height, covers, title);
@@ -3092,7 +3179,8 @@ public sealed class LibraryScreen : ScreenPage
         int start = Math.Clamp(cursor, 0, Math.Max(0, albumItems.Count - 1));
         if (albumItems.Count > start && albumItems[start] is DiscHeader) start = Math.Min(albumItems.Count - 1, start + 1);   // não começa num cabeçalho
         grid.SetItems(albumItems.Count, start, centerNext);
-        countText.Text = work ? Host.Loc.Format("library.count_movements", albumItems.Count) : Host.Loc.Format("library.count_tracks", album.Tracks.Count);
+        int pieces = albumItems.Count(x => x is LibTrack);
+        countText.Text = work ? Host.Loc.Format("library.count_" + WorkStructure.ItemNoun(form) + "s", pieces) : Host.Loc.Format("library.count_tracks", album.Tracks.Count);
         OnCursorChanged(grid.CursorIndex);
     }
 

@@ -18,6 +18,7 @@ The YouTube music-video plugin comes with Lyra only; Atlas does not load it.
 
 ## Installing
 
+- **Double-click a `.lyraplugin` file** (a plugin package, such as Soulseek), or drag it onto the player window.
 - **Drag a `.zip` file or a folder onto the player window.** The kind is detected, and one zip may contain several add-ons (a theme plus its sounds, for example).
 - Or **Settings → Add-ons → Install from a .zip file… / Install from a folder…**.
 - Installing something that already exists **updates** it.

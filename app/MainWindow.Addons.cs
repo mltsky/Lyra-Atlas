@@ -239,6 +239,12 @@ public partial class MainWindow
                             Activate = () => AddonManager.SetRunAllowed(p.Manifest.Id, !p.CanRun),
                         });
                     }
+                    if (p.IsSource && p.Enabled)
+                        items.Add(new PopupItem { Label = loc.Format("source.open", p.Manifest.Name), Activate = () => OpenSource(p, "") });
+                    if (p.IsServer && p.Enabled)
+                        items.Add(new PopupItem { Label = loc.Format("source.open", p.Manifest.Name), Activate = () => OpenServer(p) });
+                    if (p.Manifest.Settings.Count > 0)
+                        items.Add(new PopupItem { Label = loc["plugin.settings"], Value = () => "›", IsGroup = true, Activate = () => ShowSourceSettingsTv(p, () => OpenAddonMenu(entry, listIndex)) });
                     if (p.Manifest.Actions.Count > 0)
                         items.Add(new PopupItem { Label = loc["addons.menu_items"], Value = () => "›", IsGroup = true, Activate = () => ShowPluginActions(p, entry, listIndex) });
                     items.Add(new PopupItem { Label = loc["addons.details"], Value = () => "›", IsGroup = true, Activate = () => ShowPluginDetails(p, entry, listIndex) });
@@ -254,6 +260,12 @@ public partial class MainWindow
 
         items.Add(new PopupItem { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => OpenAddonList(entry.Kind, listIndex) });
         menuPopup.Show(entry.Name, items);
+    }
+
+    private void OpenNewPlugin(PluginInfo plugin)
+    {
+        if (plugin.IsServer) OpenServer(plugin);
+        else OpenSource(plugin, "");
     }
 
     private void UseTheme(AddonEntry entry)
@@ -334,6 +346,17 @@ public partial class MainWindow
             return;
         }
 
+        // (a plugin's program running from its folder: ended first, its settings forgotten with it)
+        if (entry.Kind == AddonKind.Plugin)
+        {
+            PluginInfo? plugin = PluginService.All.FirstOrDefault(p => p.Manifest.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(p.Folder).Equals(entry.Id, StringComparison.OrdinalIgnoreCase));
+            if (plugin != null)
+            {
+                ForgetSource(plugin.Manifest.Id);
+                if (servers.Remove(plugin.Manifest.Id, out MediaServerLink? server)) server.Dispose();
+                if (entry.IsUser && !entry.IsBundled) PluginSettings.Forget(plugin.Manifest.Id);
+            }
+        }
         string? outcome = AddonManager.Remove(entry);
         if (outcome == null)
         {
@@ -384,7 +407,7 @@ public partial class MainWindow
         Microsoft.Win32.OpenFileDialog dialog = new()
         {
             Title = loc["addons.pick_zip"],
-            Filter = "Add-on (*.zip)|*.zip|*.*|*.*",
+            Filter = "Add-on (*.lyraplugin, *.zip)|*.lyraplugin;*.lyraaddon;*.zip|*.*|*.*",
             Multiselect = true,
         };
         if (dialog.ShowDialog(this) == true) InstallAddons(dialog.FileNames);
@@ -396,14 +419,34 @@ public partial class MainWindow
         if (dialog.ShowDialog(this) == true) InstallAddons(new[] { dialog.FolderName });
     }
 
+    /// <summary>Asks first (an add-on runs code of its own): which ones, then Install or Cancel.</summary>
     private void InstallAddons(IEnumerable<string> paths)
+    {
+        List<string> list = paths.ToList();
+        if (list.Count == 0) return;
+        string names = string.Join(", ", list.Select(p => Path.GetFileNameWithoutExtension(p.TrimEnd(Path.DirectorySeparatorChar))));
+        List<PopupItem> ask = new()
+        {
+            new PopupItem { Label = loc.Format("addons.confirm_what", names) },
+            new PopupItem { Label = loc["addons.confirm_go"], Activate = () => InstallAddonsNow(list) },
+            new PopupItem { Label = loc["tags.cancel"], Activate = () => { } },
+        };
+        menuPopup.Show(loc["addons.confirm_title"], ask, 1);
+    }
+
+    private void InstallAddonsNow(IEnumerable<string> paths)
     {
         List<PopupItem> items = new();
         bool changed = false;
+        StopSources();   // (a plugin being updated may be running from the folder that's replaced)
+        StopServers();
+        HashSet<string> installedNames = new(StringComparer.OrdinalIgnoreCase);
         foreach (string path in paths)
         {
             InstallResult result = AddonManager.Install(path);
             changed |= result.Any;
+            installedNames.UnionWith(result.Installed);
+            installedNames.UnionWith(result.Updated);
             foreach (string name in result.Installed) items.Add(new PopupItem { Label = "✓ " + loc["addons.installed"], Value = () => name });
             foreach (string name in result.Updated) items.Add(new PopupItem { Label = "↻ " + loc["addons.updated"], Value = () => name });
             foreach (string warning in result.Warnings) items.Add(new PopupItem { Label = "! " + loc.Format("addons.warn_skipped", warning) });
@@ -417,6 +460,23 @@ public partial class MainWindow
         foreach (PluginInfo plugin in PluginService.All.Where(p => p.WantsRun && !p.CanRun && !p.Bundled))
             items.Add(new PopupItem { Label = loc.Format("addons.run_warning", plugin.Manifest.Name) });
 
+        StartServers();   // (the servers that were running, again; a new one once it's allowed)
+        // a music source or a server just installed (Soulseek, the media server...): its window opens, to allow it and
+        // fill in its settings
+        PluginInfo? newSource = PluginService.All.FirstOrDefault(p => (p.IsSource || p.IsServer) && p.Enabled && installedNames.Contains(p.Manifest.Name));
+        if (DesktopVisible)
+        {
+            // (the desktop mode: a short message, not TV mode's menu)
+            ShowToast(string.Join("  ·  ", items.Select(i => i.Value == null ? i.Label : i.Label + " " + i.Value())));
+            if (newSource != null) OpenNewPlugin(newSource);
+            return;
+        }
+        if (newSource != null)
+        {
+            ShowToast(loc.Format("addons.installed_named", newSource.Manifest.Name));
+            OpenNewPlugin(newSource);
+            return;
+        }
         items.Add(new PopupItem { Label = loc["addons.ok"], Activate = () => { } });
         menuPopup.Show(loc["addons.install_title"], items, items.Count - 1);
     }
@@ -436,7 +496,7 @@ public partial class MainWindow
 
     PopupItem? Screens.IScreenHost.MusicVideoItem(PluginContext song)
     {
-        if (AppMode.Movies || !WebView2Available()) return null;
+        if (AppMode.Movies || !YoutubeReady()) return null;
         if (PluginService.ActionsFor(song).Any(x => x.Action.Type.Equals("video", StringComparison.OrdinalIgnoreCase) && x.Plugin.Enabled)) return null;
         return new PopupItem { Label = loc["video.watch"], Activate = () => _ = StartYoutubeAsync(song) };
     }

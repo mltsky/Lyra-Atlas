@@ -309,9 +309,9 @@ public sealed class ReviewScreen : ScreenPage
             Border button = new()
             {
                 Child = label,
-                Padding = new Thickness(16, 8, 16, 9),
+                Padding = new Thickness(18, 11, 18, 12),
                 Margin = new Thickness(0, 0, 10, 10),
-                CornerRadius = new CornerRadius(999),
+                CornerRadius = new CornerRadius(14),   // (rounded squares, not pills)
                 Cursor = System.Windows.Input.Cursors.Hand,
             };
             actionLooks.Add((label, key == "review.add_now"));
@@ -475,6 +475,32 @@ public sealed class ReviewScreen : ScreenPage
         return false;
     }
 
+    /// <summary>The button's line top (the buttons wrap).</summary>
+    private double LineOf(int i)
+    {
+        try { return Math.Round(actionButtons[i].TranslatePoint(new Point(0, 0), actionsPanel).Y); }
+        catch { return 0; }
+    }
+
+    /// <summary>The button on the line above (d &lt; 0) or below, nearest across to the chosen one; null: no such line.</summary>
+    private int? ActionOnOtherLine(int d)
+    {
+        if (actionIndex < 0 || actionIndex >= actionButtons.Count) return null;
+        double y = LineOf(actionIndex);
+        double x;
+        try { x = actionButtons[actionIndex].TranslatePoint(new Point(actionButtons[actionIndex].ActualWidth / 2, 0), actionsPanel).X; }
+        catch { return null; }
+        List<int> others = Enumerable.Range(0, actionButtons.Count).Where(i => d > 0 ? LineOf(i) > y + 1 : LineOf(i) < y - 1).ToList();
+        if (others.Count == 0) return null;
+        double line = d > 0 ? others.Min(LineOf) : others.Max(LineOf);
+        return others.Where(i => Math.Abs(LineOf(i) - line) < 1)
+            .OrderBy(i =>
+            {
+                try { return Math.Abs(actionButtons[i].TranslatePoint(new Point(actionButtons[i].ActualWidth / 2, 0), actionsPanel).X - x); }
+                catch { return double.MaxValue; }
+            }).First();
+    }
+
     private void Move(int d)
     {
         switch (zone)
@@ -483,10 +509,18 @@ public sealed class ReviewScreen : ScreenPage
                 Select(Math.Clamp(listIndex + d, 0, Math.Max(0, releases.Count - 1)));
                 break;
             case Zone.Actions:
-                if (d > 0 && songRows.Count > 0) { zone = Zone.Songs; songIndex = 0; }
+                // the buttons wrap onto lines: ↑ ↓ go to the line above / below (the button nearest across), then to the songs
+                if (ActionOnOtherLine(d) is int other) actionIndex = other;
+                else if (d > 0 && songRows.Count > 0) { zone = Zone.Songs; songIndex = 0; }
                 break;
             case Zone.Songs:
-                if (d < 0 && songIndex == 0) zone = Zone.Actions;
+                if (d < 0 && songIndex == 0)
+                {
+                    zone = Zone.Actions;
+                    // (back up to the buttons' last line)
+                    if (actionButtons.Count > 0 && LineOf(actionIndex) < LineOf(actionButtons.Count - 1))
+                        actionIndex = actionButtons.Count - 1;
+                }
                 else songIndex = Math.Clamp(songIndex + d, 0, songRows.Count - 1);
                 break;
         }

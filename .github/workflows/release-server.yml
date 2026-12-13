@@ -1,0 +1,29 @@
+name: Release the media server plugin
+
+# The Media server plugin is released on its own: push a tag like "server-v1.0.0" (its version is plugin.json's).
+on:
+  push:
+    tags: ["server-v*"]
+  workflow_dispatch:
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build and pack
+        shell: pwsh
+        run: ./plugins/server/pack.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-server-plugin
+          path: artifacts/MediaServer-*.lyraplugin
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Media server plugin ${{ github.ref_name }}
+          files: artifacts/MediaServer-*.lyraplugin

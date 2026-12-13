@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Lyra's Soulseek plugin: a small program Lyra starts while it's used. It talks to Lyra in lines of JSON on its standard
+    input and output, and to the Soulseek network through Soulseek.NET (GPL-3.0; so this program is GPL-3.0 too).
+    Self-contained, one file: nothing to install, not even .NET. Built and packed by pack.ps1.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LyraSoulseek</AssemblyName>
+    <RootNamespace>LyraSoulseek</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Lyra Soulseek plugin</Product>
+    <Copyright>GPL-3.0</Copyright>
+
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <DebugType>none</DebugType>
+
+    <!-- light on memory: it runs beside the player for hours -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Soulseek" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>

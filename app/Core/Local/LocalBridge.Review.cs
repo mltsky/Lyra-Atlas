@@ -87,13 +87,40 @@ public sealed partial class LocalBridge
 
     private IEnumerable<string> PendingPaths() => Pending().SelectMany(r => r.Tracks).Select(t => t.Path);
 
+    // ---- releases taken off the review ("Remove from the review"): their files stay, and aren't found as new again
+
+    private static string DismissedFile => Path.Combine(MusicStore.Dir, "new-music-dismissed.json");
+    private HashSet<string>? dismissed;
+
+    private HashSet<string> Dismissed()
+    {
+        if (dismissed != null) return dismissed;
+        dismissed = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (File.Exists(DismissedFile) && JsonSerializer.Deserialize<List<string>>(File.ReadAllText(DismissedFile)) is { } saved)
+                foreach (string p in saved) dismissed.Add(p);
+        }
+        catch { /* none */ }
+        return dismissed;
+    }
+
+    private void Dismiss(IEnumerable<string> paths)
+    {
+        HashSet<string> set = Dismissed();
+        foreach (string p in paths) set.Add(p);
+        try { File.WriteAllText(DismissedFile, JsonSerializer.Serialize(set.Where(File.Exists).ToList())); }
+        catch { /* not kept */ }
+    }
+
     private static readonly string[] KeptTags = { "title", "artist", "album", "album_artist", "year", "genre", "track_no", "disc_no", "release_type", "label", "media_type", "disc_name",
-                                                  "composer", "conductor", "work", "movement_name", "movement", "franchise", "st_type", "st_title" };
+                                                  "composer", "conductor", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title" };
 
     /// <summary>New songs join the review, one release per album (by folder, album artist and album).</summary>
     private void ReviewAdd(List<StoredTrack> fresh, bool fromLibrary = false)
     {
         HashSet<string> already = new(PendingPaths(), StringComparer.OrdinalIgnoreCase);
+        if (!fromLibrary) already.UnionWith(Dismissed());
         int added = 0;
         foreach (var group in fresh.Where(t => !already.Contains(t.Path)).GroupBy(t =>
                      (Path.GetDirectoryName(t.Path) ?? "") + "\u0001" + (t.Tag("album_artist").Length > 0 ? t.Tag("album_artist") : t.Tag("artist")) + "\u0001" + t.Tag("album"),
@@ -531,6 +558,13 @@ public sealed partial class LocalBridge
                 return true;
             case "review_refuse":
                 ReviewRefuse(release);
+                return true;
+            case "review_dismiss":
+                // off the list, the files left where they are (and not brought back by the next look)
+                Pending().Remove(release);
+                SavePending();
+                if (!release.FromLibrary) Dismiss(release.Tracks.Select(t => t.Path));
+                EmitList();
                 return true;
         }
         ok = false;

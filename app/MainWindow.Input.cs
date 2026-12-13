@@ -1193,7 +1193,7 @@ public partial class MainWindow
         ControlsList.Children.Clear();
 
         foreach (InputAction action in Enum.GetValues<InputAction>())
-            if (!(AppMode.Movies && MusicOnlyActions.Contains(action)))
+            if (!(AppMode.Movies && MusicOnlyActions.Contains(action)) && !InputMap.DesktopOnly.Contains(action))
                 AddBindingRow(new BindingRow { Action = action });
         AddBindingRow(new BindingRow { Action = null });
 

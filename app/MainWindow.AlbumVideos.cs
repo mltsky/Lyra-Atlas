@@ -132,9 +132,16 @@ public partial class MainWindow
         catch { return 0; }
     }
 
-    async Task<int> IDesktopHost.MoveAlbumVideosHome()
+    IReadOnlyList<(string Id, string Title, string To)> IDesktopHost.AlbumVideosAwayList()
+    {
+        try { return AwayAlbumVideos().Select(v => (v.Item.Id, v.Title, v.AlbumFolder)).ToList(); }
+        catch { return Array.Empty<(string, string, string)>(); }
+    }
+
+    async Task<int> IDesktopHost.MoveAlbumVideosHome(IReadOnlyCollection<string>? onlyIds)
     {
         List<AlbumVideo> away = AwayAlbumVideos();
+        if (onlyIds != null) away = away.Where(v => onlyIds.Contains(v.Item.Id)).ToList();   // (the ones ticked)
         if (away.Count == 0) return 0;
         // the albums' folders become the video library's too (a music-video folder), so the videos stay in it once moved
         foreach (string root in away.Select(v => MusicRootOf(v.AlbumFolder)).Distinct(StringComparer.OrdinalIgnoreCase))

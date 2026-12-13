@@ -44,7 +44,12 @@ Windows' own media controls (the volume overlay, media keys, apps that read "now
   "shuffle": false, "repeat": "all", // none | all | one
   "track": {
     "title": "…", "artist": "…", "album": "…", "albumArtist": "…", "year": "2008", "genre": "…",
-    "trackNo": "3", "rating": 4.5, "favorite": true, "banned": false, "url": "D:\\Music\\…"
+    "trackNo": "3", "rating": 4.5, "favorite": true, "banned": false, "url": "D:\\Music\\…",
+    // classical songs only: the work, its part or act, the movement (number), and the kind of work with what its levels
+    // are called (form: symphony, concerto, sonata, quartet, piano, suite, song, opera, ballet, passion, oratorio,
+    // cantata, mass, other · sectionNoun: part | act · itemNoun: movement | number | song)
+    "composer": "…", "work": "St Matthew Passion, BWV 244", "section": "Part One", "movement": 1,
+    "movementName": "Chorus: Kommt, ihr Töchter, helft mir klagen", "form": "passion", "sectionNoun": "part", "itemNoun": "number"
   },
   "video": null,                     // while a video plays: {title, artist, show, season, episode, year, kind, favorite, watched, rating, plot}
   "cover": "/api/cover?v=12"          // changes when the cover changes; null when there's none

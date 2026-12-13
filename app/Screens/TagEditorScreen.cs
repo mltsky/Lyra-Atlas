@@ -56,7 +56,7 @@ public sealed class TagEditorScreen : ScreenPage
         ("category", "tags.category", false),
         // classical: the work, its details, the movement, who plays it
         ("work", "tags.work", false), ("opus", "tags.opus", false), ("work_key", "tags.work_key", false), ("composed", "tags.composed", false),
-        ("movement_name", "tags.movement_name", false), ("movement", "tags.movement", true), ("movement_total", "tags.movement_total", true),
+        ("section", "tags.section", false), ("movement_name", "tags.movement_name", false), ("movement", "tags.movement", true), ("movement_total", "tags.movement_total", true),
         ("orchestra", "tags.orchestra", false), ("soloists", "tags.soloists", false), ("choir", "tags.choir", false),
         ("arranger", "tags.arranger", false), ("lyricist", "tags.lyricist", false), ("subtitle", "tags.subtitle", false), ("composer_sort", "tags.composer_sort", false),
         // soundtracks
@@ -66,7 +66,14 @@ public sealed class TagEditorScreen : ScreenPage
     private static readonly string[] AlbumKeys = { "album", "album_artist", "year", "genre", "release_type", "media_type" };
 
     // editing many songs at once (an album, a composer, a work): the fields their category uses too
-    private static readonly string[] ClassicalKeys = { "composer", "work", "opus", "work_key", "composed", "conductor", "orchestra", "soloists", "choir", "category" };
+    private static readonly string[] ClassicalKeys = { "composer", "work", "section", "opus", "work_key", "composed", "conductor", "orchestra", "soloists", "choir", "category" };
+
+    /// <summary>The fields shown even when the file doesn't have them yet: a classical song's work, part (act) and
+    /// movement; a soundtrack's franchise and kind.</summary>
+    internal static string[] AlwaysFor(IReadOnlyList<LibTrack> tracks) =>
+        tracks.Any(t => t.Category == "classical") ? new[] { "composer", "work", "section", "movement_name", "movement", "conductor" }
+        : tracks.Any(t => t.Category == "soundtracks") ? new[] { "franchise", "st_type", "st_title" }
+        : Array.Empty<string>();
     private static readonly string[] SoundtrackKeys = { "franchise", "st_type", "st_title", "composer", "category" };
 
     private string[] ManyKeys() => ManyKeysFor(tracks);
@@ -167,6 +174,7 @@ public sealed class TagEditorScreen : ScreenPage
         "composer" => t.Composer,
         "conductor" => t.Conductor,
         "work" => t.WorkGuessed ? "" : t.Work,
+        "section" => t.SectionGuessed ? "" : t.Section,
         "opus" => t.Opus,
         "work_key" => t.WorkKey,
         "composed" => t.Composed,

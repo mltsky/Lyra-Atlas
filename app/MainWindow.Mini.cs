@@ -168,6 +168,7 @@ public partial class MainWindow
             new("settings.mini_animations", () => OnOff(config.MiniAnimations), d => config.MiniAnimations = !config.MiniAnimations, null, "look"),
             new("settings.mini_anim_speed", () => config.MiniAnimSpeed.ToString("0.##", CultureInfo.CurrentCulture) + "×", d =>
                 config.MiniAnimSpeed = Math.Round(Math.Clamp(config.MiniAnimSpeed + d * 0.25, 0.5, 2.5), 2), null, "look"),
+            new("settings.mini_album_kind", () => OnOff(config.MiniAlbumKind), d => config.MiniAlbumKind = !config.MiniAlbumKind, null, "look"),
             new("settings.mini_show_pin", () => OnOff(config.MiniShowPin), d =>
             {
                 config.MiniShowPin = !config.MiniShowPin;

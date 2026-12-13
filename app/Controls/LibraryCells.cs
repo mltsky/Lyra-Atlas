@@ -378,7 +378,20 @@ public sealed class AlbumRow : Border
 
     /// <param name="pictures">false: names only (no cover).</param>
     /// <param name="artistOnly">Under the name, the artist alone (no year, type or track count: the mini player).</param>
-    public void Bind(AlbumInfo album, bool cursor, IScreenHost host, double rowHeight, bool pictures = true, bool artistOnly = false)
+    /// <summary>An album's kind in a word: modern's genre, a soundtrack's medium (Game, Movie, TV show…), a classical work's form.</summary>
+    public static string KindOf(AlbumInfo album, IScreenHost host)
+    {
+        LibTrack? first = album.Tracks.FirstOrDefault();
+        if (first == null) return "";
+        if (first.Category == "soundtracks")
+            return album.Tracks.Select(t => t.SoundtrackType).FirstOrDefault(x => x.Length > 0) ?? "";
+        if (first.Category == "classical" && album.IsWork && album.Group is { Length: > 0 } form && form != "other")
+            return host.Loc["form." + form];
+        return album.Tracks.Select(t => GenreTree.Primary(t.Genre)).Where(g => g.Length > 0)
+            .GroupBy(g => g, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? "";
+    }
+
+    public void Bind(AlbumInfo album, bool cursor, IScreenHost host, double rowHeight, bool pictures = true, bool artistOnly = false, bool kind = false)
     {
         ScreenTheme style = host.Style;
         CornerRadius = new CornerRadius(style.Def.RowRadius);
@@ -403,13 +416,15 @@ public sealed class AlbumRow : Border
 
         List<string> parts = new();
         if ((artistOnly || style.Look.AlbumShowArtist) && album.Artist.Length > 0) parts.Add(album.Artist);
+        // (asked: the genre — a soundtrack's kind, game, film, show…; a work's form — after the artist, no counts)
+        if (kind && KindOf(album, host) is { Length: > 0 } k) parts.Add(k);
         string meta = CellHelper.AlbumMeta(album, host.Loc);
         if (!artistOnly && style.Look.AlbumShowMeta && meta.Length > 0) parts.Add(meta);
         NameText.SetParts(subtitle, parts, " · ", RomanPlace.Artists, host, 0.8);
         subtitle.Foreground = style.SecondaryBrush;
         subtitle.Visibility = parts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        right.Text = artistOnly ? "" : host.Loc.Format("library.count_tracks", album.Tracks.Count);
+        right.Text = artistOnly || kind ? "" : host.Loc.Format("library.count_tracks", album.Tracks.Count);
         right.Foreground = style.DimBrush;
 
         style.Mark.Apply(this, null, cursor, radius: style.Def.RowRadius);   // the row draws the bar itself: rounded corners, like the menus
@@ -700,7 +715,8 @@ public sealed class TrackRow : Border
     /// <param name="numberText">Se não for nulo, mostra o número da faixa antes da capa (lista de um álbum).</param>
     /// <param name="showCover">Mostra a capa pequena na linha (ignorada no modo compacto).</param>
     public void Bind(LibTrack track, bool cursor, bool isPlaying, string? numberText, IScreenHost host,
-        bool grabbed = false, double rowHeight = Height_, bool showCover = true, bool showAlbum = true, RomanPlace place = RomanPlace.Tracks, string? titleText = null)
+        bool grabbed = false, double rowHeight = Height_, bool showCover = true, bool showAlbum = true, RomanPlace place = RomanPlace.Tracks, string? titleText = null,
+        string? sideText = null)
     {
         string shownTitle = titleText ?? track.DisplayTitle;
         ScreenTheme style = host.Style;
@@ -717,7 +733,8 @@ public sealed class TrackRow : Border
         length.FontSize = fs * 0.85;
 
         // Texto
-        string artist = string.IsNullOrWhiteSpace(track.Artist) ? "" : track.Artist;
+        // (sideText: shown in the artist's place — a work's part, "Part One", on a work's page)
+        string artist = sideText ?? (string.IsNullOrWhiteSpace(track.Artist) ? "" : track.Artist);
         string album = !showAlbum || string.IsNullOrWhiteSpace(track.Album) ? "" : " · " + track.Album;
         title.Foreground = isPlaying ? style.AccentBrush : style.TextBrush;
         texts.Opacity = track.Banned ? 0.45 : 1;

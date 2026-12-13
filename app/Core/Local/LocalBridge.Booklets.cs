@@ -18,13 +18,15 @@ public sealed partial class LocalBridge
         List<string> urls = m.Bool("all") ? store.Tracks.Select(t => t.Path).ToList() : Strings(m, "urls").ToList();
         if (urls.Count == 0) { ok = false; error = "missing_urls"; return true; }
         if (bookletsRunning) { ok = false; error = "busy"; return true; }
-        FindBooklets(urls, quiet: false, then: null);
+        FindBooklets(urls, quiet: false, then: null, artistAs: m.Str("artist"), albumAs: m.Str("album"));
         return true;
     }
 
     /// <summary>The albums' booklets fetched (those with a release id and no booklet folder yet); then <paramref name="then"/>.</summary>
-    private void FindBooklets(List<string> urls, bool quiet, Action? then)
+    private void FindBooklets(List<string> urls, bool quiet, Action? then, string? artistAs = null, string? albumAs = null)
     {
+        // (other names given: the album is looked up by them, its own release id left aside)
+        bool renamed = !string.IsNullOrWhiteSpace(artistAs) && !string.IsNullOrWhiteSpace(albumAs);
         // one per album folder: its release id (from any of its songs)
         // (an album with no release id: looked up on MusicBrainz by its artist and title, see below)
         var albums = Snapshot(urls)
@@ -35,6 +37,7 @@ public sealed partial class LocalBridge
                           Name: g.First().Tag("album"),
                           Artist: g.Select(t => t.Tag("album_artist")).FirstOrDefault(a => a.Length > 0) ?? g.First().Tag("artist"),
                           Count: g.Count()))
+            .Select(a => renamed ? (a.Folder, Release: "", Name: albumAs!.Trim(), Artist: artistAs!.Trim(), a.Count) : a)
             .Where(a => a.Release.Length > 0 || a.Name.Length > 0)
             .Where(a => !HasBooklet(a.Folder))
             .ToList();

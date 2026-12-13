@@ -1,0 +1,10 @@
+Lyra media server plugin
+
+Third-party software in this package:
+- .NET and ASP.NET Core (Kestrel) — MIT License — https://github.com/dotnet
+- LibVLCSharp — LGPL-2.1 — https://code.videolan.org/videolan/LibVLCSharp
+  (the plugin uses the VLC that comes with Lyra; no VLC files are in this package)
+- TagLib# — LGPL-2.1 — https://github.com/mono/taglib-sharp
+- System.Drawing.Common — MIT License
+
+The Subsonic API is implemented from its public documentation (subsonic.org, opensubsonic.netlify.app).

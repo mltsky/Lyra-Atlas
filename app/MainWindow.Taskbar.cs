@@ -8,9 +8,6 @@ namespace HtpcPlayer;
 // window and the desktop mode's.
 public partial class MainWindow
 {
-    private ThumbButtonInfo? thumbPlay;
-    private string shownCardKey = "";
-    private readonly List<ThumbButtonInfo> thumbPlays = new();
 
     private static ImageSource Glyph(string pathData)
     {
@@ -88,7 +85,6 @@ public partial class MainWindow
             info.ThumbButtonInfos.Add(set.Menu);
             window.TaskbarItemInfo = info;
             thumbSets.Add(set);
-            UseTaskbarCard(window);   // (the preview: the song's or the disc's card, when asked)
             RefreshTaskbarButtons();
         }
         catch (Exception ex)
@@ -106,12 +102,6 @@ public partial class MainWindow
         bool playing = video ? moviePlayer.IsPlaying : state.IsPlaying;
         bool something = video || (state.Track != null && state.PlayStateName != "stopped");
         bool disc = video && moviePlayer.PlayingDisc;
-        string cardKey = (video ? "video|" + moviePlayer.CurrentItem!.Id : state.Track?.Url ?? "") + "|" + playing + "|" + something;
-        if (cardKey != shownCardKey)
-        {
-            shownCardKey = cardKey;
-            RefreshTaskbarCard();
-        }
         foreach (ThumbSet b in thumbSets)
         {
             b.Play.ImageSource = playing ? PauseGlyph : PlayGlyph;

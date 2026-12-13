@@ -21,6 +21,10 @@ public static class MusicBrainzLookup
         public string Work { get; init; } = "";
         public string MovementName { get; init; } = "";
         public int Movement { get; init; }
+        /// <summary>A big work's part or act (the parent work's parent is the work: Passion › Part One › No. 1).</summary>
+        public string Section { get; init; } = "";
+        /// <summary>The parent work's id (to look one level up).</summary>
+        public string ParentWorkId { get; init; } = "";
         public string Composer { get; init; } = "";
         public string Conductor { get; init; } = "";
     }
@@ -153,17 +157,18 @@ public static class MusicBrainzLookup
                 JsonElement? recording = track.Obj("recording");
                 string title = track.Str("title") ?? recording?.Str("title") ?? "";
                 string artist = track.Arr("artist-credit").Any() ? Credit(track) : rel.Artist;
-                (string work, string movementName, int movement, string composer) = WorkOf(recording);
+                (string work, string movementName, int movement, string composer, string parentId) = WorkOf(recording);
                 string conductor = recording?.Arr("relations").Where(x => x.Str("type") == "conductor").Select(x => x.Obj("artist")?.Str("name") ?? "")
                                              .FirstOrDefault(n => n.Length > 0) ?? "";
                 rel.Tracks.Add(new MbTrack(disc, (int)track.Num("position"), track.Str("number") ?? "", title, artist,
                                            track.Arr("artist-credit").Any() ? FirstArtistId(track) : rel.ArtistId,
                                            (long)track.Num("length"), recording?.Str("id") ?? "")
                 {
-                    Work = work, MovementName = movementName, Movement = movement, Composer = composer, Conductor = conductor,
+                    Work = work, MovementName = movementName, Movement = movement, Composer = composer, Conductor = conductor, ParentWorkId = parentId,
                 });
             }
         }
+        await AddSectionsAsync(rel, token).ConfigureAwait(false);
         return rel;
     }
 
@@ -282,11 +287,50 @@ public static class MusicBrainzLookup
     /// The work a recording performs: a movement's parent work ("Symphony No. 5 in C minor, Op. 67") with the movement
     /// ("Allegro con brio", its number), or the work itself; and its composer (the work's or the parent's).
     /// </summary>
-    private static (string Work, string MovementName, int Movement, string Composer) WorkOf(JsonElement? recording)
+    /// <summary>
+    /// Big works have one more level: a Passion's number is part of "Part One", which is part of the Passion. The parent
+    /// works are looked up once each (at most 12, a second apart as MusicBrainz asks); one with a parent of its own is a
+    /// part: its songs get it as their section, and the grandparent as their work.
+    /// </summary>
+    private static async Task AddSectionsAsync(Release rel, CancellationToken token)
     {
-        if (recording is not JsonElement r) return ("", "", 0, "");
+        List<string> parents = rel.Tracks.Select(t => t.ParentWorkId).Where(id => id.Length > 0).Distinct().Take(12).ToList();
+        foreach (string parentId in parents)
+        {
+            if (token.IsCancellationRequested) return;
+            JsonElement? root;
+            try { root = await Fetch($"https://musicbrainz.org/ws/2/work/{parentId}?fmt=json&inc=work-rels", token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
+            catch { continue; }
+            if (root is not JsonElement w) continue;
+            JsonElement up = w.Arr("relations").FirstOrDefault(x => x.Str("type") == "parts" && x.Str("direction") == "backward" && x.Obj("work") != null);
+            if (up.ValueKind != JsonValueKind.Object || up.Obj("work") is not JsonElement grand) continue;
+            string grandTitle = grand.Str("title") ?? "";
+            string partTitle = w.Str("title") ?? "";
+            if (grandTitle.Length == 0) continue;
+            string section = partTitle.StartsWith(grandTitle, StringComparison.OrdinalIgnoreCase) ? partTitle[grandTitle.Length..].TrimStart(':', ' ', ',', '-', '–') : partTitle;
+            for (int i = 0; i < rel.Tracks.Count; i++)
+                if (rel.Tracks[i].ParentWorkId == parentId)
+                {
+                    MbTrack t = rel.Tracks[i];
+                    // the number's name without the part in front ("Erster Teil: Nr. 1 Chor" → "Nr. 1 Chor"), its number from it
+                    string name = t.MovementName.StartsWith(section, StringComparison.OrdinalIgnoreCase) ? t.MovementName[section.Length..].TrimStart(':', ' ', ',', '-', '–') : t.MovementName;
+                    WorkStructure.Parsed p = WorkStructure.Parse("Work: " + name);
+                    rel.Tracks[i] = t with
+                    {
+                        Work = grandTitle, Section = section,
+                        MovementName = p.Name.Length > 0 ? p.Name : name,
+                        Movement = p.Number > 0 ? p.Number : t.Movement,
+                    };
+                }
+        }
+    }
+
+    private static (string Work, string MovementName, int Movement, string Composer, string ParentId) WorkOf(JsonElement? recording)
+    {
+        if (recording is not JsonElement r) return ("", "", 0, "", "");
         JsonElement? work = r.Arr("relations").Where(x => x.Str("type") == "performance" && x.Str("target-type") == "work").Select(x => x.Obj("work")).FirstOrDefault(found => found != null);
-        if (work is not JsonElement w) return ("", "", 0, "");
+        if (work is not JsonElement w) return ("", "", 0, "", "");
         string title = w.Str("title") ?? "";
         string Composer(JsonElement e) => e.Arr("relations").Where(x => x.Str("type") is "composer" or "writer").Select(x => x.Obj("artist")?.Str("name") ?? "").FirstOrDefault(n => n.Length > 0) ?? "";
         string composer = Composer(w);
@@ -305,9 +349,9 @@ public static class MusicBrainzLookup
                 if (number == 0) number = RomanNumber(roman.Groups[1].Value);
                 movementName = roman.Groups[2].Value;
             }
-            return (parentTitle, movementName, number, composer);
+            return (parentTitle, movementName, number, composer, parent.Str("id") ?? "");
         }
-        return (title, "", 0, composer);
+        return (title, "", 0, composer, "");
     }
 
     private static int RomanNumber(string roman)
@@ -486,6 +530,7 @@ public static class MusicBrainzLookup
             }
             Add("composer", track.Composer);
             Add("work", track.Work);
+            Add("section", track.Section);
             Add("movement_name", track.MovementName);
             if (track.Movement > 0) Add("movement", track.Movement.ToString(CultureInfo.InvariantCulture));
             Add("conductor", track.Conductor);

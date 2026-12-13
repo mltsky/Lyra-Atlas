@@ -28,7 +28,7 @@ MusicBee's plugin API cannot write a tag by name; it only sees the fields MusicB
 
 ## Protocol (version 1)
 
-JSON messages. Full list with examples is in the plugin history ([docs/legacy/plugin-history.pt-BR.md](legacy/plugin-history.pt-BR.md), Portuguese); the summary:
+JSON messages, in summary:
 
 **Server → app:** `hello`, `state`, `position`, `artwork`, `event` (`tags_changed`, `queue_changed`, `library_changed`, `playlists_changed`, `lyrics_ready`), `output_devices`, `ack`, plus replies (`tracks`, `queue`, `playlists`, `cover`, `tags`, `lyrics`, `backups`, job messages…).
 

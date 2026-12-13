@@ -1,0 +1,185 @@
+{
+  "id": "soulseek",
+  "name": "Soulseek",
+  "version": "1.0.0",
+  "author": "Lyra",
+  "description": "Search the Soulseek network and download albums into Lyra's new-music review. Shares your library while it's connected, if you like.",
+  "homepage": "https://github.com/mltsky/Lyra-Atlas",
+  "minAppVersion": "2.37.0",
+  "permissions": [
+    "run",
+    "network"
+  ],
+  "service": {
+    "command": "bin\\LyraSoulseek.exe",
+    "capabilities": [
+      "search",
+      "download",
+      "share"
+    ],
+    "protocol": 1
+  },
+  "settings": [
+    {
+      "id": "username",
+      "type": "text",
+      "required": true,
+      "title": {
+        "en": "User name",
+        "pt-BR": "Nome de usuário",
+        "es": "Nombre de usuario"
+      },
+      "help": {
+        "en": "Your Soulseek name. A name nobody uses yet becomes your account the first time you connect.",
+        "pt-BR": "Seu nome no Soulseek. Um nome que ninguém usa vira sua conta na primeira conexão.",
+        "es": "Tu nombre en Soulseek. Un nombre que nadie usa se vuelve tu cuenta la primera vez que te conectas."
+      }
+    },
+    {
+      "id": "password",
+      "type": "password",
+      "required": true,
+      "title": {
+        "en": "Password",
+        "pt-BR": "Senha",
+        "es": "Contraseña"
+      },
+      "help": {
+        "en": "Kept encrypted for your Windows user.",
+        "pt-BR": "Guardada criptografada para o seu usuário do Windows.",
+        "es": "Se guarda cifrada para tu usuario de Windows."
+      }
+    },
+    {
+      "id": "share",
+      "type": "toggle",
+      "default": "true",
+      "title": {
+        "en": "Share my library",
+        "pt-BR": "Compartilhar minha biblioteca",
+        "es": "Compartir mi biblioteca"
+      },
+      "help": {
+        "en": "Others can search and download your library's songs while you're connected. Many people only share with those who share.",
+        "pt-BR": "Outras pessoas podem buscar e baixar as músicas da sua biblioteca enquanto você está conectado. Muita gente só compartilha com quem compartilha.",
+        "es": "Otros pueden buscar y descargar las canciones de tu biblioteca mientras estás conectado. Mucha gente solo comparte con quien comparte."
+      }
+    },
+    {
+      "id": "upload_slots",
+      "type": "number",
+      "default": "3",
+      "min": 1,
+      "max": 20,
+      "title": {
+        "en": "Upload slots",
+        "pt-BR": "Envios simultâneos",
+        "es": "Subidas simultáneas"
+      },
+      "help": {
+        "en": "How many people can download from you at once.",
+        "pt-BR": "Quantas pessoas podem baixar de você ao mesmo tempo.",
+        "es": "Cuántas personas pueden descargar de ti a la vez."
+      }
+    },
+    {
+      "id": "listen_port",
+      "type": "number",
+      "default": "50300",
+      "min": 1024,
+      "max": 65535,
+      "title": {
+        "en": "Port",
+        "pt-BR": "Porta",
+        "es": "Puerto"
+      },
+      "help": {
+        "en": "The port others connect to. Forward it in your router for faster, more reliable transfers.",
+        "pt-BR": "A porta em que os outros se conectam. Libere-a no roteador para transferências mais rápidas e estáveis.",
+        "es": "El puerto al que se conectan los demás. Ábrelo en el router para transferencias más rápidas y estables."
+      }
+    },
+    {
+      "id": "stay_online",
+      "type": "toggle",
+      "default": "false",
+      "title": {
+        "en": "Stay connected",
+        "pt-BR": "Ficar conectado",
+        "es": "Seguir conectado"
+      },
+      "help": {
+        "en": "Keep Soulseek connected while Lyra is open (to keep sharing). Off: it disconnects 10 minutes after you last used it.",
+        "pt-BR": "Manter o Soulseek conectado enquanto o Lyra estiver aberto (para continuar compartilhando). Desligado: desconecta 10 minutos depois do último uso.",
+        "es": "Mantener Soulseek conectado mientras Lyra esté abierto (para seguir compartiendo). Apagado: se desconecta 10 minutos después del último uso."
+      }
+    },
+    {
+      "id": "download_folder",
+      "type": "folder",
+      "default": "",
+      "title": {
+        "en": "Downloads go to",
+        "pt-BR": "Os downloads vão para",
+        "es": "Las descargas van a"
+      },
+      "help": {
+        "en": "Where finished albums are moved. Empty: the new-music folder (the review takes them from there), or Music\\Soulseek when there's none.",
+        "pt-BR": "Para onde os álbuns terminados são movidos. Vazio: a pasta de músicas novas (a revisão os pega de lá), ou Música\\Soulseek quando não há uma.",
+        "es": "Adónde se mueven los álbumes terminados. Vacío: la carpeta de música nueva (la revisión los toma de ahí), o Música\\Soulseek si no hay."
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "open",
+      "type": "source",
+      "places": [
+        "tools"
+      ],
+      "query": "",
+      "title": {
+        "en": "Find music on Soulseek",
+        "pt-BR": "Buscar músicas no Soulseek",
+        "es": "Buscar música en Soulseek"
+      },
+      "shortTitle": {
+        "en": "Soulseek",
+        "pt-BR": "Soulseek",
+        "es": "Soulseek"
+      }
+    },
+    {
+      "id": "find_album",
+      "type": "source",
+      "places": [
+        "album"
+      ],
+      "query": "{albumartist} {album}",
+      "requires": [
+        "album"
+      ],
+      "title": {
+        "en": "Find on Soulseek",
+        "pt-BR": "Buscar no Soulseek",
+        "es": "Buscar en Soulseek"
+      }
+    },
+    {
+      "id": "find_artist",
+      "type": "source",
+      "places": [
+        "artist"
+      ],
+      "query": "{artist}",
+      "requires": [
+        "artist"
+      ],
+      "title": {
+        "en": "Find on Soulseek",
+        "pt-BR": "Buscar no Soulseek",
+        "es": "Buscar en Soulseek"
+      }
+    }
+  ]
+}

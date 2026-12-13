@@ -19,10 +19,14 @@ public partial class MainWindow
     private bool TakeOpenWithFiles(string[] args)
     {
         List<string> found = new();
+        // add-on packages (a .lyraplugin double-clicked in Explorer): installed
+        List<string> packages = args.Select(a => a.Trim().Trim('"')).Where(a => a.Length > 0 && File.Exists(a) && AddonManager.IsPackage(a)).ToList();
+        if (packages.Count > 0) Dispatcher.BeginInvoke(new Action(() => InstallAddons(packages)), DispatcherPriority.ApplicationIdle);
         foreach (string raw in args)
         {
             string arg = raw.Trim().Trim('"');
             if (arg.StartsWith("--", StringComparison.Ordinal) || arg.Length == 0) continue;
+            if (AddonManager.IsPackage(arg)) continue;
             try
             {
                 if (File.Exists(arg))
@@ -39,7 +43,7 @@ public partial class MainWindow
             }
         }
         if (args.Any(a => a.Trim().Equals("--enqueue", StringComparison.OrdinalIgnoreCase))) openWithEnqueue = true;
-        if (found.Count == 0) return false;
+        if (found.Count == 0) return packages.Count > 0;
         openWithFiles.AddRange(found);
         if (openWithTimer == null)
         {

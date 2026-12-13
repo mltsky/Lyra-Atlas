@@ -46,7 +46,8 @@ public sealed class DesktopTagEditor : Grid
     private readonly WrapPanel covers = new() { Margin = new Thickness(28, 4, 28, 4), Visibility = Visibility.Collapsed };
     private readonly TextBlock status = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly DeskButton close;
-    private readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+    // (a wrap panel: with the tag tools the buttons take two lines in a narrow window)
+    private readonly WrapPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     private Border saveButton = null!, coverButton = null!, undoButton = null!, revertButton = null!;
 
     private readonly List<Field> fields = new();
@@ -178,6 +179,7 @@ public sealed class DesktopTagEditor : Grid
                 List<string> values = tracks.Select(t => key == "artist" ? t.Artist : TagEditorScreen.ValueOf(t, key)).Distinct().ToList();
                 fields.Add(NewField(def.Key, def.Label, def.Numeric, values.Count == 1 ? values[0] : "", values.Count > 1));
             }
+            AddRomanFields();
         }
         else
         {
@@ -212,6 +214,7 @@ public sealed class DesktopTagEditor : Grid
             List<string> values = tracks.Select(t => key == "artist" ? t.Artist : TagEditorScreen.ValueOf(t, key)).Distinct().ToList();
             fields.Add(NewField(def.Key, def.Label, def.Numeric, values.Count == 1 ? values[0] : "", values.Count > 1));
         }
+        AddRomanFields();
     }
 
     /// <summary>All the songs' tags came: every field but the title and the number, with what they share.</summary>
@@ -222,14 +225,39 @@ public sealed class DesktopTagEditor : Grid
         foreach (var (key, label, numeric) in TagEditorScreen.TrackFields.Concat(TagEditorScreen.ExtraFields))
         {
             if (key is "title" or "track_no") continue;   // (each song's own)
-            bool known = TagEditorScreen.TrackFields.Any(f => f.Key == key) || all.Any(e => e.TryGetProperty(key, out _));
+            bool known = TagEditorScreen.TrackFields.Any(f => f.Key == key) || all.Any(e => e.TryGetProperty(key, out _))
+                || (key is not "movement_name" and not "movement" && TagEditorScreen.AlwaysFor(tracks).Contains(key));
             if (!known) continue;
             List<string> values = all.Select(e => e.Str(key) ?? "").Distinct().ToList();
             fields.Add(NewField(key, label, numeric, values.Count == 1 ? values[0] : "", values.Count > 1));
         }
+        AddRomanFields();
         status.Text = "";
         BuildForm();
     }
+
+    /// <summary>
+    /// The romanized names (an artist, album or title in another script): shown as fields of their own, after the tags.
+    /// They aren't written in the files — they're Lyra's romanizations (empty: worked out by itself again).
+    /// </summary>
+    private void AddRomanFields()
+    {
+        string Value(string key) => fields.FirstOrDefault(f => f.Key == key)?.Original ?? "";
+        foreach ((string key, string source, string label) in new[]
+                 {
+                     ("roman:artist", "artist", "tags.roman_artist"), ("roman:album_artist", "album_artist", "tags.roman_album_artist"),
+                     ("roman:album", "album", "tags.roman_album"), ("roman:title", "title", "tags.roman_title"),
+                 })
+        {
+            string name = Value(source).Trim();
+            if (name.Length == 0 || !Romanizer.NeedsRomanization(name) || fields.Any(f => f.Key == key)) continue;
+            if (source == "album_artist" && name == Value("artist").Trim()) continue;
+            fields.Add(NewField(key, label, false, host.RomanizationOf(name) ?? "", false));
+            romanOf[key] = name;
+        }
+    }
+
+    private readonly Dictionary<string, string> romanOf = new();   // a romanized field's key → the name it's for
 
     private Field NewField(string key, string labelKey, bool numeric, string value, bool mixed) =>
         new() { Key = key, Label = L(labelKey), Numeric = numeric, Original = value, Mixed = mixed };
@@ -253,14 +281,18 @@ public sealed class DesktopTagEditor : Grid
         fields.Clear();
         foreach (var (key, label, numeric) in TagEditorScreen.TrackFields)
             fields.Add(NewField(key, label, numeric, all.Str(key) ?? "", false));
+        // (a classical song's work, part and movement, a soundtrack's franchise: shown even when the file has none yet)
+        string[] always = TagEditorScreen.AlwaysFor(tracks);
         foreach (var (key, label, numeric) in TagEditorScreen.ExtraFields)
-            if (all.ValueKind == JsonValueKind.Object && all.TryGetProperty(key, out _))
-                fields.Add(NewField(key, label, numeric, all.Str(key) ?? "", false));
+            if (all.ValueKind == JsonValueKind.Object && all.TryGetProperty(key, out _) || always.Contains(key))
+                if (!fields.Any(f => f.Key == key))
+                    fields.Add(NewField(key, label, numeric, all.ValueKind == JsonValueKind.Object ? all.Str(key) ?? "" : "", false));
         List<string> parts = new();
         if (message.Obj("properties") is JsonElement props)
             foreach (string key in new[] { "format", "bitrate", "sample_rate" })
                 if (props.Str(key) is { Length: > 0 } v) parts.Add(v);
         info.Text = string.Join("  ·  ", parts);
+        AddRomanFields();
         status.Text = "";
         BuildForm();
     }
@@ -376,13 +408,59 @@ public sealed class DesktopTagEditor : Grid
     {
         buttons.Children.Clear();
         coverButton = Button("tags.find_cover", FindCover);
+        Border fileCover = Button("tags.cover_file", CoverFromFile);
+        Border noCover = Button("tags.cover_remove", () => { });   // (its menu: below)
+        noCover.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (busy || tracks.Count == 0) return;
+            DeskMenu.Show(noCover, look, new List<DeskMenu.Item>
+            {
+                new(L("tags.cover_remove_ask"), null),
+                DeskMenu.Item.Line,
+                new(L("tags.cover_remove_go"), () =>
+                {
+                    busy = true;
+                    status.Text = L("tags.cover_applying");
+                    PaintButtons();
+                    host.Send(new { cmd = "remove_cover", urls = tracks.Select(t => t.Url).ToList() });
+                }, "clear"),
+                new(L("tags.cancel"), null, "back"),
+            });
+        };
         undoButton = Button("tags.undo_last", () => host.Send(new { cmd = "list_backups" }));
         revertButton = Button("tags.revert_all", () =>
         {
             foreach (Field f in fields) f.Box.Text = f.Original;
         });
         saveButton = Button("tags.save", Save, main: true);
-        foreach (Border b in new[] { coverButton, undoButton, revertButton, saveButton }) buttons.Children.Add(b);
+        // the tag tools for these songs: their tags downloaded again (MusicBrainz, then VGMdb / Discogs), and cleaned up
+        Border download = Button("review.retag", () => host.RetagAlbums(tracks.Select(t => t.Url).ToList()));
+        Border clean = Button("tools.clean", () =>
+        {
+            host.Send(new { cmd = "clean_tags", urls = tracks.Select(t => t.Url).ToList() });
+            host.ShowToast(host.Loc.Format("tools.clean_started", tracks.Count));
+        });
+        foreach (Border b in new[] { download, clean, coverButton, fileCover, noCover, undoButton, revertButton, saveButton }) buttons.Children.Add(b);
+    }
+
+    /// <summary>A picture from the computer (Windows' file picker) put in the songs as their cover.</summary>
+    private void CoverFromFile()
+    {
+        if (busy || tracks.Count == 0) return;
+        Microsoft.Win32.OpenFileDialog pick = new()
+        {
+            Filter = L("tags.cover_file_filter") + "|*.jpg;*.jpeg;*.png;*.webp;*.bmp",
+            InitialDirectory = System.IO.Path.GetDirectoryName(tracks[0].Url) ?? "",
+        };
+        if (pick.ShowDialog() != true) return;
+        byte[] data;
+        try { data = System.IO.File.ReadAllBytes(pick.FileName); }
+        catch (Exception ex) { status.Text = ex.Message; return; }
+        busy = true;
+        status.Text = L("tags.cover_applying");
+        PaintButtons();
+        host.Send(new { cmd = "set_cover", urls = tracks.Select(t => t.Url).ToList(), data = Convert.ToBase64String(data) });
     }
 
     private void PaintButtons()
@@ -431,7 +509,21 @@ public sealed class DesktopTagEditor : Grid
     private void Save()
     {
         if (busy) return;
-        Dictionary<string, string> changes = fields.Where(f => f.Dirty).ToDictionary(f => f.Key, f => f.Box.Text.Trim());
+        // the romanized names: Lyra's own, saved at once (not in the files)
+        bool romanSaved = false;
+        foreach (Field f in fields.Where(f => f.Dirty && f.Key.StartsWith("roman:", StringComparison.Ordinal)).ToList())
+        {
+            if (romanOf.TryGetValue(f.Key, out string? name)) host.SetRomanization(name, f.Box.Text.Trim());
+            f.Original = f.Box.Text;
+            romanSaved = true;
+        }
+        Dictionary<string, string> changes = fields.Where(f => f.Dirty && !f.Key.StartsWith("roman:", StringComparison.Ordinal)).ToDictionary(f => f.Key, f => f.Box.Text.Trim());
+        if (changes.Count == 0 && romanSaved)
+        {
+            status.Text = L("tags.saved");
+            PaintButtons();
+            return;
+        }
         if (changes.Count == 0)
         {
             host.ShowToast(L("tags.no_changes"));

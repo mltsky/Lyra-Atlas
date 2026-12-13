@@ -41,16 +41,10 @@ public partial class MainWindow
         List<string> list = urls.ToList();
         // the song's folder (an album's: its first song's), in the File Explorer with the file selected
         PopupItem folder = new() { Label = loc["tools.open_folder"], Activate = () => OpenInExplorer(list.FirstOrDefault()) };
-        if (!client.IsLocal)
-            return new[] { folder, new PopupItem { Label = loc["tools.mb_lookup"], Activate = () => ShowToast(loc["tools.need_standalone"]) } };
+        if (!client.IsLocal) return new[] { folder };
+        // ("Look up on MusicBrainz" is gone: "Download Tags" looks there first)
         List<PopupItem> items = new()
         {
-            new PopupItem
-            {
-                Label = loc["tools.mb_lookup"],
-                Value = () => loc[config.MbConfirm ? "tools.mode_confirm_short" : "tools.mode_auto_short"],
-                Activate = () => client.Send(new { cmd = "mb_lookup", urls = list }),
-            },
             // soundtracks above all: VGMdb and Discogs (they always show what they found first)
             new PopupItem
             {
@@ -164,6 +158,10 @@ public partial class MainWindow
             ShowToast(loc.Format("tools.folder_failed", ex.Message));
         }
     }
+
+    public void ShareLyrics(string url) => AskShareLyrics(url);
+
+    public void SoundtrackAction(string name, List<LibTrack> songs, string what) => libraryScreen.SoundtrackAction(name, songs, what);
 
     /// <summary>Sharing a song's lyrics on LRCLIB is public: asked first, Cancel first.</summary>
     private void AskShareLyrics(string url)
@@ -322,13 +320,42 @@ public partial class MainWindow
         return false;
     }
 
+    private bool awaitingShortcutUndo;
+    private string? shortcutUndoJob;
+
+    public void StopPlayback()
+    {
+        if (ThumbsOnVideo) moviePlayer.Close();
+        else if (connected) client.Send(new { cmd = "stop" });
+        RefreshTaskbarButtons();
+    }
+
+    /// <summary>Ctrl+Z: the last tag change put back (Ctrl+Alt+Z: the last undo done again).</summary>
+    public void UndoLastTagChange(bool redo)
+    {
+        awaitingShortcutUndo = true;
+        client.Send(new { cmd = redo ? "redo_last" : "undo_last" });
+    }
+
     /// <summary>A tool command was refused: said plainly (true = handled).</summary>
     private bool ToolsAckFailed(string cmd, string error)
     {
+        if (cmd is "undo_last" or "redo_last")
+        {
+            awaitingShortcutUndo = false;
+            ShowToast(error switch
+            {
+                "nothing_to_undo" => loc["tags.no_backups"],
+                "nothing_to_redo" => loc["tags.nothing_to_redo"],
+                "busy" => loc["tools.busy"],
+                _ => loc.Format("toast.command_failed", cmd, error),
+            });
+            return true;
+        }
         if (cmd is not ("clean_tags" or "organize" or "organize_preview" or "organize_back" or "mb_lookup" or "mb_choose" or "mb_apply" or "mb_search" or "mb_skip" or "inbox_check"
                         or "lyrics_find" or "lyrics_search" or "lyrics_save" or "lyrics_publish"
                         or "set_category" or "review_category" or "review_previews"
-                        or "review_apply" or "review_get" or "review_search" or "review_choose" or "review_edit" or "review_cover" or "review_refuse" or "review_state"))
+                        or "review_apply" or "review_get" or "review_search" or "review_choose" or "review_edit" or "review_cover" or "review_refuse" or "review_dismiss" or "review_state"))
             return false;
         ShowToast(error switch
         {
@@ -446,7 +473,7 @@ public partial class MainWindow
         if (!client.IsLocal) { ShowToast(loc["tools.need_standalone"]); return; }
         organizeUrls = null;
         organizeAll = true;
-        client.Send(new { cmd = "organize_preview", all = true });
+        client.Send(new { cmd = "organize_preview", all = true, limit = 5000 });
     }
 
     void HtpcPlayer.Controls.Desktop.IDesktopHost.OrganizeAsk(IReadOnlyList<string>? urls)
@@ -456,7 +483,7 @@ public partial class MainWindow
         if (urls.Count == 0) { ShowToast(loc["tools.organize_nothing"]); return; }
         organizeUrls = urls.ToList();
         organizeAll = false;
-        client.Send(new { cmd = "organize_preview", urls });
+        client.Send(new { cmd = "organize_preview", urls, limit = 5000 });
     }
 
     bool HtpcPlayer.Controls.Desktop.IDesktopHost.CanOrganize => client.IsLocal;
@@ -520,7 +547,7 @@ public partial class MainWindow
         if (urls.Count == 0) { ShowToast(loc["tools.organize_nothing"]); return; }
         organizeUrls = urls;
         organizeAll = false;
-        client.Send(new { cmd = "organize_preview", urls });
+        client.Send(new { cmd = "organize_preview", urls, limit = 5000 });
     }
 
     /// <summary>"Move 24 songs into D:\Music?" with the first new places, Cancel first (a quick A never moves anything).</summary>
@@ -541,7 +568,41 @@ public partial class MainWindow
         }
         if (DesktopVisible)
         {
-            // asked in the desktop window (the TV window is hidden)
+            // asked in the desktop window: every move listed, each one ticked; untick to leave it where it is
+            List<(string From, string To)> moves = m.Arr("items").Select(item => (item.Str("from") ?? "", item.Str("to") ?? "")).Where(x => x.Item1.Length > 0).ToList();
+            if (moves.Count == moving)
+            {
+                HashSet<int> chosen = new(Enumerable.Range(0, moves.Count));
+                string Shown(string to) => to.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? to[root.Length..].TrimStart('\\', '/') : to;
+                List<PopupItem> rows = new()
+                {
+                    new PopupItem
+                    {
+                        Label = loc[copy ? "tools.organize_go_copy" : "tools.organize_go"], Value = () => loc.Format("tools.organize_count", chosen.Count, moves.Count),
+                        Activate = () =>
+                        {
+                            if (chosen.Count == 0) return;
+                            client.Send(new { cmd = "organize", urls = chosen.OrderBy(i => i).Select(i => moves[i].From).ToList() });
+                        },
+                    },
+                    new PopupItem { Label = loc["tools.pick_all"], KeepOpen = true, Activate = () => { for (int i = 0; i < moves.Count; i++) chosen.Add(i); } },
+                    new PopupItem { Label = loc["tools.pick_none"], KeepOpen = true, Activate = () => chosen.Clear() },
+                };
+                for (int i = 0; i < moves.Count; i++)
+                {
+                    int n = i;
+                    rows.Add(new PopupItem
+                    {
+                        Label = Path.GetFileName(moves[n].From) + "   →   " + Shown(moves[n].To),
+                        Value = () => chosen.Contains(n) ? "✓" : "",
+                        KeepOpen = true,
+                        Activate = () => { if (!chosen.Remove(n)) chosen.Add(n); },
+                    });
+                }
+                string heading = loc.Format(copy ? "tools.organize_ask_copy" : "tools.organize_ask", moving) + (root.Length > 0 ? "  ·  " + root : "");
+                desktopWindow!.ShowMenu(heading, rows, 0);
+                return;
+            }
             List<string> places = m.Arr("items").Take(8).Select(item =>
             {
                 string to = item.Str("to") ?? "";
@@ -933,6 +994,12 @@ public partial class MainWindow
         if (AppMode.Movies) return;
         BeginCategory("settings.cat.tagfiles");
         AddRow("genres.menu", () => "…", null, GenreCleanupMenu);   // (both players: the tags are written by either)
+        // the music source plugins (Soulseek...): their Find music menu
+        foreach (PluginInfo source in SourcePlugins)
+        {
+            PluginInfo p = source;
+            AddRow(loc.Format("source.open", p.Manifest.Name), () => sources.TryGetValue(p.Manifest.Id, out MusicSource? s) ? SourceStateText(s) : "…", null, () => OpenSource(p, ""));
+        }
         if (!IsStandalone)
         {
             AddRow("tools.need_standalone_row", () => "", null, () => SwitchPlayerMode("standalone"));

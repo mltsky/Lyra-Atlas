@@ -58,8 +58,19 @@ public sealed class SpectrumView : FrameworkElement
         hooked = false;
     }
 
+    private long lastFrame;
+
+    /// <summary>The most frames a second it's drawn (the desktop window: 30).</summary>
+    public int MaxFps { get; set; } = 60;
+    private bool wasQuiet;
+
     private void OnRendering(object? sender, EventArgs e)
     {
+        // (in the desktop window, 30 frames a second at most: drawn more often, the frosted glass over it — which blurs
+        // what's behind — was redrawn every time too, and the window got slow)
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (now - lastFrame < System.Diagnostics.Stopwatch.Frequency / (MaxFps + 1)) return;
+        lastFrame = now;
         count = source.GetBands(raw);
 
         // Sobe rápido, desce devagar (e o "pico" desce ainda mais devagar)
@@ -70,10 +81,30 @@ public sealed class SpectrumView : FrameworkElement
             shown[i] = target > shown[i] ? shown[i] + (target - shown[i]) * 0.6f : shown[i] * fall;
             peaks[i] = shown[i] > peaks[i] ? shown[i] : Math.Max(0, peaks[i] - 0.012f);
         }
+        // (silence: drawn once, then left alone until there's sound)
+        bool quiet = true;
+        for (int i = 0; i < count && quiet; i++) if (shown[i] > 0.004f || peaks[i] > 0.004f) quiet = false;
+        if (quiet && wasQuiet) return;
+        wasQuiet = quiet;
         InvalidateVisual();
     }
 
+    // the bars' brushes, made once for their colors (not a new brush for every bar, every frame)
+    private Brush?[] brushCache = Array.Empty<Brush?>();
+    private string brushKey = "";
+
     private Brush BrushFor(int i, int n, double top)
+    {
+        string key = ColorMode + "|" + n + "|" + Accent + "|" + Secondary + "|" + BarOpacity;
+        if (key != brushKey || brushCache.Length != n)
+        {
+            brushKey = key;
+            brushCache = new Brush?[n];
+        }
+        return brushCache[i] ??= MakeBrush(i, n);
+    }
+
+    private Brush MakeBrush(int i, int n)
     {
         Color c = ColorMode switch
         {

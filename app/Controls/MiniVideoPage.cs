@@ -180,7 +180,12 @@ public sealed class MiniVideoPage : MiniPage
 
     private Desktop.IDesktopHost? Videos => Host as Desktop.IDesktopHost;
 
-    private void PaintPin() => pinButton.Opacity = Host.MiniTopmost ? 1 : 0.55;
+    private void PaintPin()
+    {
+        pinButton.Opacity = Host.MiniTopmost ? 1 : 0.55;
+        // (filled while it stays on top, outlined when not)
+        if (pinButton is Border { Child: TextBlock glyph }) glyph.Text = Host.MiniTopmost ? "\uE841" : "\uE718";
+    }
 
     /// <summary>The chapters as a menu: a click (A) goes to one.</summary>
     private void OpenChapters()

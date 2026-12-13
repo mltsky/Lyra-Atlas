@@ -44,7 +44,7 @@ public static class TagTools
     /// <summary>Fields classical music uses: never in the classical list of unwanted tags unless ticked there.</summary>
     public static readonly string[] ClassicalKeep =
     {
-        "COMPOSER", "CONDUCTOR", "ENSEMBLE", "PERFORMER", "ORCHESTRA", "SOLOISTS", "ARRANGER", "LYRICIST", "WRITER", "WORK", "MOVEMENT",
+        "COMPOSER", "CONDUCTOR", "ENSEMBLE", "PERFORMER", "ORCHESTRA", "SOLOISTS", "ARRANGER", "LYRICIST", "WRITER", "WORK", "SECTION", "WORKPART", "MOVEMENT",
         "MOVEMENTNAME", "MOVEMENT NAME", "MOVEMENTTOTAL", "OPUS", "CATALOGNUMBER", "CONTENTGROUP", "PART OF A SET", "SETSUBTITLE", "SET SUBTITLE",
         "INVOLVEDPEOPLE", "INVOLVED PEOPLE", "DISPLAY COMPOSER", "ORIGYEAR", "ORIGINALDATE", "ORIGINAL DATE", "BAND", "CATEGORY",
     };
@@ -531,6 +531,7 @@ public static class TagTools
             "work" => t.Tag("work"),
             "movement" or "movementnumber" => t.Tag("movement"),
             "movementname" => t.Tag("movement_name"),
+            "section" or "part" or "act" => t.Tag("section"),
             "franchise" or "series" => t.Tag("franchise"),
             "soundtracktype" => t.Tag("st_type"),
             "soundtrackfor" => t.Tag("st_title").Length > 0 ? t.Tag("st_title") : t.Tag("album"),

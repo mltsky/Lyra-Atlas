@@ -1,0 +1,276 @@
+{
+  "id": "media-server",
+  "name": "Media server",
+  "version": "1.0.0",
+  "author": "Lyra",
+  "description": "Stream your music library to your phone and other computers, at home or away: works with Subsonic apps (Symfonium, Feishin, DSub, Substreamer...), and serves Lyra's music videos and Atlas' films and shows to Lyra's own apps.",
+  "homepage": "https://github.com/mltsky/Lyra-Atlas",
+  "minAppVersion": "2.38.0",
+  "permissions": [
+    "run",
+    "network"
+  ],
+  "service": {
+    "command": "bin\\LyraServer.exe",
+    "capabilities": [
+      "server"
+    ],
+    "protocol": 1
+  },
+  "settings": [
+    {
+      "id": "enabled",
+      "type": "toggle",
+      "default": "true",
+      "title": {
+        "en": "Server",
+        "pt-BR": "Servidor",
+        "es": "Servidor"
+      },
+      "help": {
+        "en": "Runs while Lyra is open.",
+        "pt-BR": "Fica ligado enquanto o Lyra estiver aberto.",
+        "es": "Funciona mientras Lyra esté abierto."
+      }
+    },
+    {
+      "id": "username",
+      "type": "text",
+      "required": true,
+      "default": "lyra",
+      "title": {
+        "en": "User name",
+        "pt-BR": "Nome de usuário",
+        "es": "Nombre de usuario"
+      },
+      "help": {
+        "en": "What the apps sign in with.",
+        "pt-BR": "Com o que os apps entram.",
+        "es": "Con qué inician sesión las apps."
+      }
+    },
+    {
+      "id": "password",
+      "type": "password",
+      "required": true,
+      "title": {
+        "en": "Password",
+        "pt-BR": "Senha",
+        "es": "Contraseña"
+      },
+      "help": {
+        "en": "Use a long one if the server can be reached from the internet.",
+        "pt-BR": "Use uma longa se o servidor puder ser acessado pela internet.",
+        "es": "Usa una larga si el servidor es accesible desde internet."
+      }
+    },
+    {
+      "id": "reach",
+      "type": "choice",
+      "default": "home",
+      "options": [
+        {
+          "value": "home",
+          "title": {
+            "en": "Home and Tailscale",
+            "pt-BR": "Casa e Tailscale",
+            "es": "Casa y Tailscale"
+          }
+        },
+        {
+          "value": "anywhere",
+          "title": {
+            "en": "Anyone with the password",
+            "pt-BR": "Qualquer um com a senha",
+            "es": "Cualquiera con la contraseña"
+          }
+        }
+      ],
+      "title": {
+        "en": "Who can connect",
+        "pt-BR": "Quem pode conectar",
+        "es": "Quién puede conectarse"
+      },
+      "help": {
+        "en": "Home and Tailscale: devices on your network, and yours anywhere through Tailscale (the safe way to listen away). Anyone: also through a port forwarded on your router.",
+        "pt-BR": "Casa e Tailscale: aparelhos da sua rede, e os seus em qualquer lugar pelo Tailscale (o jeito seguro de ouvir fora). Qualquer um: também por uma porta liberada no roteador.",
+        "es": "Casa y Tailscale: dispositivos de tu red, y los tuyos en cualquier lugar con Tailscale (la forma segura de escuchar fuera). Cualquiera: también por un puerto abierto en el router."
+      }
+    },
+    {
+      "id": "port",
+      "type": "number",
+      "default": "4040",
+      "min": 1024,
+      "max": 65535,
+      "title": {
+        "en": "Port",
+        "pt-BR": "Porta",
+        "es": "Puerto"
+      },
+      "help": {
+        "en": "The address the apps use is http://<this PC>:<port>.",
+        "pt-BR": "O endereço que os apps usam é http://<este PC>:<porta>.",
+        "es": "La dirección que usan las apps es http://<este PC>:<puerto>."
+      }
+    },
+    {
+      "id": "transcode_format",
+      "type": "choice",
+      "default": "opus",
+      "options": [
+        {
+          "value": "opus",
+          "title": "Opus"
+        },
+        {
+          "value": "mp3",
+          "title": "MP3"
+        }
+      ],
+      "title": {
+        "en": "Converted to",
+        "pt-BR": "Convertido para",
+        "es": "Convertido a"
+      },
+      "help": {
+        "en": "When an app asks for a lower bit rate (on mobile data), songs are converted to this. Opus sounds better at the same size; MP3 plays everywhere.",
+        "pt-BR": "Quando um app pede uma taxa menor (nos dados móveis), as músicas são convertidas para isto. Opus soa melhor no mesmo tamanho; MP3 toca em tudo.",
+        "es": "Cuando una app pide una tasa menor (con datos móviles), las canciones se convierten a esto. Opus suena mejor con el mismo tamaño; MP3 suena en todo."
+      }
+    },
+    {
+      "id": "transcode_cache_mb",
+      "type": "number",
+      "default": "2048",
+      "min": 100,
+      "max": 100000,
+      "title": {
+        "en": "Converted songs kept (MB)",
+        "pt-BR": "Músicas convertidas guardadas (MB)",
+        "es": "Canciones convertidas guardadas (MB)"
+      },
+      "help": {
+        "en": "Converted songs are kept to play again at once; the oldest go first.",
+        "pt-BR": "As músicas convertidas ficam guardadas para tocar de novo na hora; as mais antigas saem primeiro.",
+        "es": "Las canciones convertidas se guardan para volver a sonar al instante; las más viejas salen primero."
+      }
+    },
+    {
+      "id": "cover_size",
+      "type": "choice",
+      "default": "original",
+      "options": [
+        {
+          "value": "original",
+          "title": {
+            "en": "Original file",
+            "pt-BR": "Arquivo original",
+            "es": "Archivo original"
+          }
+        },
+        {
+          "value": "3000",
+          "title": "3000 px"
+        },
+        {
+          "value": "1500",
+          "title": "1500 px"
+        },
+        {
+          "value": "1000",
+          "title": "1000 px"
+        },
+        {
+          "value": "600",
+          "title": "600 px"
+        }
+      ],
+      "title": {
+        "en": "Album pictures",
+        "pt-BR": "Capas dos álbuns",
+        "es": "Portadas de los álbumes"
+      },
+      "help": {
+        "en": "The largest cover sent. Original file: full resolution, as it is (apps still get small ones for their lists). A smaller size saves data away from home.",
+        "pt-BR": "A maior capa enviada. Arquivo original: resolução total, como está (os apps ainda recebem pequenas para as listas). Um tamanho menor economiza dados fora de casa.",
+        "es": "La portada más grande que se envía. Archivo original: resolución completa, tal cual (las apps siguen recibiendo pequeñas para sus listas). Un tamaño menor ahorra datos fuera de casa."
+      }
+    },
+    {
+      "id": "upnp",
+      "type": "toggle",
+      "default": "false",
+      "title": {
+        "en": "UPnP / DLNA",
+        "pt-BR": "UPnP / DLNA",
+        "es": "UPnP / DLNA"
+      },
+      "help": {
+        "en": "The music library also shows up on TVs, receivers, streamers and UPnP apps (BubbleUPnP, Kodi, foobar2000) at home, by artist, album, genre and category. Music only, no password: home network only.",
+        "pt-BR": "A biblioteca de música também aparece em TVs, receivers, streamers e apps UPnP (BubbleUPnP, Kodi, foobar2000) em casa, por artista, álbum, gênero e categoria. Só música, sem senha: só na rede de casa.",
+        "es": "La biblioteca de música también aparece en televisores, receptores, streamers y apps UPnP (BubbleUPnP, Kodi, foobar2000) en casa, por artista, álbum, género y categoría. Solo música, sin contraseña: solo la red de casa."
+      }
+    },
+    {
+      "id": "music_videos",
+      "type": "toggle",
+      "default": "true",
+      "title": {
+        "en": "Music videos and concerts",
+        "pt-BR": "Videoclipes e shows",
+        "es": "Videoclips y conciertos"
+      },
+      "help": {
+        "en": "Lyra's video library, to Subsonic apps that play videos and to Lyra's apps.",
+        "pt-BR": "A biblioteca de vídeos do Lyra, para apps Subsonic que tocam vídeos e para os apps do Lyra.",
+        "es": "La biblioteca de vídeos de Lyra, para apps Subsonic que reproducen vídeos y para las apps de Lyra."
+      }
+    },
+    {
+      "id": "atlas",
+      "type": "toggle",
+      "default": "true",
+      "title": {
+        "en": "Atlas' films and shows",
+        "pt-BR": "Filmes e séries do Atlas",
+        "es": "Películas y series de Atlas"
+      },
+      "help": {
+        "en": "Atlas' library, to Lyra's apps.",
+        "pt-BR": "A biblioteca do Atlas, para os apps do Lyra.",
+        "es": "La biblioteca de Atlas, para las apps de Lyra."
+      }
+    },
+    {
+      "id": "server_name",
+      "type": "text",
+      "default": "Lyra",
+      "title": {
+        "en": "Server name",
+        "pt-BR": "Nome do servidor",
+        "es": "Nombre del servidor"
+      },
+      "help": {
+        "en": "How Lyra's apps show this computer.",
+        "pt-BR": "Como os apps do Lyra mostram este computador.",
+        "es": "Cómo muestran las apps de Lyra este equipo."
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "open",
+      "type": "server",
+      "places": [
+        "tools"
+      ],
+      "query": "",
+      "title": {
+        "en": "Media server",
+        "pt-BR": "Servidor de mídia",
+        "es": "Servidor multimedia"
+      }
+    }
+  ]
+}

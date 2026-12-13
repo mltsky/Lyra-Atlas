@@ -165,6 +165,15 @@ public sealed class DesktopSettings : Grid
 
     private string shownSignature = "";
 
+    /// <summary>A menu or a box opened from a row closed: the values shown again, the page where it was.</summary>
+    public void RefreshValues()
+    {
+        if (!IsOpen || tab != "more") return;
+        double offset = scroll.VerticalOffset;
+        BuildTab();
+        Dispatcher.BeginInvoke(new Action(() => scroll.ScrollToVerticalOffset(offset)), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private static string Signature(DesktopLook l) => $"{l.Mode}|{l.Accent}|{l.Mixed}|{l.Glow != null}|{l.Caps}|{DesktopLook.Corners}";
 
     public void Hide()
@@ -340,6 +349,9 @@ public sealed class DesktopSettings : Grid
                 Choice("desktop.set_gap", "desktop.set_gap_help", new[] { ("tight", "desktop.gap_tight"), ("normal", "desktop.gap_normal"), ("wide", "desktop.gap_wide") },
                     () => C.DesktopAlbumGap, v => C.DesktopAlbumGap = v);
                 Switch("desktop.set_high_res", "desktop.set_high_res_help", () => C.DesktopHighRes, v => C.DesktopHighRes = v);
+                Choice("settings.album_split", "settings.album_split.help",
+                    new[] { ("none", "value.split_none"), ("media", "value.split_media"), ("release", "value.split_release"), ("edition", "value.split_edition"), ("folder", "value.split_folder") },
+                    () => C.AlbumSplit, v => { C.AlbumSplit = v; host.Library.SetAlbumSplit(v); }, wide: true);
                 Choice("desktop.set_type_jump", "desktop.set_type_jump_help", new[] { ("artist_album", "desktop.jump_artist_album"), ("artist", "desktop.jump_artist"), ("album", "desktop.jump_album") },
                     () => C.DesktopTypeJump, v => C.DesktopTypeJump = v);
                 Switch("desktop.set_genre_tree", "desktop.set_genre_tree_help", () => C.DesktopGenreTree, v => C.DesktopGenreTree = v);
@@ -381,6 +393,12 @@ public sealed class DesktopSettings : Grid
                     () => C.DesktopDetailCover, v => C.DesktopDetailCover = v);
                 Switch("desktop.set_media_type", "desktop.set_media_type_help", () => C.DesktopShowMediaType, v => C.DesktopShowMediaType = v);
                 Switch("desktop.set_media", "desktop.set_media_help", () => C.DesktopShowMedia, v => C.DesktopShowMedia = v);
+                Switch("desktop.set_media_right", "desktop.set_media_right_help", () => C.DesktopMediaRight, v => C.DesktopMediaRight = v);
+                Switch("desktop.set_media_chip", "desktop.set_media_chip_help", () => C.DesktopMediaChip, v => C.DesktopMediaChip = v);
+                Choice("desktop.set_format_badge", "desktop.set_format_badge_help", new[] { ("off", "value.off"), ("right", "desktop.badge_right"), ("cover", "desktop.badge_cover") },
+                    () => C.DesktopFormatBadge, v => C.DesktopFormatBadge = v);
+                Switch("desktop.set_classical_composer", "desktop.set_classical_composer_help", () => C.DesktopClassicalComposer, v => C.DesktopClassicalComposer = v);
+                Switch("desktop.set_classical_hide_artist", "desktop.set_classical_hide_artist_help", () => C.DesktopClassicalHideArtist, v => C.DesktopClassicalHideArtist = v);
                 Switch("desktop.set_album_cover", "desktop.set_album_cover_help", () => C.DesktopAlbumCover, v => C.DesktopAlbumCover = v);
                 Switch("desktop.set_album_genre", "desktop.set_album_genre_help", () => C.DesktopAlbumGenre, v => C.DesktopAlbumGenre = v);
                 Switch("desktop.set_secondary_genres", "desktop.set_secondary_genres_help", () => C.DesktopSecondaryGenres, v => C.DesktopSecondaryGenres = v);
@@ -463,6 +481,16 @@ public sealed class DesktopSettings : Grid
                 KeyRow(InputAction.TvMode, "desktop.key_tv_help");
                 KeyRow(InputAction.MiniPlayer, "desktop.key_mini_help");
                 KeyRow(InputAction.ScanLibrary, "desktop.key_scan_help");
+                // playing, and undoing a tag change (Ctrl+Z) or doing it again (Ctrl+Alt+Z)
+                KeyRow(InputAction.DeskVolumeUp, "desktop.key_volume_up_help");
+                KeyRow(InputAction.DeskVolumeDown, "desktop.key_volume_down_help");
+                KeyRow(InputAction.DeskNext, "desktop.key_next_help");
+                KeyRow(InputAction.DeskPrev, "desktop.key_prev_help");
+                KeyRow(InputAction.DeskStop, "desktop.key_stop_help");
+                KeyRow(InputAction.DeskShuffle, "desktop.key_shuffle_help");
+                KeyRow(InputAction.DeskRepeat, "desktop.key_repeat_help");
+                KeyRow(InputAction.DeskUndo, "desktop.key_undo_help");
+                KeyRow(InputAction.DeskRedo, "desktop.key_redo_help");
                 // the quick search's shortcut (anywhere in Windows): pressed, not typed
                 ActionRow("settings.quick_hotkey", "settings.quick_hotkey.help", "", () =>
                     ShortcutCapture.Ask(L("settings.quick_hotkey"), C.QuickSearchHotkey, L("shortcut.press_hint"), keys =>
@@ -697,7 +725,7 @@ public sealed class DesktopSettings : Grid
             button.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                if (item.Open != null) { Hide(); item.Open(); return; }
+                if (item.Open != null) { item.Open(); return; }   // (its menus show over the settings, in this window)
                 item.Change?.Invoke(1);
                 valueText.Text = Shown();
                 changed();

@@ -78,6 +78,10 @@ public partial class MainWindow
 
     // ================================================================ state
 
+    /// <summary>A video's id on the media server (its music videos' library): as the server makes it.</summary>
+    private static string StreamIdOf(string id) =>
+        "vi-" + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(("music:" + id).ToLowerInvariant()))).AsSpan(0, 16).ToString().ToLowerInvariant();
+
     private string RemoteStateJson()
     {
         bool video = VideoInSession;
@@ -103,6 +107,8 @@ public partial class MainWindow
             s["video"] = new Dictionary<string, object?>
             {
                 ["id"] = item.Id,   // (the phone asks for its poster with it: /api/phone/video-art?id=)
+                // the same video as the media server knows it (its music videos' library): the phone plays it too, in step
+                ["streamId"] = StreamIdOf(item.Id),
                 ["title"] = item.Title,
                 ["artist"] = item.Artist,
                 ["show"] = item.Show,
@@ -142,6 +148,23 @@ public partial class MainWindow
                 ["banned"] = t.Banned,
                 ["url"] = t.Url,
             };
+            // classical: the work, its part (act) and the movement (number), and the kind of work
+            if (t != null && library.Find(t.Url) is LibTrack known && known.Category == "classical" && s["track"] is Dictionary<string, object?> track)
+            {
+                library.WorkLineOf(t.Url);   // (the work read from the title, when untagged)
+                if (known.Composer.Length > 0) track["composer"] = known.Composer;
+                if (known.Work.Length > 0)
+                {
+                    string form = WorkStructure.FormOf(known.Genre, known.Work);
+                    track["work"] = known.Work;
+                    track["form"] = form;
+                    if (known.Section.Length > 0) track["section"] = known.Section;
+                    if (known.MovementName.Length > 0) track["movementName"] = known.MovementName;
+                    if (known.Movement > 0) track["movement"] = known.Movement;
+                    track["itemNoun"] = WorkStructure.ItemNoun(form);
+                    track["sectionNoun"] = WorkStructure.SectionNoun(form);
+                }
+            }
             s["video"] = null;
             s["cover"] = t == null || remoteArt == null ? null : "/api/cover?v=" + remoteArtVersion;
         }

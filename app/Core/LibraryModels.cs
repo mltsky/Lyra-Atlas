@@ -30,7 +30,13 @@ public sealed class LibTrack
     public string Conductor { get; set; } = "";
     public string Work { get; set; } = "";
     public string MovementName { get; set; } = "";
+    /// <summary>The file's bitrate (kbps) and sample rate (Hz), when known (Lyra's own library).</summary>
+    public int Bitrate { get; set; }
+    public int SampleRate { get; set; }
     public int Movement { get; set; }
+    /// <summary>A big work's part the movement (number) is in: "Part One", "Erster Teil", "Act II", "Prologue" ("" = none).
+    /// From the SECTION tag, the WORK tag's last part, the title, the disc's name or MusicBrainz.</summary>
+    public string Section { get; set; } = "";
     public string Franchise { get; set; } = "";
     public string SoundtrackType { get; set; } = "";   // Game, Movie, TV, Anime...
     public string SoundtrackFor { get; set; } = "";    // the game, movie or show
@@ -47,6 +53,12 @@ public sealed class LibTrack
 
     /// <summary>The work and movement were read from the title (the song has no WORK tag): shown, never written by themselves.</summary>
     public bool WorkGuessed { get; set; }
+
+    /// <summary>The title had no work in it ("Kommt, ihr Töchter…"): its album may be the work (a whole Passion).</summary>
+    public bool WorkLoose { get; set; }
+
+    /// <summary>The section was read from the work, the title or the disc's name (no SECTION tag).</summary>
+    public bool SectionGuessed { get; set; }
 
     /// <summary>Arquivo usado para buscar a capa do álbum (a 1ª faixa dele). Faixas do mesmo álbum dividem a mesma capa.</summary>
     public string CoverUrl { get; set; } = "";

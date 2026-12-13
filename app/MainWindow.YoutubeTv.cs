@@ -468,7 +468,7 @@ public partial class MainWindow
     }
 
 
-    bool IDesktopHost.CanWatchVideos => WebView2Available();
+    bool IDesktopHost.CanWatchVideos => YoutubeReady();
 
     /// <summary>YouTube's TV app (from the desktop mode: in the TV window, and back to the desktop when it closes).</summary>
     void IScreenHost.OpenYoutube()

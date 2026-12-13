@@ -13,23 +13,31 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4   # (Lyra Remote, the Android app, is built and bundled too)
+        with:
+          distribution: temurin
+          java-version: 17
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Build app, plugin and installer
         shell: pwsh
         run: |
           $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
-          ./build.ps1 -Version $v
+          ./build.ps1 -Version $v -SkipPlugins
       - uses: actions/upload-artifact@v4
         with:
           name: htpc-player
           path: |
-            artifacts/HtpcPlayer-Setup-*.exe
+            artifacts/Lyra-Atlas-Setup-*.exe
+            artifacts/Lyra-Remote.apk
+            artifacts/YouTube-Music-Videos-*.lyraplugin
             artifacts/plugin/mb_HtpcBridge.dll
       - name: Publish release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/HtpcPlayer-Setup-*.exe
+            artifacts/Lyra-Atlas-Setup-*.exe
+            artifacts/Lyra-Remote.apk
+            artifacts/YouTube-Music-Videos-*.lyraplugin
             artifacts/plugin/mb_HtpcBridge.dll

@@ -66,6 +66,18 @@ public sealed class LyricSearch
         Changed?.Invoke();
     }
 
+    // ---- the quick search's own (typing \l): its own numbers, so the library's lyrics search isn't touched
+    private int quickId = 1_000_000;
+    private Action<IReadOnlyDictionary<string, string>>? quickAnswer;
+
+    /// <summary>The quick search asks for the songs whose lyrics have these words (answered once, when found).</summary>
+    public void AskQuick(string query, Action<IReadOnlyDictionary<string, string>> answer)
+    {
+        if (!Available || query.Trim().Length == 0) return;
+        quickAnswer = answer;
+        send(new { cmd = "search_lyrics", id = ++quickId, query = query.Trim() });
+    }
+
     /// <summary>The library changed (songs added, lyrics downloaded): the next search reads again.</summary>
     public void Forget() => Query = "\u0001";
 
@@ -105,11 +117,19 @@ public sealed class LyricSearch
                 suggestAnswer?.Invoke(m.Str("text") ?? "", m.Arr("words").Select(w => w.ValueKind == JsonValueKind.String ? w.GetString() ?? "" : "").Where(w => w.Length > 0).ToList());
                 return true;
             case "lyric_search_progress":
-                if ((int)m.Num("id") != id) return true;
+                if ((int)m.Num("id") != id) return true;   // (the quick search's: no progress shown)
                 Progress = $"{(int)m.Num("done")} / {(int)m.Num("total")}";
                 Changed?.Invoke();
                 return true;
             case "lyric_search_results":
+                if ((int)m.Num("id") == quickId && quickAnswer != null)
+                {
+                    Dictionary<string, string> quick = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (JsonElement item in m.Arr("items"))
+                        if (item.Str("url") is { Length: > 0 } u) quick[u] = item.Str("line") ?? "";
+                    quickAnswer(quick);
+                    return true;
+                }
                 if ((int)m.Num("id") != id) return true;
                 Dictionary<string, string> hits = new(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonElement item in m.Arr("items"))

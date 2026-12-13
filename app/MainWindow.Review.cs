@@ -37,6 +37,8 @@ public partial class MainWindow
         };
     }
 
+    void IScreenHost.OpenReviewScreen() => OpenReview();
+
     /// <summary>The review screen (full screen); its data come as the engine sends them.</summary>
     private void OpenReview()
     {
@@ -112,6 +114,8 @@ public partial class MainWindow
     }
 
     void Controls.Desktop.IDesktopHost.RetagAlbums(IReadOnlyList<string> urls) => RetagAlbums(urls);
+
+    void Controls.Desktop.IDesktopHost.DownloadLyrics(IReadOnlyList<string> urls) => LyricsManyMenu(urls.ToList());
 
     private DateTime openReviewAfterDrop = DateTime.MinValue;
 
@@ -345,6 +349,7 @@ public partial class MainWindow
         {
             new PopupItem { Label = loc["tools.cancel"], Activate = () => { } },
             new PopupItem { Label = loc["review.refuse_go"], Value = () => what, Activate = () => { reviewView = "list"; client.Send(new { cmd = "review_refuse", id }); } },
+            new PopupItem { Label = loc["review.dismiss"], Activate = () => { reviewView = "list"; client.Send(new { cmd = "review_dismiss", id }); } },
         };
         menuPopup.Show(loc.Format("review.refuse_ask", r.Str("album") ?? ""), items);
         RefreshHints();

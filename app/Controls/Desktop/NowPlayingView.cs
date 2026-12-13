@@ -288,6 +288,12 @@ public sealed class NowPlayingView : Grid
             items.Add(new(host.Loc["sync.menu_item"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Sync)));
         else
             items.Add(new(host.Loc["lyrics_ed.paste_menu"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Sync)));
+        // its lyrics shared on LRCLIB (asked first: it's public)
+        if (doc is { Lines.Count: > 0 })
+        {
+            string shareUrl = host.CurrentTrack!.Url;
+            items.Add(new(host.Loc["lyr.share"], () => host.ShareLyrics(shareUrl), "lyrics"));
+        }
         // romanized lyrics: how they show (off → under each line → only them), and keeping them
         if (doc is { Lines.Count: > 0 } && doc.Lines.Any(l => Romanizer.NeedsRomanization(l.Text)))
         {
@@ -397,7 +403,10 @@ public sealed class NowPlayingView : Grid
             title.Text = t == null ? host.Loc["np.nothing"] : (string.IsNullOrWhiteSpace(t.Title) ? System.IO.Path.GetFileNameWithoutExtension(t.Url) : t.Title);
             artist.Text = t?.Artist ?? "";
             List<string> parts = new();
-            if (!string.IsNullOrWhiteSpace(t?.Album)) parts.Add(t!.Album);
+            // classical: the work and its part first ("St Matthew Passion  ·  Part One"), then the album when it's another name
+            string workLine = t == null ? "" : host.Library.WorkLineOf(t.Url);
+            if (workLine.Length > 0) parts.Add(workLine);
+            if (!string.IsNullOrWhiteSpace(t?.Album) && !workLine.StartsWith(t!.Album, StringComparison.OrdinalIgnoreCase)) parts.Add(t!.Album);
             // (only the year of a full date)
             if (!string.IsNullOrWhiteSpace(t?.Year)) parts.Add(t!.Year.Length >= 4 && t.Year[..4].All(char.IsDigit) ? t.Year[..4] : t.Year);
             album.Text = string.Join("  ·  ", parts);

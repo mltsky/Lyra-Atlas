@@ -405,6 +405,12 @@ public sealed class AppConfig
     public bool DesktopAlbumCover { get; set; } = true;
     /// <summary>The open album: its genre where the rating was (the rating moves after the title).</summary>
     public bool DesktopAlbumGenre { get; set; }
+    public bool MiniAlbumKind { get; set; }                  // mini player's album lists: the genre (a soundtrack's kind) after the artist
+    public bool DesktopClassicalComposer { get; set; }       // album panel, classical: the composer at the right, before the songs' count
+    public bool DesktopClassicalHideArtist { get; set; }     // album panel, classical: no performer under the songs
+    public bool DesktopMediaRight { get; set; }              // album panel: the media (CD, Vinyl…) at the right, before the count
+    public bool DesktopMediaChip { get; set; }               // …in a small rounded card
+    public string DesktopFormatBadge { get; set; } = "off";  // album panel: FLAC · 24-bit/96 kHz badge: off | right | cover
     /// <summary>The open album: under its genre, smaller, its secondary genres (the genre tag's names after the first comma).</summary>
     public bool DesktopSecondaryGenres { get; set; } = true;
     /// <summary>The left panel's genres: only each album's first genre (off: every genre of its genre tag).</summary>
@@ -452,6 +458,8 @@ public sealed class AppConfig
     /// <summary>How blurred the desktop mode's picture behind is, 0 (sharp) to 100.</summary>
     public double DesktopBlurAmount { get; set; } = 60;
     public string DesktopCoverSize { get; set; } = "medium";
+    public string AlbumSplit { get; set; } = "media";          // what else tells same-named albums apart: none | media | release | edition | folder
+    public bool HideMusicBee { get; set; }                       // the MusicBee settings and imports hidden (the app's own player only)
     public double DesktopZoom { get; set; } = 1.0;   // Ctrl + / Ctrl − (and Ctrl + wheel): the covers and posters bigger or smaller (0.6 to 1.8)   // the wall's covers: small | medium | large
     public string DesktopAlbumClick { get; set; } = "open";    // a click on a cover: open (a double click plays) | play (a double click opens)
     public bool DesktopPlayingMark { get; set; } = true;   // the album playing marked on its cover

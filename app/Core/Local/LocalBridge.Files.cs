@@ -8,6 +8,8 @@ namespace HtpcPlayer.Core.Local;
 // the library follows on the engine's thread.
 public sealed partial class LocalBridge
 {
+    private int previewLimit = 30;   // (how many moves the organize preview lists)
+
     private bool filesBusy;
 
     private bool FilesBusy => tagJob != null || filesBusy;
@@ -30,6 +32,7 @@ public sealed partial class LocalBridge
                 {
                     List<string> urls = m.Bool("all") ? store.Tracks.Select(t => t.Path).ToList() : Strings(m, "urls").ToList();
                     if (urls.Count == 0) { ok = false; error = "missing_urls"; return true; }
+                    previewLimit = Math.Clamp((int)m.Num("limit"), 30, 5000);   // (the desktop asks for every move, to pick some)
                     ok = StartOrganize(urls, dryRun: cmd == "organize_preview", quiet: false, forceMove: false, then: null, ref error);
                     return true;
                 }
@@ -356,7 +359,7 @@ public sealed partial class LocalBridge
                 {
                     ["type"] = "organize_preview", ["root"] = root, ["pattern"] = pattern, ["total"] = songs.Count, ["moving"] = plan.Count, ["skipped"] = skipped,
                     ["copy"] = copy,
-                    ["items"] = plan.Take(30).Select(p => new Dictionary<string, object?> { ["from"] = p.From, ["to"] = p.To }).ToList(),
+                    ["items"] = plan.Take(previewLimit).Select(p => new Dictionary<string, object?> { ["from"] = p.From, ["to"] = p.To }).ToList(),
                 });
                 return;
             }

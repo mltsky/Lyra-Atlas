@@ -1,5 +1,162 @@
 # Changelog
 
+## 2.38.0
+
+- **Media server crash fixed** (it ended with 0xC0000005 when a phone played a video): a video's length is read without
+  VLC, conversions start and stop one at a time, pictures are made one at a time — and if the server ends anyway, Lyra
+  starts it again by itself (three times in ten minutes at most).
+- **Renamed:** "MusicBee Mode" (an on/off switch, was "Who plays the music"), "Download Artwork", "Browse Image Files",
+  "Remove Artwork", "Undo Changes", "Edit Tags", "Genre Manager", "Download Lyrics", "Clean up Tags", "Download Tags",
+  "Upload Lyrics (LRCLIB)", "Ban"; the sort menu's "Custom Tag …".
+- **Desktop tag editor:** **Download Tags** and **Clean up Tags** buttons (Download Tags left the album menu).
+  **Download Lyrics** is in the desktop album menus too.
+- **Desktop menus:** ↑ ↓ choose a row and Enter does it; a row's side panel no longer makes the menu jump back and
+  forth; Esc in the "more" menus goes back a level. The tag pickers ("+" beside the tabs, opening at the left panel's
+  right, and Custom Tag) are darker frosted glass.
+- **Album panel:** a classical album's work sits where the hidden Favorite button is, and slides aside when it shows;
+  the last star isn't cut off.
+- **Lyrics editor:** while syncing, ↑ ↓ or a click on a line goes to that line; a click outside asks to save first,
+  a line still being typed included.
+- **Soulseek:** the download folder has a Browse… button on its page.
+- **Add-ons** ask before they're installed.
+- **TV mode:** "Look up on MusicBrainz" is gone from the tag menus (Download Tags looks there first); one "Find on
+  Soulseek" in the album options; the genre page has no artist-like picture; composers show their works' count
+  only; the artist menu's picture and background names are right again; the review's buttons are rounded squares,
+  and ↑ ↓ reach every line of them.
+- **Videos:** a click that brings the window to the front doesn't pause the video.
+- **Any tag, found by typing:** the "+" beside the desktop library's tabs opens every tag with a search box (now also
+  artist, part / act, catalogue number, key, composed, soloists, choir and disc name); the sort menu has **By a tag…**
+  and **Then by a tag…** — albums and works sorted by any of them.
+- **Classical album panel:** an option puts the **composer at the right**, bigger, on the line of the track count and
+  time, with the period under it; another hides the artist under the songs. When every song is from one work, the work
+  shows after the Favorite button (the period smaller, after it).
+- **Media type and format:** options move the media type to the right, before the track count, or show it as a chip; a
+  **format badge** (FLAC, MP3… — gold and gently animated for lossless and hi-res) at the right or under the cover.
+- **Choose what moves:** "Organize files" and "Move the album videos home" list what would move, each with a tick —
+  only the ticked ones move.
+- **Lyrics:** a lyrics index, updated on every save, makes lyrics search fast; type **\l** in the quick search to find
+  songs by their lyrics. Desktop Now playing's lyrics no longer flash between two lines at a line's start.
+- **Genres:** **Rename** from a genre's menu in the left panel and in the Genres window.
+- **Soundtracks' left panel:** rename a franchise or a kind, "Not a franchise", download the franchise's pictures,
+  find the franchise or a title, its details — what the TV mode had.
+- **TV mode:** **Find music** (Soulseek and other source add-ons) and **New music** in the main menu and the library's
+  options; **Settings › Add-ons** lists each add-on with settings, to change them right there.
+- **Mini player:** a classical album lists movement names only, under their work's and part's headers; an option shows
+  albums' genre (soundtracks: type) instead of the track count.
+- **Artist pictures:** the same photo from two sources (Deezer's and TheAudioDB's, MusicBee's copy) shows once — the
+  biggest.
+- **Desktop visualizer** is lighter: drawn at most 30 times a second, its brushes reused, and not redrawn in silence.
+- **Lyra Remote** can play the video the PC is playing, in step with it (the PC's status now says which video it is
+  on the media server).
+- **Names:** "Love" is now **Favorite** ("Remove from favorites"); "Move into place" is **Organize files**; "An opened
+  album" is the **Album panel**; the phone app is **Lyra Remote**.
+- **Desktop shortcuts, settable** (Settings › Keys): volume up / down (Ctrl+↑ / Ctrl+↓), next / previous (Ctrl+→ / ←),
+  stop (Ctrl+.), shuffle (Ctrl+H), repeat (Ctrl+T), **undo the last tag change (Ctrl+Z)** and **redo it (Ctrl+Alt+Z)**
+  — undo keeps a backup of what it changed, so it can be redone; a new change ends the redo.
+- **Album artwork:** the desktop tag editor can take a cover **from a file** (Windows' picker) or **remove** it (out of
+  the songs — undoable — and the folder's cover pictures to the Recycle Bin; a hidden mark in the folder keeps another of
+  its pictures from becoming the cover, until a cover is given again).
+- **Ratings:** a click just before the first star takes the rating away (songs and albums).
+- **Desktop categories remember where you were:** the chosen artist or genre, how far both lists were scrolled, and the
+  album that was open.
+- **Lyrics (desktop):** scrolling while editing stays where you scrolled (the chosen line is brought back only when it
+  changes); **Open a lyrics file…** (.lrc, .txt, .srt) in the editor; **Share on LRCLIB…** in the lyrics tab's ⋯ menu
+  and the song's menu.
+- **Chapters:** renaming one opens its box above the chapters' button, not at the window's left.
+- **Booklets:** beside "Find its booklet" in the album menu, a panel opens to look it up under other names (an artist
+  and a title as MusicBrainz knows them). Desktop menus can have such side panels now.
+- **Romanization in the tag editor:** Artist, Album artist, Album and Title (romanized) fields, for names in another
+  script — Lyra's own romanizations (not written in the files; empty: worked out by itself again).
+- **New-music review:** **Remove from the review** takes a release off the list, its files left where they are (and not
+  found as new again).
+- **Soulseek:** a **Downloads go to** folder setting — Windows' folder picker opens for it (empty: the new-music folder
+  as before). Add-on settings of the "folder" kind open the picker everywhere.
+- **Mini player:** the pin is outlined, and filled while the window stays on top.
+- The album panel's songs start a little closer under the booklet's link.
+- The taskbar / Alt+Tab preview card is gone (Windows' own preview again); the taskbar's buttons stay.
+- **Classical works in their own shape:** a big work has a level between the work and its pieces — St Matthew Passion
+  › Part One › No. 1 Chorus; Die Zauberflöte › Act I › No. 1 Introduktion; a mass's parts — named for its kind: a
+  symphony, concerto or sonata has movements (I, II…), a Passion, oratorio, cantata, opera or ballet has numbers
+  (1, 2…) in parts or acts, a song cycle has songs. The part comes from a new **SECTION** tag (Tag editor: *Part / act*;
+  WORKPART is read too), a WORK tag ending in one ("…: Erster Teil"), the title ("Work: Part One: No. 1 …", "Act 2,
+  Scene 1: …"), a disc named "Part One" / "Act II", or MusicBrainz (the work's parent's parent), and can be written to
+  the tags with the guessed works. An album that is one work (a catalogue number or a form in its title: "Matthäus-
+  Passion, BWV 244") now holds songs whose titles have only their own words, instead of each one becoming a work. The
+  kind of work comes from the **genre** first (Opera, Symphony, Passion, Oratorio, Cantata, Ballet, Mass, Songs…),
+  else the title; new kinds: Passion, Oratorio, Cantata, Ballet, Songs. Shown everywhere: part headers on the desktop
+  album and work pages, TV mode's album and work pages (with "2 parts · 68 numbers"), the mini player's work pages,
+  Now Playing in every mode ("St Matthew Passion · Part One"), quick search (in order), the phone remote, the control
+  API (`track.work/section/movement/movementName/form/sectionNoun/itemNoun`), the media server (Subsonic songs carry
+  them; `/lyra/v1/works` and `/lyra/v1/works/{id}` by recording and part), and `%section%` in file naming.
+- **Classical albums by work:** an album with several works (Bach's Sonatas and Partitas) shows each work as a header
+  with its movements under it, by their own names — on the desktop's opened album, TV mode's album page and the phone.
+- **Tag editor (desktop):** a classical song always shows Work, Part / act, Movement and its number (and a soundtrack
+  its franchise and kind), even when the file doesn't have them yet; several songs together get Part / act too.
+- **Media server:** pictures are made two at a time and once each (a phone opening a page of 300 posters made the
+  server stop with an access violation; "file in use" errors in the cache).
+- The log's first line says the build's date ("início · 2.38.0 · build …"), to tell builds of one version apart.
+- **Classical albums show the period and the genre:** the desktop's opened album (beside the year) and TV mode's album
+  and work pages show the composer's period (Baroque, Romantic…) and the genre, used as the kind of work.
+- **More settings edited in desktop mode:** a row of the desktop settings' *More* page that opens something (a list, a
+  choice, a box to type in, a tool's menu) shows it in a frosted card over the settings, instead of switching to the TV
+  mode: click a row to run it or change its value (right-click or ‹ goes back a value), Esc goes back. Only a setting
+  that needs a TV screen (a remote's buttons, for one) still switches.
+- **Media server: UPnP / DLNA** (music only, off by default): the library shows up on TVs, AV receivers, streamers and
+  UPnP apps on the home network, by artist, album, genre and category, with seekable original files and covers. No
+  password, so only the home network and Tailscale.
+- **Media server: Album pictures:** the original file at full resolution (default, not encoded again), or capped at
+  3000, 1500, 1000 or 600 px; apps still get small ones for their lists.
+- **Lyra Remote 2.7.0: watch on the phone:** with the media server on, the phone gets its port and a sign-in from
+  Lyra (`/api/phone/info` › `streamServer`, `/api/phone/stream-server`: the user and a salted token, never the
+  password) and plays Atlas' films and shows and Lyra's music videos itself — the file as it is, or converted on the PC
+  while it plays when the phone can't (`/lyra/v1/videos/{id}/stream?convert=1&start=…&height=…`: H.264 + AAC in
+  MPEG-TS, made with Lyra's VLC, two at a time), with `/probe` (length, subtitle files) and `/subtitle`.
+- **Lyra Remote: shift the lyrics' times** in its lyrics editor, as on the PC: every line or from the cursor's line on,
+  by 0.1 s or 1 s steps or a number of seconds typed.
+- The media server window's scroll bar sits closer to its edge.
+- **YouTube music videos as a plugin:** it still comes with Lyra (`Plugins\youtube`), and `build.ps1` also makes
+  `YouTube-Music-Videos-<version>.lyraplugin` to keep. Turned off or removed, YouTube is hidden everywhere (menus, the
+  Now Playing button, the main menu, Tools); the file brings it back.
+- **Old history removed:** the Portuguese history files (`docs/legacy`) and the README's mentions of the old names.
+- **Server plugins:** a plugin with a program that runs while Lyra is open (on, allowed and set up), given the library
+  (a file Lyra writes, again a little after it changes), Lyra's VLC and the video libraries; Lyra answers what it asks
+  (its playlists, a song made a favorite or rated). Desktop mode: its window from *Tools*; TV mode: *Settings ›
+  Sharing and control*.
+- **The media server plugin** (released on its own, `plugins/server`): the music library over the Subsonic /
+  OpenSubsonic API (Symfonium, Feishin, DSub, Substreamer...), with Lyra's categories as music folders, synced lyrics,
+  favorites and ratings both ways, Lyra's playlists, covers, and songs converted with Lyra's VLC (Opus or MP3) when an
+  app asks for a lower bit rate; Lyra's music videos and Atlas' films and shows through its own API (`/lyra/v1`). Home
+  network and Tailscale by default, or anyone with the password.
+- **Plugin settings** can be a choice (round buttons on the desktop, cycled in TV mode).
+
+## 2.37.0
+
+- **Separate albums by** (*Settings › Library and search*, and the desktop's Library page): the same title and artist
+  is one album unless they differ in what you choose — nothing, the media they came from (default: a CD and a vinyl
+  rip stay apart), their release type too, their edition (year) too, or their folder (CD1 / Disc 2 folders count as
+  their album's).
+- **Hide MusicBee** (*Settings › Player and library*, with the app's own player): every MusicBee setting and import
+  hidden.
+- **`.lyraplugin` opens with Lyra** even without the installer: the app registers it for the Windows user when it starts.
+- **Lyra Remote comes with Lyra:** the Android app's project is in the repository (`android/`), `build.ps1` builds it
+  (with Java 17 and the Android SDK) into the app's `Remote` folder and the installer, and the phone remote offers it
+  at `http://<PC>:8977/app` (*Settings › Sharing and control › Get the phone app*).
+- **Code signing:** `build.ps1 -SignThumbprint` signs the apps, the installer and the Soulseek plugin.
+- **README:** rewritten around the features, Lyra's and Atlas'.
+- **Plugins with a program of their own** ("service" plugins): the app starts the plugin's program when it's used
+  (after asking once), talks to it in lines of JSON, stops it 10 minutes after the last use (never while it downloads
+  or uploads) and always with the app — a Windows job ends it even if the app crashes. Their **settings** come from
+  their plugin.json (text, password, switch, number), passwords kept encrypted for the Windows user.
+- **Find music** (desktop mode, from Tools or an album's or artist's menu): a music source plugin's search, with the
+  albums people have best first (free slot, short queue, speed), their quality (FLAC 24/96, MP3 320...), *Lossless* and
+  *Free slot* filters, the files on a click, and a Downloads tab with progress, Cancel, Retry and Show folder. TV mode
+  has the same in menus (Settings › Tags and files, and the album and artist options). Finished albums go to the
+  new-music folder and its review.
+- **`.lyraplugin` packages:** a plugin zipped under its own extension; a double-click installs it (the installer
+  registers it), as does dragging it onto the app. A music source just installed opens its window to be set up.
+- **The Soulseek plugin** (released on its own, `plugins/soulseek`): search, download and share on the Soulseek
+  network, self-contained (no Soulseek client or .NET to install). `build.ps1` packs it; `-SkipPlugins` leaves it out.
+
 ## 2.36.0
 
 - **Taskbar and Alt+Tab preview, redesigned:** the song's card sits on its cover's colors (the cover blurred behind),
@@ -1596,8 +1753,7 @@ Mouse support everywhere (hover select, right-click, back button, on-screen Back
 
 Late additions: sparkle styles **bokeh**, **tiny stars** and **fairy dust** (theme `effects.sparkleStyle`, overridable in Settings → Animation & effects); a **thin line** visualizer shape (open stroke, no fill or base); the visualizer now draws *behind* the cover art and all UI; new themes *Fairy Dust*, *Bokeh Night*, *Starfield* and *Aurora Glow*.
 
-First release. Everything below was developed as the `screens-v1` … `screens-v46` series; the full (Portuguese) history is in
-[docs/legacy/app-history.pt-BR.md](docs/legacy/app-history.pt-BR.md) and [docs/legacy/plugin-history.pt-BR.md](docs/legacy/plugin-history.pt-BR.md).
+First release.
 
 Highlights of the 1.0 feature set:
 

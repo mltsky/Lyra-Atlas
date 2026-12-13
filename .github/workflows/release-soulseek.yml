@@ -1,0 +1,29 @@
+name: Release the Soulseek plugin
+
+# The Soulseek plugin is released on its own: push a tag like "soulseek-v1.0.0" (its version is plugin.json's).
+on:
+  push:
+    tags: ["soulseek-v*"]
+  workflow_dispatch:
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build and pack
+        shell: pwsh
+        run: ./plugins/soulseek/pack.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soulseek-plugin
+          path: artifacts/Soulseek-*.lyraplugin
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Soulseek plugin ${{ github.ref_name }}
+          files: artifacts/Soulseek-*.lyraplugin

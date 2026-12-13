@@ -69,7 +69,7 @@ public partial class MainWindow
         {
             Bind = IPAddress.Any,
             Authorize = PhoneAuthorized,
-            OpenPaths = new HashSet<string> { "/api/hello", "/api/pair" },
+            OpenPaths = new HashSet<string> { "/api/hello", "/api/pair", "/remote.apk", "/app" },
             MaxBody = 8 * 1024 * 1024,   // a download's list of songs can be long
             Name = "Controle pelo celular",
         });
@@ -108,6 +108,18 @@ public partial class MainWindow
         StopPhoneRemote();
         if (on) InitPhoneRemote();
         if (page == ScreenId.Settings) RefreshSettings();
+    }
+
+    /// <summary>Lyra Remote (the Android app), as it comes with Lyra.</summary>
+    private static string RemoteApkPath => Path.Combine(AppContext.BaseDirectory, "Remote", "Lyra-Remote.apk");
+
+    /// <summary>Settings › Get the phone app: the address to open in the phone's browser (the phone remote must be on).</summary>
+    private string RemoteApkValue()
+    {
+        if (!File.Exists(RemoteApkPath)) return loc["phone.apk_missing"];
+        if (phoneServer == null) return loc["phone.apk_turn_on"];
+        string? address = LocalAddresses().FirstOrDefault();
+        return address == null ? loc["value.on"] : $"http://{address}:{phoneServer.Port}/app";
     }
 
     /// <summary>Settings › Phone remote: off, or the address the phone uses.</summary>
@@ -327,6 +339,11 @@ public partial class MainWindow
     private Task<ApiReply> HandlePhoneAsync(string method, string path, Dictionary<string, string> p)
     {
         if (path == "/api/hello") return Task.FromResult(ApiReply.Json(PhoneHelloJson()));
+        // Lyra Remote itself, for the phone's browser (it comes with the app, in its Remote folder)
+        if (path is "/remote.apk" or "/app")
+            return Task.FromResult(File.Exists(RemoteApkPath)
+                ? ApiReply.File(RemoteApkPath, "application/vnd.android.package-archive")
+                : ApiReply.Error(404, "the app's Remote folder has no Lyra-Remote.apk"));
         if (path == "/api/pair") return Dispatcher.InvokeAsync(() => PairPhone(p)).Task;
         if (path == "/api/events" || PhonePassThrough.Contains(path)) return HandleRemoteAsync(method, path, p);
         if (path.StartsWith("/api/phone/", StringComparison.Ordinal)) return HandlePhone(path[11..], p);
@@ -355,7 +372,11 @@ public partial class MainWindow
                     ["lyricsEdit"] = true,   // (POST /api/phone/lyrics-save)
                     ["folders"] = config.MusicFolders.Select(RootName).ToList(),
                     ["theme"] = PhoneTheme(),
+                    ["streamServer"] = PhoneStreamServer(),   // (videos watched on the phone: the media server, if it's on)
                 })));
+
+            case "stream-server":
+                return await Dispatcher.InvokeAsync(() => ApiReply.Json(JsonSerializer.Serialize(new { server = PhoneStreamServer() })));
 
             case "tracks":
                 {
@@ -833,6 +854,15 @@ public partial class MainWindow
         S("work", t.Work);
         S("movementName", t.MovementName);
         N("movement", t.Movement);
+        // a big work's part or act, and the kind of work (by its genre, else its title) and what its levels are called
+        S("section", t.Section);
+        if (t.Category == "classical" && t.Work.Length > 0)
+        {
+            string form = WorkStructure.FormOf(t.Genre, t.Work);
+            d["form"] = form;
+            d["sectionNoun"] = WorkStructure.SectionNoun(form);
+            d["itemNoun"] = WorkStructure.ItemNoun(form);
+        }
         S("opus", t.Opus);
         S("orchestra", t.Orchestra);
         S("soloists", t.Soloists);

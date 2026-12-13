@@ -570,14 +570,14 @@ public sealed class PlaybackBar : Grid
     {
         var (list, current) = host.VideoChapters();
         if (list.Count == 0) return;
-        // a chapter's new name: typed in a box at the left of the window, over the bar
+        // a chapter's new name: typed in a box just above the chapters' button (where its menu was)
         void Rename(int n)
         {
-            DeskPrompt.Show(this, look, host.Loc.Format("desktop.chapter_name", n + 1), list[n].Renamed ? list[n].Name : "", name =>
+            DeskPrompt.Show(at, look, host.Loc.Format("desktop.chapter_name", n + 1), list[n].Renamed ? list[n].Name : "", name =>
             {
                 host.VideoRenameChapter(n, name);
                 ChapterMenu(at);
-            }, above: true, right: 24);
+            }, above: true, right: -110);
         }
         List<DeskMenu.Item> items = new();
         for (int i = 0; i < list.Count; i++)

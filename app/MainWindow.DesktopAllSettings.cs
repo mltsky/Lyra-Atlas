@@ -52,9 +52,19 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>To the TV mode's settings, on that row, and the row run (a tool, a list, a box to type in).</summary>
+    private bool desktopRowRun;   // a setting's row runs from the desktop window (its menus show there)
+
+    /// <summary>A row run from the desktop window: its menus and text boxes show there; only a row that needs a TV
+    /// screen switches to TV mode (to the settings, on that row).</summary>
     private void OpenTvSettingRow(SettingCategory top, SettingCategory where, int index)
     {
+        if (DesktopVisible && where.Rows[index].Activate is Action run)
+        {
+            desktopRowRun = true;
+            try { run(); }
+            finally { desktopRowRun = false; }
+            return;
+        }
         ((IDesktopHost)this).SwitchToTv();
         Dispatcher.BeginInvoke(new Action(() =>
         {

@@ -123,6 +123,29 @@ public sealed partial class LocalBridge
         });
     }
 
+    /// <summary>A song's lyrics were just saved: the index takes them now (not at the next check, minutes later).</summary>
+    private void ReindexLyrics(string path)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                lock (lyricsIndexLock)
+                {
+                    if (lyricsIndex == null) return;   // (not read yet: the first search reads everything)
+                    string text = "";
+                    try { text = OwnLyrics(path).Plain; } catch { }
+                    lyricsIndex[path] = new LyricsEntry { Stamp = LyricsStamp(path), Text = text };
+                    lyricWords = null;
+                    string temp = LyricsIndexFile + ".tmp";
+                    File.WriteAllText(temp, JsonSerializer.Serialize(lyricsIndex));
+                    File.Move(temp, LyricsIndexFile, true);
+                }
+            }
+            catch (Exception ex) { CrashLog.Mark("lyrics index: " + ex.Message); }
+        });
+    }
+
     /// <summary>When a song's lyrics may have changed: its own date and its lyrics files' dates together.</summary>
     private static long LyricsStamp(string path)
     {

@@ -214,6 +214,12 @@ public interface IScreenHost
     void ExitApp();
     /// <summary>YouTube's TV app, over everything (the main menu's "YouTube").</summary>
     void OpenYoutube();
+
+    /// <summary>Finding music: the source add-on's search (Soulseek…); several: which one first.</summary>
+    void OpenFindMusic();
+
+    /// <summary>The new music waiting for its review.</summary>
+    void OpenReviewScreen();
     /// <summary>An album's videos (its folder's, linked to its songs, or its folders' in the video library).</summary>
     IReadOnlyList<Controls.Desktop.AlbumVideo> AlbumVideosFor(AlbumInfo album);
     /// <summary>That video is not part of that album: it no longer shows with it (in both modes).</summary>

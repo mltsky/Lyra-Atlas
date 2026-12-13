@@ -39,7 +39,8 @@ internal static class CategoryText
         if (artist.Kind == "composer")
         {
             int works = artist.Albums.Count(a => a.IsWork);
-            if (works > 0) return loc.Format("library.composer_counts", works, artist.Albums.Sum(a => a.IsWork ? a.DiscCount : 1));
+            // (the works only: the recordings' count under a composer's name was noise)
+            if (works > 0) return loc.Format("library.count_works", works);
         }
         if (artist.Kind == "franchise")
             return loc.Format("library.franchise_counts", artist.Albums.Select(ShelfTitleOf).Distinct(StringComparer.OrdinalIgnoreCase).Count(), artist.Albums.Count);

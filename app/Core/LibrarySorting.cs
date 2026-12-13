@@ -61,6 +61,9 @@ public sealed partial class LibraryService
 
     private Comparison<AlbumInfo> AlbumField(string field) => field switch
     {
+        // by any tag (the desktop's "Sort by a tag…"): its value, those without one last
+        _ when field.StartsWith("tag:", StringComparison.Ordinal) =>
+            (a, b) => Cmp.Compare(BlankLast(TrackTags.AlbumValue(a, field[4..])), BlankLast(TrackTags.AlbumValue(b, field[4..]))),
         "composed" => (a, b) => ((DetailsOf(a)?.FirstYear is int x && x > 0) ? x : 9999).CompareTo((DetailsOf(b)?.FirstYear is int y && y > 0) ? y : 9999),
         "form" => (a, b) => Array.IndexOf(FormOrder, a.IsWork ? a.Group : "other").CompareTo(Array.IndexOf(FormOrder, b.IsWork ? b.Group : "other")),
         "recordings" => (a, b) => a.DiscCount.CompareTo(b.DiscCount),

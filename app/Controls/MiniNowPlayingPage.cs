@@ -569,6 +569,12 @@ public sealed class MiniNowPlayingPage : MiniPage
                 : string.IsNullOrWhiteSpace(track.Title) ? System.IO.Path.GetFileNameWithoutExtension(track.Url) : track.Title;
             NameText.Set(titleText, track?.Banned == true ? "⊘ " + title : title, RomanPlace.NowPlaying, Host, 0.6);
             NameText.Set(artistText, track == null ? "" : string.IsNullOrWhiteSpace(track.Artist) ? Host.Loc["np.unknown_artist"] : track.Artist, RomanPlace.NowPlaying, Host, 0.8);
+            // classical: the work and its part after who plays it, smaller ("St Matthew Passion  ·  Part One")
+            if (track != null && Host.Library.WorkLineOf(track.Url) is { Length: > 0 } workLine)
+            {
+                artistText.Inlines.Add(new System.Windows.Documents.LineBreak());
+                artistText.Inlines.Add(new System.Windows.Documents.Run(workLine) { FontSize = artistText.FontSize * 0.8, Foreground = Host.Style.DimBrush });
+            }
 
             if (changedSong)
             {

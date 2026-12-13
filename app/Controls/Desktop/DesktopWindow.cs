@@ -91,6 +91,15 @@ public sealed class DesktopWindow : Window
     /// <summary>The review of new music (a large frosted card).</summary>
     public DesktopReview Review { get; }
 
+    /// <summary>Find music: a music source plugin's search and downloads (Soulseek...).</summary>
+    public DesktopFindMusic FindMusic { get; }
+
+    /// <summary>The media server's window (its addresses, state and settings).</summary>
+    public DesktopMediaServer MediaServer { get; }
+
+    /// <summary>The TV mode's menus and text boxes, shown here (settings from More, tools...).</summary>
+    public DesktopMenuCard Menu { get; }
+
     /// <summary>The booklet viewer (over everything).</summary>
     public BookletView Booklet { get; } = new();
 
@@ -386,6 +395,10 @@ public sealed class DesktopWindow : Window
         Genres = new DesktopGenreCleanup(host, look, scene);
         nowPlaying.EditLyrics += how => LyricsEditor.Open(how, look);
         Review = new DesktopReview(host, look, scene);
+        FindMusic = new DesktopFindMusic(host, look, scene);
+        MediaServer = new DesktopMediaServer(host, look, scene);
+        Menu = new DesktopMenuCard(host, look, scene);
+        Menu.Closed += () => settings.RefreshValues();
         bar.EqClicked += () => Equalizer.Open(look);
         videos.MenuAnchor = () => bar.VideoOptionsButton;
         bar.VideoOptions += () =>
@@ -435,6 +448,9 @@ public sealed class DesktopWindow : Window
         root.Children.Add(LyricsEditor);
         root.Children.Add(Genres);
         root.Children.Add(Review);
+        root.Children.Add(FindMusic);
+        root.Children.Add(MediaServer);
+        root.Children.Add(Menu);   // (over everything: its menus open from the others)
         root.Children.Add(Booklet);
         root.Children.Add(WhatsNew);
         WhatsNew.Closed += () => Keyboard.Focus(this);
@@ -1042,7 +1058,7 @@ public sealed class DesktopWindow : Window
             ShowMessage(host.Loc["toast.spectrum_failed"]);
             return;
         }
-        spectrumView ??= new SpectrumView(spectrumSource);
+        spectrumView ??= new SpectrumView(spectrumSource) { MaxFps = 30 };
         spectrumView.Shape = c.DesktopSpectrumStyle;
         spectrumView.ColorMode = c.DesktopSpectrumColors;
         spectrumView.BarOpacity = c.DesktopSpectrumOpacity;
@@ -1150,18 +1166,36 @@ public sealed class DesktopWindow : Window
         if (away > 0)
         {
             if (items.Count > 0) items.Add(DeskMenu.Item.Line);
+            // a list of them, each ticked: untick the ones to leave where they are
             items.Add(new DeskMenu.Item(host.Loc.Format("desktop.videos_home", away), () =>
-                DeskMenu.Show(toolsButton, look, new List<DeskMenu.Item>
+            {
+                IReadOnlyList<(string Id, string Title, string To)> list = host.AlbumVideosAwayList();
+                HashSet<string> chosen = new(list.Select(v => v.Id));
+                List<PopupItem> rows = new()
                 {
-                    new(host.Loc.Format("desktop.videos_home_confirm", away), async () =>
+                    new PopupItem
                     {
-                        ShowMessage(host.Loc["desktop.videos_moving"]);
-                        int moved = await host.MoveAlbumVideosHome();
-                        ShowMessage(host.Loc.Format("desktop.videos_moved", moved));
-                        library.Refresh();
-                    }, "queue_add"),
-                    new(host.Loc["tags.cancel"], null, "clear"),
-                }), "film"));
+                        Label = host.Loc["desktop.videos_home_go"], Value = () => host.Loc.Format("tools.organize_count", chosen.Count, list.Count),
+                        Activate = async () =>
+                        {
+                            if (chosen.Count == 0) return;
+                            ShowMessage(host.Loc["desktop.videos_moving"]);
+                            int moved = await host.MoveAlbumVideosHome(chosen.ToList());
+                            ShowMessage(host.Loc.Format("desktop.videos_moved", moved));
+                            library.Refresh();
+                        },
+                    },
+                    new PopupItem { Label = host.Loc["tools.pick_all"], KeepOpen = true, Activate = () => { foreach (var v in list) chosen.Add(v.Id); } },
+                    new PopupItem { Label = host.Loc["tools.pick_none"], KeepOpen = true, Activate = () => chosen.Clear() },
+                };
+                foreach ((string id, string title, string to) in list)
+                    rows.Add(new PopupItem
+                    {
+                        Label = title + "   →   " + System.IO.Path.GetFileName(to.TrimEnd('\\')), Value = () => chosen.Contains(id) ? "✓" : "",
+                        KeepOpen = true, Activate = () => { if (!chosen.Remove(id)) chosen.Add(id); },
+                    });
+                ShowMenu(host.Loc.Format("desktop.videos_home_confirm", away), rows, 0);
+            }, "film"));
         }
         if (host.CanUndoAlbumVideos)
         {
@@ -1173,6 +1207,13 @@ public sealed class DesktopWindow : Window
                 ShowMessage(host.Loc.Format("desktop.videos_back", back));
                 library.Refresh();
             }, "back"));
+        }
+        // the plugins' tools (Find music on Soulseek...)
+        List<PopupItem> plugins = host.PluginItems(new PluginContext { Place = "tools" });
+        if (plugins.Count > 0)
+        {
+            if (items.Count > 0) items.Add(DeskMenu.Item.Line);
+            foreach (PopupItem p in plugins) items.Add(new DeskMenu.Item(p.Label, p.Activate, "search"));
         }
         if (items.Count == 0) items.Add(new DeskMenu.Item(host.Loc["desktop.tools_none"], null));
         DeskMenu.Show(toolsButton, look, items);
@@ -1197,6 +1238,34 @@ public sealed class DesktopWindow : Window
             items.Add(new DeskMenu.Item(c.Label + (c.Detail.Length > 0 ? "  ·  " + c.Detail : ""), c.Run, "back"));
         Activate();
         DeskMenu.Show(toolsButton, look, items);
+    }
+
+    /// <summary>A music source's Find music window (Soulseek...), searching for the text given ("": none yet).</summary>
+    public void OpenFindMusic(MusicSource source, string query)
+    {
+        Activate();
+        FindMusic.Open(source, query, look);
+    }
+
+    /// <summary>A TV mode menu, here.</summary>
+    public void ShowMenu(string title, IReadOnlyList<PopupItem> items, int selected)
+    {
+        Activate();
+        Menu.ShowList(look, title, items, selected);
+    }
+
+    /// <summary>A TV mode text box, here.</summary>
+    public void AskTextInCard(string title, string initial, Action<string> accept, Action<string>? changed, Action? cancel)
+    {
+        Activate();
+        Menu.ShowText(look, title, initial, accept, changed, cancel);
+    }
+
+    /// <summary>The media server's window.</summary>
+    public void OpenMediaServer(MediaServerLink server)
+    {
+        Activate();
+        MediaServer.Open(server, look);
     }
 
     /// <summary>The review of new music, over the window (music dropped for review has arrived).</summary>
@@ -1577,7 +1646,13 @@ public sealed class DesktopWindow : Window
             e.Handled = true;
             return;
         }
-        if (TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || Booklet.IsOpen || WhatsNew.IsOpen) return;   // (they take their own keys: typing, Esc, Ctrl+S)
+        // a TV menu shown here (a setting from More): Esc goes back or closes it, whatever has the focus
+        if (Menu.IsOpen)
+        {
+            if (e.Key == Key.Escape) { Menu.Cancel(); e.Handled = true; }
+            return;
+        }
+        if (TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || Menu.IsOpen || Booklet.IsOpen || WhatsNew.IsOpen) return;   // (they take their own keys: typing, Esc, Ctrl+S)
         if (settings.IsOpen)
         {
             if (settings.CapturingKey)
@@ -1649,26 +1724,23 @@ public sealed class DesktopWindow : Window
             host.TogglePlayPause();
             e.Handled = true;
         }
-        else if (e.Key == Key.Right && mods == ModifierKeys.Control)
-        {
-            host.PlayerAction(InputAction.NextTrack);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Left && mods == ModifierKeys.Control)
-        {
-            host.PlayerAction(InputAction.PrevTrack);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Up && mods == ModifierKeys.Control)
-        {
-            host.SetVolume(Math.Min(1, host.Player.Volume + 0.05));
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Down && mods == ModifierKeys.Control)
-        {
-            host.SetVolume(Math.Max(0, host.Player.Volume - 0.05));
-            e.Handled = true;
-        }
+        else if (actions.Count > 0 && DesktopAction(actions)) e.Handled = true;
+    }
+
+    /// <summary>The Keys tab's playing shortcuts (volume, next, previous, stop, shuffle, repeat) and Ctrl+Z / Ctrl+Alt+Z.</summary>
+    private bool DesktopAction(List<InputAction> actions)
+    {
+        if (actions.Contains(InputAction.DeskVolumeUp)) host.SetVolume(Math.Min(1, host.Player.Volume + 0.05));
+        else if (actions.Contains(InputAction.DeskVolumeDown)) host.SetVolume(Math.Max(0, host.Player.Volume - 0.05));
+        else if (actions.Contains(InputAction.DeskNext)) host.PlayerAction(InputAction.NextTrack);
+        else if (actions.Contains(InputAction.DeskPrev)) host.PlayerAction(InputAction.PrevTrack);
+        else if (actions.Contains(InputAction.DeskStop)) host.StopPlayback();
+        else if (actions.Contains(InputAction.DeskShuffle)) host.PlayerAction(InputAction.ToggleShuffle);
+        else if (actions.Contains(InputAction.DeskRepeat)) host.PlayerAction(InputAction.CycleRepeat);
+        else if (actions.Contains(InputAction.DeskUndo)) host.UndoLastTagChange(false);
+        else if (actions.Contains(InputAction.DeskRedo)) host.UndoLastTagChange(true);
+        else return false;
+        return true;
     }
 
     /// <summary>Ctrl + / Ctrl − / Ctrl 0 (and Ctrl + wheel): the album covers and video posters bigger, smaller, or back to
@@ -1704,7 +1776,7 @@ public sealed class DesktopWindow : Window
     private void OnTextTyped(object sender, TextCompositionEventArgs e)
     {
         ReleaseHiddenFocus();
-        if (searchText.IsKeyboardFocusWithin || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || settings.IsOpen || TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || Booklet.IsOpen || host.Config.DesktopView != "library") return;
+        if (searchText.IsKeyboardFocusWithin || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || settings.IsOpen || TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || Menu.IsOpen || Booklet.IsOpen || host.Config.DesktopView != "library") return;
         if (Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
         string text = e.Text;
         if (text.Length != 1 || !char.IsLetterOrDigit(text[0])) return;

@@ -100,6 +100,11 @@ public partial class App : Application
         {
             // sem permissão de escrita: tenta de novo na próxima abertura
         }
-        CrashLog.Mark("início");
+        // (which build this is: the version, and when its program was made — to tell builds of one version apart)
+        string built = "";
+        try { built = File.GetLastWriteTime(Environment.ProcessPath ?? typeof(App).Assembly.Location).ToString("yyyy-MM-dd HH:mm"); } catch { /* unknown */ }
+        // (the name spelled out: inside App, "MainWindow" is the window property; and "::" can't go inside {} in $"…")
+        string version = global::HtpcPlayer.MainWindow.BuildId;
+        CrashLog.Mark($"início · {version} · build {built}");
     }
 }

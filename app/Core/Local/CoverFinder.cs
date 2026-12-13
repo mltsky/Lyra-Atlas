@@ -6,6 +6,62 @@ namespace HtpcPlayer.Core.Local;
 public static class CoverFinder
 {
     private static readonly string[] FolderNames = { "cover", "folder", "front", "album", "albumart", "albumartlarge", "thumb" };
+
+    /// <summary>A hidden file in an album's folder whose cover was removed (else its biggest picture became the cover).</summary>
+    public const string NoCoverMark = ".lyra-no-cover";
+
+    /// <summary>The album's cover removed: no folder picture stands in for it, and the library's own copy goes.</summary>
+    public static void MarkNoCover(string songPath)
+    {
+        string? dir = Path.GetDirectoryName(songPath);
+        if (dir == null || !Directory.Exists(dir)) return;
+        try
+        {
+            string mark = Path.Combine(dir, NoCoverMark);
+            if (!File.Exists(mark))
+            {
+                File.WriteAllText(mark, "");
+                File.SetAttributes(mark, FileAttributes.Hidden);
+            }
+        }
+        catch { /* read-only */ }
+        Unkeep(songPath);
+        Forget(songPath);
+    }
+
+    /// <summary>A cover given again: the folder's pictures count again.</summary>
+    public static void ClearNoCover(string songPath)
+    {
+        string? dir = Path.GetDirectoryName(songPath);
+        if (dir == null) return;
+        try
+        {
+            string mark = Path.Combine(dir, NoCoverMark);
+            if (File.Exists(mark))
+            {
+                File.SetAttributes(mark, FileAttributes.Normal);
+                File.Delete(mark);
+            }
+        }
+        catch { /* ignore */ }
+        Forget(songPath);
+    }
+
+    /// <summary>The cover pictures beside a song (cover.jpg, folder.png…), to take them away.</summary>
+    public static List<string> FolderPictures(string songPath)
+    {
+        List<string> found = new();
+        string? dir = Path.GetDirectoryName(songPath);
+        if (dir == null || !Directory.Exists(dir)) return found;
+        foreach (string f in Directory.EnumerateFiles(dir))
+        {
+            string name = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+            string ext = Path.GetExtension(f).ToLowerInvariant();
+            if (ext is ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" && (FolderNames.Contains(name) || name.StartsWith("albumart")))
+                found.Add(f);
+        }
+        return found;
+    }
     private static readonly string[] ImageExtensions = { ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif" };
 
     // folder → its cover file ("" = none), so a grid of albums does not list the same folder again and again
@@ -98,6 +154,8 @@ public static class CoverFinder
             try
             {
                 if (!Directory.Exists(d)) return "";
+                // its cover was removed: no other picture of the folder takes its place
+                if (File.Exists(Path.Combine(d, NoCoverMark))) return "";
                 // the soundtrack art kept beside the songs (soundtrack-cover, franchise-background...) is the game's or the
                 // movie's, never the album's: "First album's cover" would show the game's art again
                 List<string> images = Directory.EnumerateFiles(d)

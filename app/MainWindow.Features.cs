@@ -123,9 +123,25 @@ public partial class MainWindow
                 }
                 tagEditor.OnTags(m);
                 return true;
-            case "job_started": return true;
+            case "job_started":
+                if (awaitingShortcutUndo && m.Str("kind") is "undo" or "redo")
+                {
+                    awaitingShortcutUndo = false;
+                    shortcutUndoJob = m.Str("job_id");
+                }
+                return true;
             case "job_progress": tagEditor.OnJobProgress(m); return true;
-            case "job_done": tagEditor.OnJobDone(m); return true;
+            case "job_done":
+                // (Ctrl+Z / Ctrl+Alt+Z: the last change undone or redone, from anywhere)
+                if (m.Str("job_id") is string jobId && jobId == shortcutUndoJob)
+                {
+                    shortcutUndoJob = null;
+                    ShowToast(loc[m.Str("kind") == "redo" ? "tags.redone" : "tags.undone"]);
+                    ((IScreenHost)this).ReloadLibrary();
+                    return true;
+                }
+                tagEditor.OnJobDone(m);
+                return true;
             case "cover_search_started": return true;
             case "cover_current": tagEditor.OnCoverCurrent(m); return true;
             case "cover_candidates": tagEditor.OnCoverCandidates(m); return true;

@@ -28,8 +28,6 @@ A plugin is a folder with a **`plugin.json`**. It does not contain code: it decl
 
 Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it onto the player.
 
-(The old built-in **YouTube music video** plugin, `youtube-mv`, is gone: music videos are built in since 2.17. Its folder is deleted when the app starts, and a plugin with that id is not loaded.)
-
 ## Manifest
 
 | Field | Meaning |
@@ -37,8 +35,10 @@ Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it ont
 | `id` | unique, letters / digits / `-` / `_` / `.` |
 | `name`, `version`, `author`, `description`, `homepage` | shown in the plugin details |
 | `minAppVersion` | the plugin is ignored by older players |
-| `permissions` | `["run"]` if an action runs programs (the user has to allow it) |
+| `permissions` | `["run"]` if an action runs programs, or the plugin has a `service` (the user has to allow it) |
 | `actions` | the list below |
+| `service` | optional: a program of the plugin's own that the app runs while it's used (see *Service plugins* below) |
+| `settings` | optional: the plugin's own settings, shown in its menu and its window (see below) |
 
 ## Actions
 
@@ -47,8 +47,8 @@ Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it ont
 | `id` | unique inside the plugin |
 | `title` | a text, or an object per language (`en`, `pt-BR`, `es`); falls back to `en` |
 | `shortTitle` | optional shorter title (same format as `title`), used when the user picks *Short* menu text |
-| `places` | where it appears: `track` (track options, queue), `nowplaying` (options of the playing track), `album`, `artist`. `track` actions also appear on Now Playing |
-| `type` | `openUrl`, `copy`, `toast`, `run`, `video` or `webview` |
+| `places` | where it appears: `track` (track options, queue), `nowplaying` (options of the playing track), `album`, `artist`, `tools` (the desktop mode's Tools menu). `track` actions also appear on Now Playing |
+| `type` | `openUrl`, `copy`, `toast`, `run`, `video`, `webview` or `source` |
 | `requires` | fields that must not be empty for the action to show, e.g. `["artist","title"]` |
 
 Types:
@@ -58,6 +58,7 @@ Types:
 - **`toast`** — `text`: shown as a message.
 - **`video`** — plays a video **inside the player**. `source` is `"youtube"` (the only one for now) and `query` is the search text (default `"{artist} {title} official music video"`). The player searches YouTube, plays the first result, and lets you jump to the other results. See *Video playback* below.
 - **`webview`** — opens `url` in the player's built-in browser (same overlay as `video`).
+- **`source`** — opens a music source plugin's **Find music** window (desktop mode) or menu (TV mode), searching for `query` (`""`: no search yet). Only for plugins with a `service` that can `search`.
 - **`run`** — `command` (a file inside the plugin folder, or a program on the `PATH`) and `args` (a list, one argument per item, passed without a shell). Needs `"permissions": ["run"]` **and** the user allowing it.
 
 ## Fields
@@ -77,6 +78,61 @@ While a video is open: **A / Enter** play-pause, **← →** seek 10 s, **↑ �
 ## User settings that affect plugins
 
 Settings → Add-ons → *Videos*: **Video button on Now Playing** (a button in the control row that plays the first video action), **Plugin menu text** (original / short), **Video search text** (default `{artist} {title} official music video`; fields `{artist} {title} {album} {year}`). Each action of a plugin can be switched off in Plugins → the plugin → *Menu items*.
+
+## Service plugins
+
+A plugin can bring a program of its own — the Soulseek plugin does. The app starts it the first time it's used (after the user allows it, once), and stops it 10 minutes after it was last used (never while it downloads or uploads), and always when the app closes: the program belongs to a Windows job that ends with the app, gets `--lyra <app's process id>` on its command line, and should end when its standard input closes.
+
+```json
+"permissions": ["run", "network"],
+"service": { "command": "bin\\MySource.exe", "capabilities": ["search", "download", "share"], "protocol": 1 }
+```
+
+The program talks to the app in **lines of JSON** on its standard input and output (nothing else may be written to its output; its error output goes to the app's trace):
+
+| The app sends | Meaning |
+|---|---|
+| `{"cmd":"start","settings":{...},"download_dir":"...","app":"Lyra 2.37.0"}` | sign in, with the plugin's settings |
+| `{"cmd":"search","id":"s1","query":"..."}` / `{"cmd":"search_stop","id":"s1"}` | a search |
+| `{"cmd":"download","id":"d1","user":"...","folder":"...","dest":"...","files":[{"name":"...","size":123}]}` | download an album into `dest` (always inside `download_dir`) |
+| `{"cmd":"download_cancel","id":"d1"}` | |
+| `{"cmd":"share","files":["D:\\Music\\..."]}` | the library's files to share (empty: share nothing) |
+| `{"cmd":"quit"}` | |
+
+| The program sends | Meaning |
+|---|---|
+| `{"type":"status","state":"connecting" / "online" / "failed","message":"...","user":"..."}` | how it is |
+| `{"type":"result","id":"s1","user":"...","folder":"...","free":true,"speed":0,"queue":0,"files":[{"name","size","bitrate","bitdepth","samplerate","length"}]}` | one folder found |
+| `{"type":"search_done","id":"s1"}` | |
+| `{"type":"download","id":"d1","state":"queued" / "waiting" / "downloading" / "done" / "failed" / "cancelled","files_done":3,"files":12,"bytes":0,"total":0,"speed":0,"file":"...","message":"..."}` | a download's progress; at `done` the app moves the folder to the new-music folder |
+| `{"type":"shared","files":0,"folders":0}`, `{"type":"uploads","active":0,"done":0}`, `{"type":"notice","message":"..."}` | |
+
+### Server plugins
+
+A service with the `server` capability (the media server) runs while Lyra is open, when its setting `enabled` is on.
+Its `start` also has `data_dir` (its own folder), `vlc_dir` (Lyra's VLC), `music_video_library` and `atlas_library`
+(the video libraries' files). Then `{"cmd":"library","file":"..."}` gives it the library (written again a little after
+it changes). It can ask Lyra things — `{"type":"ask","id":"q1","what":"playlists"}` (also `set_favorite` with `url` and
+`value`, `set_rating` with `url` and `rating` 0–5) — and Lyra answers `{"cmd":"answer","id":"q1","data":{...}}`. It
+reports `{"type":"status","state":"online","port":4040,"addresses":[...]}` and `{"type":"activity","streams":1,"client":"..."}`.
+Its action type is `server` (opens its window).
+
+### Settings
+
+```json
+"settings": [
+  { "id": "username", "type": "text", "required": true, "title": { "en": "User name" }, "help": { "en": "..." } },
+  { "id": "password", "type": "password", "required": true, "title": { "en": "Password" } },
+  { "id": "share", "type": "toggle", "default": "true", "title": { "en": "Share my library" } },
+  { "id": "listen_port", "type": "number", "default": "50300", "min": 1024, "max": 65535, "title": { "en": "Port" } }
+]
+```
+
+Types: `text`, `password` (kept encrypted for the Windows user, with DPAPI), `toggle` (`"true"` / `"false"`), `number` (kept within `min` and `max`), `choice` (one of its `options`: `[{ "value": "home", "title": { "en": "Home" } }]`). `required` ones must be filled in before the program starts. Two ids mean something to the app: `share` (whether the library is sent to share) and `stay_online` (not stopped when unused). They're kept in `%AppData%\HtpcPlayer\plugin-settings\<id>.json`.
+
+### Packages
+
+Zip the plugin's folder and name it **`.lyraplugin`**: a double-click installs it (the installer registers the extension), and so does dragging it onto the app, or *Install from a file*.
 
 ## Tips
 

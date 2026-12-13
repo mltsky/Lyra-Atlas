@@ -22,6 +22,67 @@ public sealed class PluginManifest
     /// <summary>Permissões que o plugin pede. Hoje só existe "run" (executar programas); o usuário precisa liberar.</summary>
     public List<string> Permissions { get; set; } = new();
     public List<PluginAction> Actions { get; set; } = new();
+
+    /// <summary>A plugin with a program of its own (a "service"): the app starts it when it's used, talks to it in lines
+    /// of JSON on its standard input and output, and stops it when it's no longer needed (and always with the app).</summary>
+    public PluginServiceInfo? Service { get; set; }
+
+    /// <summary>The plugin's own settings (shown in its menu, and in its window): user names, passwords, switches...</summary>
+    public List<PluginSetting> Settings { get; set; } = new();
+
+    /// <summary>A feature built into the app that this plugin switches on ("youtube": the YouTube music videos): removed
+    /// or turned off, the feature is hidden everywhere.</summary>
+    public string Feature { get; set; } = "";
+
+    /// <summary>The plugin's icon (a path in its folder, optional).</summary>
+    public string Icon { get; set; } = "";
+}
+
+/// <summary>A service plugin's program and what it can do.</summary>
+public sealed class PluginServiceInfo
+{
+    /// <summary>The program, relative to the plugin's folder (never outside it).</summary>
+    public string Command { get; set; } = "";
+
+    /// <summary>"search" and "download" (a music source: the app's Find music window), "share" (it shares the library).</summary>
+    public List<string> Capabilities { get; set; } = new();
+
+    /// <summary>Its protocol's version: the app refuses a newer one than it knows.</summary>
+    public int Protocol { get; set; } = 1;
+}
+
+/// <summary>One of a plugin's settings.</summary>
+public sealed class PluginSetting
+{
+    public string Id { get; set; } = "";
+
+    /// <summary>text | password (kept encrypted for this Windows user) | toggle | number | choice (one of its options).</summary>
+    public string Type { get; set; } = "text";
+
+    [JsonConverter(typeof(LocalizedTextConverter))]
+    public Dictionary<string, string> Title { get; set; } = new();
+
+    [JsonConverter(typeof(LocalizedTextConverter))]
+    public Dictionary<string, string> Help { get; set; } = new();
+
+    public string Default { get; set; } = "";
+    public double Min { get; set; } = double.MinValue;
+    public double Max { get; set; } = double.MaxValue;
+
+    /// <summary>Needed before the plugin can start (e.g. the user name and password).</summary>
+    public bool Required { get; set; }
+
+    /// <summary>A "choice": its values and their names.</summary>
+    public List<PluginOption> Options { get; set; } = new();
+}
+
+/// <summary>One of a "choice" setting's values.</summary>
+public sealed class PluginOption
+{
+    public string Value { get; set; } = "";
+
+    [JsonConverter(typeof(LocalizedTextConverter))]
+    public Dictionary<string, string> Title { get; set; } = new();
 }
 
 /// <summary>Uma ação do plugin. O título pode ser um texto ou um objeto por idioma: {"en": "...", "pt-BR": "..."}.</summary>
@@ -41,7 +102,8 @@ public sealed class PluginAction
 
     /// <summary>
     /// "openUrl" (abre no navegador), "copy" (copia um texto), "toast" (mostra uma mensagem), "run" (executa um programa),
-    /// "video" (procura e toca um vídeo DENTRO do player) e "webview" (abre uma página dentro do player).
+    /// "video" (procura e toca um vídeo DENTRO do player), "webview" (abre uma página dentro do player) e "source" (a service
+    /// plugin's Find music window, searching for <see cref="Query"/>; places: album, artist, track, tools).
     /// </summary>
     public string Type { get; set; } = "openUrl";
 
@@ -128,6 +190,16 @@ public sealed class PluginContext
 
 public sealed record PluginInfo(PluginManifest Manifest, string Folder, bool Bundled)
 {
+    /// <summary>It has a program of its own that searches and downloads music (Soulseek, ...).</summary>
+    public bool IsSource => Manifest.Service != null
+        && Manifest.Service.Capabilities.Any(c => c.Equals("search", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>It serves the library (a media server: Subsonic apps, Lyra's apps), started with the app.</summary>
+    public bool IsServer => Manifest.Service?.Capabilities.Any(c => c.Equals("server", StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>It shares the library with others (its settings say whether).</summary>
+    public bool CanShare => Manifest.Service?.Capabilities.Any(c => c.Equals("share", StringComparison.OrdinalIgnoreCase)) == true;
+
     public bool Enabled => AddonManager.IsPluginEnabled(Manifest.Id);
     public bool WantsRun => Manifest.Permissions.Any(p => p.Equals("run", StringComparison.OrdinalIgnoreCase));
     public bool CanRun => WantsRun && AddonManager.RunAllowed(Manifest.Id);
@@ -149,6 +221,22 @@ public static class PluginService
     public static Func<PluginInfo, PluginAction, PluginContext, bool>? InAppHandler { get; set; }
 
     public static IReadOnlyList<PluginInfo> All => plugins;
+
+    /// <summary>A built-in feature is on: a plugin that brings it is installed (or comes with the app) and turned on.</summary>
+    public static bool FeatureOn(string feature) =>
+        plugins.Any(p => p.Enabled && p.Manifest.Feature.Equals(feature, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Opens a source plugin's Find music window ("source" actions), searching for the text given ("" = none yet).</summary>
+    public static Func<PluginInfo, string, bool>? SourceHandler { get; set; }
+
+    /// <summary>Opens a server plugin's window (its state, addresses and settings): "server" actions.</summary>
+    public static Func<PluginInfo, bool>? ServerHandler { get; set; }
+
+    /// <summary>The service protocol this app speaks (a plugin asking for a newer one isn't started).</summary>
+    public const int ServiceProtocol = 1;
+
+    /// <summary>A text given in several languages (the app's language, its first part, English, or any).</summary>
+    public static string Localized(Dictionary<string, string> texts, string language, string fallback) => Pick(texts, language, fallback);
 
     public static PluginManifest? ReadManifest(string folder)
     {
@@ -235,6 +323,8 @@ public static class PluginService
                 if (!here) continue;
                 if (action.Requires.Any(r => string.IsNullOrWhiteSpace(context.Field(r)))) continue;
                 if (action.Type.Equals("run", StringComparison.OrdinalIgnoreCase) && !plugin.CanRun) continue;
+                if (action.Type.Equals("source", StringComparison.OrdinalIgnoreCase) && !plugin.IsSource) continue;
+                if (action.Type.Equals("server", StringComparison.OrdinalIgnoreCase) && !plugin.IsServer) continue;
                 list.Add((plugin, action));
             }
         }
@@ -305,6 +395,16 @@ public static class PluginService
                 OpenInBrowser(Expand(action.Url, context, encode: true));
                 return "";
             }
+            case "source":
+            {
+                // (its window asks first, the first time, whether the plugin may run its program)
+                string query = string.IsNullOrWhiteSpace(action.Query) || action.Query == DefaultVideoQuery ? "" : Expand(action.Query, context, encode: false).Trim();
+                if (SourceHandler?.Invoke(plugin, query) == true) return "";
+                throw new InvalidOperationException("this window can't open here");
+            }
+            case "server":
+                if (ServerHandler?.Invoke(plugin) == true) return "";
+                throw new InvalidOperationException("this window can't open here");
             case "copy":
                 System.Windows.Clipboard.SetText(Expand(action.Text, context, encode: false));
                 return "";

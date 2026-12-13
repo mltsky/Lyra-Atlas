@@ -217,6 +217,7 @@ public partial class MainWindow : IDesktopHost
     /// <summary>Opens the desktop window in place of the TV window and the mini player.</summary>
     private void ShowDesktop()
     {
+        if (exiting) return;   // (a video closing as the app quits: no window to show)
         preferDesktop = true;
         miniFromDesktop = false;
         desktopWindow ??= CreateDesktop();

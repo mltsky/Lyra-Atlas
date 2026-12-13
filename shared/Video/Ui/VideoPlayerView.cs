@@ -27,6 +27,9 @@ namespace HtpcVideo.Ui;
 /// </summary>
 public sealed class VideoPlayerView : Grid
 {
+    private DateTime activatedAt = DateTime.MinValue;
+    private bool hookedActivation;
+
     private readonly VideoLibrary library;
     private readonly SubtitleService subtitles;
 
@@ -524,7 +527,17 @@ public sealed class VideoPlayerView : Grid
         osdRoot.MouseLeftButtonUp += (_, e) =>
         {
             if (menu.IsOpen || browserLayer.IsVisible || e.Handled) return;
+            // (the click that brings the window to the front only does that: it pauses once the window has the focus)
+            if (DateTime.UtcNow - activatedAt < TimeSpan.FromMilliseconds(500)) return;
             if (e.OriginalSource == osdRoot) TogglePause();
+        };
+        osdRoot.Loaded += (_, _) =>
+        {
+            if (Window.GetWindow(osdRoot) is Window w && !hookedActivation)
+            {
+                hookedActivation = true;
+                w.Activated += (_, _) => activatedAt = DateTime.UtcNow;
+            }
         };
         osdRoot.MouseRightButtonUp += (_, e) =>
         {

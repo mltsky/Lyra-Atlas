@@ -63,6 +63,8 @@ public sealed partial class MainMenuScreen
         ["menu.videos"] = "M4 6h12v12H4zM16 10l5-3v10l-5-3z",
         ["menu.youtube"] = "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM10 9v6l5-3z",
         ["menu.queue"] = "M4 6h16M4 12h16M4 18h10",
+        ["menu.find_music"] = "M12 3v12M7 10l5 5 5-5M5 20h14",
+        ["menu.review"] = "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z",
         ["menu.settings"] = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4",
         ["menu.exit"] = "M10 4H5v16h5M14 8l4 4-4 4M18 12H9",
         ["menu.movies_library"] = "M4 6h12v12H4zM16 10l5-3v10l-5-3z",
@@ -525,6 +527,8 @@ public sealed partial class MainMenuScreen
         "menu.library" when Host.Library.Loaded => Host.Loc.Format("home.songs", Host.Library.AllTracks.Count().ToString("N0", System.Globalization.CultureInfo.CurrentCulture)),
         "menu.search" => L("home.search_meta"),
         "menu.youtube" => L("home.youtube_meta"),
+        "menu.find_music" => L("home.find_music_meta"),
+        "menu.review" => L("home.review_meta"),
         _ => "",
     };
 

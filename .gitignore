@@ -7,3 +7,4 @@ artifacts/
 plugin/MusicBeeInterface.cs
 build-app.log
 build-movies.log
+build-soulseek.log

@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     private int loveVersion;
 
     /// <summary>Aparece em Configurações e no diagnóstico (F9): serve para conferir qual versão está rodando.</summary>
-    public const string BuildId = "2.36.0";
+    public const string BuildId = "2.38.0";
 
     private bool? titleCompact;
     private int titleVersion;
@@ -152,6 +152,8 @@ public partial class MainWindow : Window
             StopMediaSession();
             StopRemoteApi();
             StopPhoneRemote();
+            StopSources();   // (the plugins' programs: Soulseek...)
+            StopServers();
             client.Dispose();
             config.Save();
         };
@@ -166,10 +168,14 @@ public partial class MainWindow : Window
         InitRomanization();
         InitMemoryTrim();
         Controls.MiniLyricsView.Scale = config.MiniLyricsScale;
+        library.SetAlbumSplit(config.AlbumSplit);   // (what tells same-named albums apart)
         library.SetCategory(config.LibraryCategory);
         HtpcPlayer.Screens.SelectionMark.Motion = config.SelectionMotion;   // the selections' motion, for the whole app   // the library opens on the category shown last
         InitMouse();
         InitAddons();
+        InitSources();   // (music source plugins: Soulseek...)
+        InitServers();   // (server plugins: the media server)
+        _ = Task.Run(FileAssociations.EnsureAddonPackages);   // (.lyraplugin opens with this Lyra)
         InitVideo();
         InitMovies();
 
@@ -1205,7 +1211,6 @@ public partial class MainWindow : Window
         blurBuiltRadius = source == null ? -1 : radius;
 
         Cover.Source = full;
-        RefreshTaskbarCard();   // (the taskbar preview's card shows the new cover)
         SaveSplashCover(full);
         if (config.SplashBackground == "artist") _ = SaveSplashArtistAsync(state.Track?.Artist);
         menuScreen?.PlayingChanged();   // o cartão do menu mostra a capa nova
@@ -1258,7 +1263,9 @@ public partial class MainWindow : Window
         bool upper = T.Fonts.ArtistUppercase;
         NameText.Set(ArtistText, upper ? artist.ToUpperInvariant() : artist, RomanPlace.NowPlaying, this, 0.8, upper, source: artist);
         NameText.Set(TitleText, t.Banned ? "⊘ " + title : title, RomanPlace.NowPlaying, this, 0.5);
-        NameText.Set(AlbumText, t.Album, RomanPlace.NowPlaying, this, 0.8);
+        // classical: the work and its part ("St Matthew Passion  ·  Part One") in the album's place
+        string workLine = library.WorkLineOf(t.Url);
+        NameText.Set(AlbumText, workLine.Length > 0 ? workLine : t.Album, RomanPlace.NowPlaying, this, 0.8);
     }
 
     private void RefreshControls()

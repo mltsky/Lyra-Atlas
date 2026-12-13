@@ -165,7 +165,9 @@ public abstract class DeskScroller : Grid
 /// <summary>A small menu that opens at the mouse: rows of text (and an icon), a line between groups, on frosted glass.</summary>
 public static class DeskMenu
 {
-    public sealed record Item(string Text, Action? Run, string? Icon = null, bool Separator = false, Action? Right = null)
+    /// <summary>A row. Side: a panel that opens at the menu's side while the mouse is on the row (its own boxes and buttons;
+    /// given a way to close the menu).</summary>
+    public sealed record Item(string Text, Action? Run, string? Icon = null, bool Separator = false, Action? Right = null, Func<Action, FrameworkElement>? Side = null)
     {
         public static Item Line => new("", null, null, true);
     }
@@ -207,6 +209,39 @@ public static class DeskMenu
             popup.Closed += (_, _) => { w.PreviewMouseDown -= away; w.Deactivated -= gone; };
         }
         StackPanel list = new() { Margin = new Thickness(5) };
+        // (a row's side panel: beside the menu, level with the row, while the mouse is on that row or in the panel)
+        Border sideInner = new() { Padding = new Thickness(12) };
+        Border sideOuter = new() { VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
+        Item? sideOf = null;
+        void ShowSide(Item item, Border row)
+        {
+            if (ReferenceEquals(sideOf, item) && sideOuter.Visibility == Visibility.Visible) return;
+            sideOf = item;
+            sideInner.Child = item.Side!(() => popup.IsOpen = false);
+            double top = 0;
+            try { top = row.TransformToAncestor(list).Transform(new Point(0, 0)).Y; } catch { /* not laid out */ }
+            sideOuter.Margin = new Thickness(0, top, 0, 0);
+            sideOuter.Visibility = Visibility.Visible;
+        }
+        void HideSide()
+        {
+            sideOf = null;
+            sideOuter.Visibility = Visibility.Hidden;
+            sideInner.Child = null;
+        }
+        // the rows the arrows go through (Enter does the one chosen)
+        List<(Border Row, Item Item)> rows = new();
+        int keyed = -1;
+        void ChooseRow(int index)
+        {
+            if (keyed >= 0 && keyed < rows.Count) rows[keyed].Row.Background = Brushes.Transparent;
+            keyed = index;
+            if (keyed < 0 || keyed >= rows.Count) return;
+            rows[keyed].Row.Background = look.HoverBrush;
+            rows[keyed].Row.BringIntoView();
+            if (rows[keyed].Item.Side != null) ShowSide(rows[keyed].Item, rows[keyed].Row);
+            else if (sideOf != null) HideSide();
+        }
         foreach (Item item in items)
         {
             if (item.Separator)
@@ -215,13 +250,34 @@ public static class DeskMenu
                 continue;
             }
             Border row = new() { CornerRadius = new CornerRadius(DesktopLook.R(5)), Padding = new Thickness(10, 7, 18, 7), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            StackPanel line = new() { Orientation = Orientation.Horizontal };
+            // [icon] text ............ [what's after a tab in it, at the right edge: "…", "›"]
+            DockPanel line = new() { LastChildFill = true };
             FrameworkElement icon = item.Icon != null ? DesktopIcons.Make(item.Icon, 15, look.SecondaryBrush) : new Border { Width = 15 };
             icon.Margin = new Thickness(0, 0, 10, 0);
+            DockPanel.SetDock(icon, Dock.Left);
             line.Children.Add(icon);
-            line.Children.Add(new TextBlock { Text = item.Text, Foreground = look.TextBrush, FontFamily = look.Font, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+            string[] parts = item.Text.Split('\t', 2);
+            string after = parts.Length > 1 ? parts[1] : item.Side != null ? "›" : "";
+            if (after.Length > 0)
+            {
+                TextBlock end = new() { Text = after, Foreground = look.SecondaryBrush, FontFamily = look.Font, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0) };
+                DockPanel.SetDock(end, Dock.Right);
+                line.Children.Add(end);
+            }
+            line.Children.Add(new TextBlock { Text = parts[0], Foreground = look.TextBrush, FontFamily = look.Font, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
             row.Child = line;
-            row.MouseEnter += (_, _) => row.Background = look.HoverBrush;
+            row.MouseEnter += (_, _) =>
+            {
+                if (item.Side != null) ShowSide(item, row);
+                else if (sideOf != null) HideSide();
+            };
+            if (item.Run != null || item.Side != null) rows.Add((row, item));
+            row.MouseEnter += (_, _) =>
+            {
+                if (keyed >= 0 && keyed < rows.Count && !ReferenceEquals(rows[keyed].Row, row)) rows[keyed].Row.Background = Brushes.Transparent;
+                keyed = rows.FindIndex(r => ReferenceEquals(r.Row, row));
+                row.Background = look.HoverBrush;
+            };
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
             row.MouseLeftButtonUp += (_, _) =>
             {
@@ -255,9 +311,54 @@ public static class DeskMenu
         else
             outer.Background = DesktopLook.Frozen(look.Light ? Colors.White : Color.FromRgb(0x22, 0x23, 0x28));
         body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        popup.Child = outer;
+        if (items.Any(i => i.Side != null))
+        {
+            // the side panel: a frosted card of its own, beside the menu
+            double sideRadius = DesktopLook.R(8);
+            Grid sideBody = new();
+            Border sideCard = new()
+            {
+                BorderBrush = look.DividerBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(sideRadius),
+                Margin = new Thickness(0, 10, 10, 10),
+                Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.35, Color = Colors.Black },
+                Child = sideBody,
+            };
+            if (Window.GetWindow(owner) is DesktopWindow sideWindow) sideBody.Children.Add(new DeskGlass(sideWindow.Scene, sideCard, look, sideRadius, 22));
+            else sideCard.Background = DesktopLook.Frozen(look.Light ? Colors.White : Color.FromRgb(0x22, 0x23, 0x28));
+            sideBody.Children.Add(sideInner);
+            sideOuter.Child = sideCard;
+            // (its room is kept while it's hidden: the menu grew and shrank as it came and went, Windows moved it to keep
+            // it on the screen, the mouse was then off the row — and it went back and forth)
+            sideOuter.Width = 330;
+            sideOuter.Visibility = Visibility.Hidden;
+            StackPanel both = new() { Orientation = Orientation.Horizontal };
+            both.Children.Add(outer);
+            both.Children.Add(sideOuter);
+            popup.Child = both;
+        }
+        else popup.Child = outer;
         open = popup;
         popup.Closed += (_, _) => { if (ReferenceEquals(open, popup)) open = null; };
+        // ↑ ↓ choose a row, Enter does it
+        if (Window.GetWindow(owner) is Window arrows)
+        {
+            KeyEventHandler move = (_, e) =>
+            {
+                if (!popup.IsOpen || rows.Count == 0) return;
+                if (e.Key == System.Windows.Input.Key.Down) { ChooseRow(keyed < 0 ? 0 : (keyed + 1) % rows.Count); e.Handled = true; }
+                else if (e.Key == System.Windows.Input.Key.Up) { ChooseRow(keyed <= 0 ? rows.Count - 1 : keyed - 1); e.Handled = true; }
+                else if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space && keyed >= 0 && keyed < rows.Count)
+                {
+                    e.Handled = true;
+                    Item chosen = rows[keyed].Item;
+                    if (chosen.Run == null) return;
+                    popup.IsOpen = false;
+                    chosen.Run();
+                }
+            };
+            arrows.PreviewKeyDown += move;
+            popup.Closed += (_, _) => arrows.PreviewKeyDown -= move;
+        }
         // (Esc closes it — in a window that isn't the desktop's too)
         if (Window.GetWindow(owner) is Window keys and not DesktopWindow)
         {

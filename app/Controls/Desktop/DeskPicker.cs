@@ -13,7 +13,9 @@ namespace HtpcPlayer.Controls.Desktop;
 /// </summary>
 public static class DeskPicker
 {
-    public static void Show(UIElement at, DesktopLook look, string title, IReadOnlyList<string> names, Action<string> picked)
+    /// <summary><paramref name="beside"/>: opened at that element's right (the left panel's), level with
+    /// <paramref name="at"/> — else under <paramref name="at"/>.</summary>
+    public static void Show(UIElement at, DesktopLook look, string title, IReadOnlyList<string> names, Action<string> picked, FrameworkElement? beside = null)
     {
         TextBox box = new()
         {
@@ -29,11 +31,31 @@ public static class DeskPicker
         inside.Children.Add(head);
         inside.Children.Add(box);
         inside.Children.Add(scroll);
+        // the card: frosted glass, darker than the menus (what's behind it blurred, then dimmed), so the list reads well
+        double radius = DesktopLook.R(10);
+        Grid body = new();
+        Border card = new()
+        {
+            CornerRadius = new CornerRadius(radius), BorderBrush = look.DividerBrush, BorderThickness = new Thickness(1), Margin = new Thickness(8),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.35, Color = Colors.Black },
+            Child = body,
+        };
+        if (Window.GetWindow(at) is DesktopWindow window)
+        {
+            body.Children.Add(new DeskGlass(window.Scene, card, look, radius, 30));
+            body.Children.Add(new Border { CornerRadius = new CornerRadius(radius), Background = new SolidColorBrush(Color.FromArgb(look.Light ? (byte)0x30 : (byte)0x70, 0, 0, 0)) });
+        }
+        else card.Background = look.PanelBrush;
+        body.Children.Add(inside);
         Popup popup = new()
         {
-            PlacementTarget = at, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
-            Child = new Border { Child = inside, Background = look.PanelBrush, CornerRadius = new CornerRadius(DesktopLook.R(10)), BorderBrush = look.DividerBrush, BorderThickness = new Thickness(1) },
+            PlacementTarget = beside ?? at, Placement = beside != null ? PlacementMode.Right : PlacementMode.Bottom,
+            StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Child = card,
         };
+        if (beside != null)
+        {
+            try { popup.VerticalOffset = at.TranslatePoint(new Point(0, 0), beside).Y - 8; } catch { /* not laid out */ }
+        }
         List<string> shown = new();
         int chosen = 0;
         void Pick(string name)

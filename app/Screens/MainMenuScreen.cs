@@ -24,7 +24,7 @@ public interface IHoldBar
 
 public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
 {
-    private sealed record Entry(string TitleKey, ScreenId? Target, InputAction? Shortcut, bool IsSearch = false, bool IsYoutube = false);
+    private sealed record Entry(string TitleKey, ScreenId? Target, InputAction? Shortcut, bool IsSearch = false, bool IsYoutube = false, string? Action = null);
 
     private readonly List<Entry> entries = AppMode.Movies
         ? new List<Entry>
@@ -41,6 +41,9 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
             new("menu.search", ScreenId.Library, InputAction.Search, IsSearch: true),
             new("menu.videos", ScreenId.Videos, null),
             new("menu.youtube", null, null, IsYoutube: true),
+            // finding music (Soulseek and the other source add-ons) and the new music waiting for its review
+            new("menu.find_music", null, null, Action: "find"),
+            new("menu.review", null, null, Action: "review"),
             new("menu.queue", ScreenId.Queue, InputAction.GoQueue),
             new("menu.settings", ScreenId.Settings, InputAction.GoSettings),
             new("menu.exit", null, null),
@@ -313,7 +316,9 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
     /// <summary>"Buscar" e "Fila" podem ser escondidos do menu (Configurações → Menu principal). Os atalhos continuam valendo.</summary>
     private bool EntryVisible(int i) =>
         !(entries[i].IsSearch && !Host.Config.MenuShowSearch) && !(entries[i].TitleKey == "menu.queue" && !Host.Config.MenuShowQueue)
-        && !(entries[i].IsYoutube && !Host.Config.MenuShowYoutube);
+        && !(entries[i].IsYoutube && (!Host.Config.MenuShowYoutube || !PluginService.FeatureOn("youtube")))
+        && !(entries[i].Action == "find" && !PluginService.All.Any(p => p.Enabled && p.IsSource))
+        && !(entries[i].Action == "review" && !Host.ReviewItems().Any());
 
     /// <summary>O próximo item visível, andando na direção dada (circular).</summary>
     private int Step(int from, int direction)
@@ -443,6 +448,8 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
         Entry entry = entries[selected];
         if (entry.IsSearch) Host.StartSearch();
         else if (entry.IsYoutube) Host.OpenYoutube();
+        else if (entry.Action == "find") Host.OpenFindMusic();
+        else if (entry.Action == "review") Host.OpenReviewScreen();
         else if (entry.Target is ScreenId target) Host.Navigate(target);
         else Host.ExitApp();
     }

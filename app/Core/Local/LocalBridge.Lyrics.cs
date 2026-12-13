@@ -160,7 +160,15 @@ public sealed partial class LocalBridge
     /// Saves lyrics (off the engine's thread): a .lrc (synced) or .txt (plain) next to the song, and/or the song's lyrics
     /// tag. The playing song's tag is written once it stops (as tag edits are). Null = saved; else what went wrong.
     /// </summary>
+    /// <summary>Saves a song's lyrics; the lyrics index (the search's) takes them at once.</summary>
     private string? SaveLyrics(string url, string text, bool synced, string saveAs, bool replace, bool playing)
+    {
+        string? failure = SaveLyricsNow(url, text, synced, saveAs, replace, playing);
+        if (failure == null) ReindexLyrics(url);
+        return failure;
+    }
+
+    private string? SaveLyricsNow(string url, string text, bool synced, string saveAs, bool replace, bool playing)
     {
         try
         {

@@ -16,7 +16,7 @@
     <AssemblyName>Lyra</AssemblyName>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>2.36.0</Version>
+    <Version>2.38.0</Version>
     <Product>Music Player</Product>
     <!-- Só o VLC de 64 bits (o app é publicado como win-x64); economiza ~80 MB -->
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
@@ -79,6 +79,8 @@
     <PackageReference Include="VideoLAN.LibVLC.Windows.GPL" Version="3.0.21" />
     <!-- Reads Kodi's video database (MyVideos*.db, Textures*.db) for "Import from Kodi". -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <!-- plugins' passwords, kept encrypted for the Windows user (DPAPI) -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <!-- Ícone da janela (o do .exe vem de ApplicationIcon). -->

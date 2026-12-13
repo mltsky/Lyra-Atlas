@@ -666,7 +666,8 @@ public sealed class ArtistService
                 }
         }
         foreach (PictureCandidate c in online) AddUnique(c);
-        return result;
+        // (the same photo from two sources — Deezer's and TheAudioDB's, MusicBee's copy — once: the biggest)
+        return ImagePrint.Distinct(result, c => c.Bytes);
     }
 
     /// <summary>The pictures kept in the artist's folder: chosen photo and background, MusicBee's, the photo, the fan arts.</summary>
@@ -905,6 +906,7 @@ public sealed class ArtistService
             DiscardCorrupt(Path.Combine(folder, "custom_bg.jpg"));
         }
 
+        List<ulong> prints = data.Fanart.Select(f => ImagePrint.Of(f)).Where(p => p != null).Select(p => p!.Value).ToList();
         for (int i = 1; i <= info.FanartCount; i++)
         {
             try
@@ -914,6 +916,12 @@ public sealed class ArtistService
                 {
                     if (IsBanned(name, $"TheAudioDB · fan art {i}", File.ReadAllBytes(path))) continue;   // imagem banida
                     BitmapSource? image = ReadSized(path, 1280);
+                    // (the same photo twice — from two sources, or the chosen background again — shows once)
+                    if (image != null && ImagePrint.Of(image) is ulong print)
+                    {
+                        if (prints.Any(p => ImagePrint.Same(p, print))) continue;
+                        prints.Add(print);
+                    }
                     if (image != null) data.Fanart.Add(image);
                 }
             }

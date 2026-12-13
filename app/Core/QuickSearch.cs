@@ -6,15 +6,19 @@ namespace HtpcPlayer.Core;
 /// </summary>
 public static class QuickSearch
 {
-    public enum Kind { Artist, Release, Track, Work, Franchise }
+    public enum Kind { Artist, Release, Track, Work, Franchise, Lyrics }
 
     public sealed record Result(Kind Kind, string Title, string Detail, List<LibTrack> Tracks);
 
-    public sealed record Query(string Text, bool Classical, HashSet<Kind> Kinds);
+    public sealed record Query(string Text, bool Classical, HashSet<Kind> Kinds)
+    {
+        /// <summary>\l: the songs whose lyrics have the words (the engine searches them).</summary>
+        public bool Lyrics => Kinds.Contains(Kind.Lyrics);
+    }
 
     public static readonly (string Code, Kind? Kind)[] Codes =
     {
-        ("\\c", null), ("\\a", Kind.Artist), ("\\t", Kind.Track), ("\\r", Kind.Release), ("\\w", Kind.Work), ("\\f", Kind.Franchise),
+        ("\\c", null), ("\\a", Kind.Artist), ("\\t", Kind.Track), ("\\r", Kind.Release), ("\\w", Kind.Work), ("\\f", Kind.Franchise), ("\\l", Kind.Lyrics),
     };
 
     public static Query Parse(string typed)
@@ -84,7 +88,8 @@ public static class QuickSearch
                 .OrderBy(g => Score(g.First().Work))
                 .Take(max)
                 .Select(g => new Result(Kind.Work, g.First().Work, string.Join(" · ", new[] { g.First().Composer, g.First().Conductor, g.First().Orchestra }.Where(s => s.Length > 0)),
-                    g.OrderBy(t => t.Movement).ThenBy(t => t.DiscNo).ThenBy(t => t.TrackNo).ToList())));
+                    // (a work in parts — acts whose numbers start again — in the album's order)
+                    g.OrderBy(t => t.Section.Length > 0 ? 0 : t.Movement).ThenBy(t => t.DiscNo).ThenBy(t => t.TrackNo).ToList())));
 
         if (Wants(Kind.Franchise))
             results.AddRange(songs

@@ -17,6 +17,8 @@ public enum InputAction
     TvMode,             // the TV mode (from the desktop mode or the mini player)
     SearchLyricsToggle, // in a search field: search the music ↔ the lyrics
     ScanLibrary,        // the desktop mode: look for new music in the library's folders
+    // the desktop mode's own (its Keys tab; not in the TV mode's Controls)
+    DeskVolumeUp, DeskVolumeDown, DeskNext, DeskPrev, DeskStop, DeskShuffle, DeskRepeat, DeskUndo, DeskRedo,
 }
 
 /// <summary>
@@ -26,6 +28,13 @@ public enum InputAction
 /// </summary>
 public sealed class InputMap
 {
+    /// <summary>The desktop mode's own shortcuts: its Keys tab shows them, the TV mode's Controls page doesn't.</summary>
+    public static readonly HashSet<InputAction> DesktopOnly = new()
+    {
+        InputAction.DeskVolumeUp, InputAction.DeskVolumeDown, InputAction.DeskNext, InputAction.DeskPrev, InputAction.DeskStop,
+        InputAction.DeskShuffle, InputAction.DeskRepeat, InputAction.DeskUndo, InputAction.DeskRedo,
+    };
+
     private static readonly Dictionary<InputAction, string[]> DefaultKeys = new()
     {
         [InputAction.Up] = new[] { "Up" },
@@ -70,6 +79,15 @@ public sealed class InputMap
         [InputAction.DesktopMode] = new[] { "F12" },
         [InputAction.SearchLyricsToggle] = new[] { "Ctrl+L" },
         [InputAction.ScanLibrary] = new[] { "F5" },   // (F5 is the queue in the TV mode; this one is the desktop mode's)
+        [InputAction.DeskVolumeUp] = new[] { "Ctrl+Up" },
+        [InputAction.DeskVolumeDown] = new[] { "Ctrl+Down" },
+        [InputAction.DeskNext] = new[] { "Ctrl+Right" },
+        [InputAction.DeskPrev] = new[] { "Ctrl+Left" },
+        [InputAction.DeskStop] = new[] { "Ctrl+OemPeriod" },
+        [InputAction.DeskShuffle] = new[] { "Ctrl+H" },
+        [InputAction.DeskRepeat] = new[] { "Ctrl+T" },
+        [InputAction.DeskUndo] = new[] { "Ctrl+Z" },
+        [InputAction.DeskRedo] = new[] { "Ctrl+Alt+Z" },
     };
 
     private static readonly Dictionary<InputAction, string[]> DefaultPads = new()

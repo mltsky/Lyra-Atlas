@@ -35,6 +35,44 @@ public sealed partial class LibraryService
     /// <summary>The categories that have songs (modern always), in order.</summary>
     public IReadOnlyList<string> Categories => present;
 
+    /// <summary>
+    /// What else tells two albums apart (the same title and album artist): none | media (the medium they came from: CD,
+    /// vinyl, digital...) | release (and their release type: album, EP, compilation) | edition (and their year:
+    /// reissues, remasters) | folder (the folder they're in; "CD1", "Disc 2" folders count as their album's).
+    /// </summary>
+    public string AlbumSplit { get; private set; } = "media";
+
+    public void SetAlbumSplit(string value)
+    {
+        value = value is "none" or "media" or "release" or "edition" or "folder" ? value : "media";
+        if (value == AlbumSplit) return;
+        AlbumSplit = value;
+        if (tracks.Count == 0) return;
+        Build();
+        Changed?.Invoke();
+    }
+
+    /// <summary>What a song says about which of the same-named albums it belongs to (with the setting above).</summary>
+    private string SplitKey(LibTrack t) => AlbumSplit switch
+    {
+        "none" => "",
+        "release" => t.MediaType + "\u0003" + t.ReleaseType,
+        "edition" => t.MediaType + "\u0003" + t.ReleaseType + "\u0003" + (t.Year.Length >= 4 ? t.Year[..4] : t.Year),
+        "folder" => AlbumFolderOf(t.Url),
+        _ => t.MediaType,
+    };
+
+    private static readonly System.Text.RegularExpressions.Regex DiscFolder = new(@"^(cd|disc|disk|disco|side|lado)[\s._-]*\d+$|^\d+$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The album's folder: the song's, or the one above it for a disc's folder (CD1, Disc 2...).</summary>
+    private static string AlbumFolderOf(string url)
+    {
+        string dir = Path.GetDirectoryName(url) ?? "";
+        string name = Path.GetFileName(dir);
+        return DiscFolder.IsMatch(name.Trim()) ? Path.GetDirectoryName(dir) ?? dir : dir;
+    }
+
     /// <summary>Shows another category (the lists are rebuilt for it).</summary>
     public void SetCategory(string value)
     {
@@ -238,10 +276,8 @@ public sealed partial class LibraryService
     public void FillForPhone()
     {
         foreach (LibTrack t in tracks)
-        {
             if (t.Category == "soundtracks") FillSoundtrack(t);
-            else if (t.Category == "classical") GuessWork(t);
-        }
+        GuessWorks(tracks);
         InferFranchises(tracks.Where(t => t.Category == "soundtracks").ToList());
     }
 
@@ -377,22 +413,10 @@ public sealed partial class LibraryService
         };
     }
 
-    /// <summary>A work's form from its title (for grouping a composer's works).</summary>
-    public static string FormOf(string title)
-    {
-        string t = title.ToLowerInvariant();
-        (string Key, string[] Words)[] forms =
-        {
-            ("symphony", new[] { "symphon", "sinfonia", "sinfonie" }), ("concerto", new[] { "concert" }), ("sonata", new[] { "sonat" }),
-            ("quartet", new[] { "quartet", "quatuor", "quartett" }), ("opera", new[] { "opera", "oper " }), ("mass", new[] { "mass", "messe", "missa", "requiem" }),
-            ("suite", new[] { "suite", "partita" }), ("piano", new[] { "prelude", "étude", "etude", "nocturne", "waltz", "valse", "mazurka", "ballade", "impromptu", "variations", "fugue" }),
-        };
-        foreach ((string key, string[] words) in forms)
-            if (words.Any(w => t.Contains(w, StringComparison.Ordinal))) return key;
-        return "other";
-    }
+    /// <summary>A work's form from its title (for grouping a composer's works): Core/WorkStructure.</summary>
+    public static string FormOf(string title) => WorkStructure.FormOf(title);
 
-    private static readonly string[] FormOrder = { "symphony", "concerto", "sonata", "quartet", "piano", "suite", "opera", "mass", "other" };
+    private static readonly string[] FormOrder = WorkStructure.FormOrder;
 
     /// <summary>A soundtrack's medium from its "soundtrack type" field: games, movies, shows ("" = not known).</summary>
     public static string MediumOf(IEnumerable<LibTrack> tracks)
@@ -417,6 +441,16 @@ public sealed partial class LibraryService
 
     /// <summary>A song by its file (any category).</summary>
     public LibTrack? Find(string url) => byUrl.TryGetValue(url, out LibTrack? t) ? t : null;
+
+    /// <summary>A classical song's place in its work, for Now Playing: "St Matthew Passion, BWV 244  ·  Part One" ("" when
+    /// it isn't classical or has no work).</summary>
+    public string WorkLineOf(string url)
+    {
+        if (Find(url) is not LibTrack t || t.Category != "classical") return "";
+        if (t.Work.Length == 0 || t.WorkGuessed) GuessWork(t);
+        if (t.Work.Length == 0 || (t.WorkLoose && !WorkStructure.AlbumIsOneWork(t.Album))) return "";
+        return t.Section.Length > 0 ? t.Work + "  ·  " + t.Section : t.Work;
+    }
     public IReadOnlyList<AlbumInfo> Albums => albums;
     public IReadOnlyList<ArtistEntry> Artists => artists;
 
@@ -598,6 +632,7 @@ public sealed partial class LibraryService
             case "conductor": track.Conductor = text; break;
             case "work": track.Work = text; track.WorkGuessed = false; break;
             case "movement_name": track.MovementName = text; break;
+            case "section": track.Section = text; track.SectionGuessed = false; break;
             case "movement": track.Movement = LeadingNumber(text); break;
             case "franchise": track.Franchise = text; break;
             case "st_type": track.SoundtrackType = text; break;
@@ -677,6 +712,9 @@ public sealed partial class LibraryService
             Conductor = (t.Str("conductor") ?? "").Trim(),
             Work = (t.Str("work") ?? "").Trim(),
             MovementName = (t.Str("movement_name") ?? "").Trim(),
+            Section = (t.Str("section") ?? "").Trim(),
+            Bitrate = ParseNumber(t.Str("bitrate")),
+            SampleRate = ParseNumber(t.Str("sample_rate")),
             Movement = ParseNumber(t.Str("movement")),
             Franchise = (t.Str("franchise") ?? "").Trim(),
             SoundtrackType = (t.Str("st_type") ?? "").Trim(),
@@ -734,7 +772,7 @@ public sealed partial class LibraryService
         category = present.Contains(wanted) ? wanted : "modern";
         string cat = category;
         List<LibTrack> pool = tracks.Where(t => t.Category == cat).ToList();
-        if (cat == "classical") foreach (LibTrack t in pool) GuessWork(t);
+        if (cat == "classical") GuessWorks(pool);
         if (cat == "soundtracks")
         {
             foreach (LibTrack t in pool) FillSoundtrack(t);
@@ -768,8 +806,9 @@ public sealed partial class LibraryService
         List<AlbumInfo> built = new();
         foreach ((string key, List<LibTrack> list) in byAlbum)
         {
-            // Mesmo título e artista com "MediaType" diferente (ex.: o LP e o EP): cada um vira um álbum
-            int distinctTypes = list.Select(t => t.MediaType).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            // the same title and artist from different media (a CD and a vinyl rip...), releases, editions or folders,
+            // as the setting says: each one an album of its own
+            int distinctTypes = list.Select(SplitKey).Where(x => x.Trim('\u0003').Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             string artistName = GroupArtist(list[0]);
             if (IsWork(list[0]))
             {
@@ -777,7 +816,7 @@ public sealed partial class LibraryService
             }
             else if (distinctTypes >= 2)
             {
-                foreach (IGrouping<string, LibTrack> group in list.GroupBy(t => t.MediaType, StringComparer.OrdinalIgnoreCase))
+                foreach (IGrouping<string, LibTrack> group in list.GroupBy(SplitKey, StringComparer.OrdinalIgnoreCase))
                     built.Add(MakeAlbum(key + "\u0001" + group.Key, group.ToList(), comparer, artistName));
             }
             else
@@ -813,7 +852,8 @@ public sealed partial class LibraryService
         // classical: composers' years and periods, their works by form; soundtracks: each album's medium, a franchise's by medium
         foreach (AlbumInfo album in built)
         {
-            if (cat == "classical") album.Group = album.IsWork ? FormOf(album.Title) : "";
+            // (the genre says the kind first: Opera, Symphony, Passion…; else the work's title)
+            if (cat == "classical") album.Group = album.IsWork ? WorkStructure.FormOf(album.Tracks.Select(t => t.Genre).FirstOrDefault(g => g.Length > 0) ?? "", album.Title) : "";
             else if (cat == "soundtracks") album.Group = MediumOf(album.Tracks);
         }
         foreach (ArtistEntry artist in byArtist.Values)
@@ -852,74 +892,89 @@ public sealed partial class LibraryService
         tracksSorted = pool.OrderBy(t => t.DisplayTitle, comparer).ToList();
     }
 
-    private static readonly Regex RomanStart = new(@"^(?<n>[IVX]+|\d{1,2})[.):]\s+(?<rest>.+)$", RegexOptions.Compiled);
-    private static readonly Regex WorkSplit = new(@"^(?<work>.{3,}?)(?::\s+|\s+[-–—]\s+)(?<rest>.+)$", RegexOptions.Compiled);
-
     /// <summary>
-    /// A classical song without a WORK tag gets its work and movement from its title: "Symphony No. 5 in C minor, Op. 67:
-    /// I. Allegro con brio" → the work, movement I "Allegro con brio". A title that is only a movement ("I. Allegro") belongs
-    /// to its album's work (the album's title without "Composer: "); a title with neither is a work of its own. Only shown:
-    /// the tags are written when you choose to (the work's options).
+    /// A classical song without a WORK tag gets its work, part and movement (number) from its title
+    /// (Core/WorkStructure): "Symphony No. 5 in C minor, Op. 67: I. Allegro con brio" → the work, movement I "Allegro con
+    /// brio"; "St Matthew Passion, BWV 244: Part One: No. 1 Chorus…" → the work, "Part One", number 1. A title that starts at
+    /// a part or a number belongs to its album's work; a title with nothing in it is a work of its own, unless its album is
+    /// one work (GuessWorks). A WORK tag that ends with a part ("…: Erster Teil") gives the part. Only shown: the tags are
+    /// written when you choose to (the work's options).
     /// </summary>
     private static void GuessWork(LibTrack t)
     {
-        if (t.Work.Length > 0 && !t.WorkGuessed) return;
-        string title = t.DisplayTitle.Trim();
-        string work = title, movementName = "";
-        int number = 0;
-        if (RomanStart.Match(title) is { Success: true } only)
+        if (t.Work.Length > 0 && !t.WorkGuessed)
         {
-            // "I. Allegro con brio": the album is the work
-            work = Regex.Replace(t.Album, @"^[^:]{2,40}:\s+", "").Trim();
-            if (work.Length == 0) work = title;
-            movementName = only.Groups["rest"].Value.Trim();
-            number = NumberOf(only.Groups["n"].Value);
-        }
-        else if (WorkSplit.Match(title) is { Success: true } split)
-        {
-            work = split.Groups["work"].Value.Trim().TrimEnd(',', ';');
-            string rest = split.Groups["rest"].Value.Trim();
-            // "Beethoven - Für Elise": the part before is who, not the work
-            string last = t.Composer.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
-            if (new[] { t.Composer, t.Artist, t.AlbumArtist, last }.Any(n => n.Length > 0 && string.Equals(n, work, StringComparison.OrdinalIgnoreCase)))
+            if (t.Section.Length == 0 || t.SectionGuessed)
             {
-                work = rest;
-                rest = "";
+                if (WorkStructure.SplitTrailingSection(t.Work) is { } inWork)
+                {
+                    t.Work = inWork.Work;
+                    t.Section = inWork.Section;
+                    t.SectionGuessed = true;
+                }
+                else if (t.Section.Length == 0 && WorkStructure.Parse(t.DisplayTitle, t.Composer, t.Artist, t.AlbumArtist).Section is { Length: > 0 } fromTitle)
+                {
+                    t.Section = fromTitle;
+                    t.SectionGuessed = true;
+                }
             }
-            if (RomanStart.Match(rest) is { Success: true } numbered)
-            {
-                number = NumberOf(numbered.Groups["n"].Value);
-                rest = numbered.Groups["rest"].Value.Trim();
-            }
-            movementName = rest;
+            return;
         }
+        string last = t.Composer.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+        WorkStructure.Parsed p = WorkStructure.Parse(t.DisplayTitle, t.Composer, t.Artist, t.AlbumArtist, last);
+        string work = p.Work ?? WorkStructure.AlbumWork(t.Album);
+        if (work.Length == 0) work = t.DisplayTitle.Trim();
         t.Work = work;
         t.WorkGuessed = true;
-        if (t.MovementName.Length == 0) t.MovementName = movementName;
-        if (t.Movement == 0) t.Movement = number;
+        t.WorkLoose = p.Loose;
+        if (p.Section.Length > 0 && (t.Section.Length == 0 || t.SectionGuessed))
+        {
+            t.Section = p.Section;
+            t.SectionGuessed = true;
+        }
+        if (p.Name.Length > 0 && (t.MovementName.Length == 0 || t.MovementName == t.DisplayTitle)) t.MovementName = p.Name;
+        if (t.Movement == 0) t.Movement = p.Number;
     }
 
-    private static int NumberOf(string text)
+    /// <summary>
+    /// Every classical song's work (GuessWork), then by album: an album that is one work (a Passion, an opera, "Symphony
+    /// No. 9, Op. 125") holds the songs whose titles had nothing but a name — they're its numbers, in the album's order;
+    /// and a disc named as a part ("Part One", "Act II") gives its songs that part.
+    /// </summary>
+    private static void GuessWorks(IEnumerable<LibTrack> songs)
     {
-        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) return n;
-        Dictionary<char, int> values = new() { ['I'] = 1, ['V'] = 5, ['X'] = 10, ['L'] = 50, ['C'] = 100 };
-        int total = 0;
-        for (int i = 0; i < text.Length; i++)
+        List<LibTrack> list = songs.Where(t => t.Category == "classical").ToList();
+        foreach (LibTrack t in list) GuessWork(t);
+        foreach (IGrouping<string, LibTrack> album in list.GroupBy(t => t.Album + "\u0001" + t.AlbumArtist, StringComparer.OrdinalIgnoreCase))
         {
-            int v = values.GetValueOrDefault(text[i]);
-            int next = i + 1 < text.Length ? values.GetValueOrDefault(text[i + 1]) : 0;
-            total += v < next ? -v : v;
+            List<LibTrack> tracks = album.ToList();
+            List<LibTrack> loose = tracks.Where(t => t.WorkGuessed && t.WorkLoose).ToList();
+            if (loose.Count >= 2 && loose.Count * 2 >= tracks.Count && WorkStructure.AlbumIsOneWork(tracks[0].Album))
+            {
+                string work = WorkStructure.AlbumWork(tracks[0].Album);
+                foreach (LibTrack t in loose)
+                {
+                    t.Work = work;
+                    if (t.MovementName.Length == 0) t.MovementName = t.DisplayTitle.Trim();
+                }
+            }
+            foreach (LibTrack t in tracks)
+                if ((t.Section.Length == 0 || t.SectionGuessed) && t.DiscName.Length > 0 && WorkStructure.SectionOfDiscName(t.DiscName) is { } part)
+                {
+                    t.Section = part;
+                    t.SectionGuessed = true;
+                }
         }
-        return total;
     }
 
     /// <summary>The works and movements read from the titles of these songs, to write them into the tags (WORK, MOVEMENTNAME, MOVEMENT).</summary>
     public static Dictionary<string, Dictionary<string, string>> GuessedWorkTags(IEnumerable<LibTrack> songs)
     {
         Dictionary<string, Dictionary<string, string>> result = new(StringComparer.OrdinalIgnoreCase);
-        foreach (LibTrack t in songs.Where(t => t.WorkGuessed))
+        foreach (LibTrack t in songs.Where(t => t.WorkGuessed || t.SectionGuessed))
         {
             Dictionary<string, string> tags = new() { ["work"] = t.Work };
+            if (t.Section.Length > 0) tags["section"] = t.Section;
             if (t.MovementName.Length > 0) tags["movement_name"] = t.MovementName;
             if (t.Movement > 0) tags["movement"] = t.Movement.ToString(CultureInfo.InvariantCulture);
             result[t.Url] = tags;
@@ -1039,6 +1094,14 @@ public sealed partial class LibraryService
         {
             int c = work.SectionOf(a).CompareTo(work.SectionOf(b));
             if (c != 0) return c;
+            // a work in parts (acts whose numbers may start again): the album's order
+            if (a.Section.Length > 0 || b.Section.Length > 0)
+            {
+                c = a.DiscNo.CompareTo(b.DiscNo);
+                if (c != 0) return c;
+                c = a.TrackNo.CompareTo(b.TrackNo);
+                if (c != 0) return c;
+            }
             c = (a.Movement > 0 && b.Movement > 0 ? a.Movement.CompareTo(b.Movement) : 0);
             if (c != 0) return c;
             c = a.DiscNo.CompareTo(b.DiscNo);

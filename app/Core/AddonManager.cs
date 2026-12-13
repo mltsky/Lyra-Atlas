@@ -144,7 +144,12 @@ public static class AddonManager
     // ---------------------------------------------------------------- listagem
 
     /// <summary>Plugins that come with Music Player for songs only (music videos on YouTube): Media Center leaves them out.</summary>
-    public static readonly HashSet<string> MusicOnlyPlugins = new(StringComparer.OrdinalIgnoreCase);
+    public static readonly HashSet<string> MusicOnlyPlugins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "media-server",   // (Lyra runs it: it serves Atlas' library too)
+        "youtube",
+        "soulseek",
+    };
 
     /// <summary>Plugins that were replaced by something built in: never loaded, never listed, and their folders deleted
     /// ("youtube-mv": the music videos are built in since 2.17).</summary>
@@ -271,6 +276,10 @@ public static class AddonManager
 
     // ---------------------------------------------------------------- instalar
 
+    /// <summary>An add-on package: a .zip named .lyraplugin (or .lyraaddon), which a double-click installs.</summary>
+    public static bool IsPackage(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".lyraplugin" or ".lyraaddon";
+
     /// <summary>Instala tudo o que houver no arquivo .zip ou na pasta: temas, sons, ícones e plugins (o tipo é detectado).</summary>
     public static InstallResult Install(string path)
     {
@@ -281,7 +290,8 @@ public static class AddonManager
             string source = path;
             if (File.Exists(path))
             {
-                if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                // (.lyraplugin, .lyratheme...: a .zip under its own name, which Windows opens with the app)
+                if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !IsPackage(path))
                 {
                     result.Error = "notzip";
                     return result;

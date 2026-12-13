@@ -27,7 +27,7 @@ public static class TagIO
         "title", "artist", "album", "album_artist", "year", "genre", "track_no", "track_count", "disc_no", "disc_count",
         "composer", "conductor", "grouping", "publisher", "mood", "bpm", "comment", "disc_name", "release_type", "media_type", "label",
         "artist_sort", "album_artist_sort", "title_sort", "album_sort", "romanized", "translated",
-        "category", "work", "movement_name", "movement", "franchise", "st_type", "st_title",
+        "category", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title",
         // classical: the work's own details and who plays it
         "movement_total", "opus", "work_key", "composed", "orchestra", "soloists", "choir", "arranger", "lyricist", "subtitle", "composer_sort",
     };
@@ -110,6 +110,8 @@ public static class TagIO
         // categories: classical works and movements (Picard's names), soundtracks' franchise, kind and title
         ["category"] = new(Array.Empty<string>(), new[] { "CATEGORY" }, new[] { "CATEGORY" }, new[] { "CATEGORY" }, new[] { "CATEGORY" }, new[] { "CATEGORY" }),
         ["work"] = new(Array.Empty<string>(), new[] { "WORK" }, new[] { "WORK" }, new[] { "WORK" }, new[] { "WORK" }, new[] { "WORK" }),
+        // a big work's part or act ("Part One", "Act II"): Lyra's own name (no tagger has a standard one), read under others too
+        ["section"] = new(Array.Empty<string>(), new[] { "SECTION", "WORKPART", "WORK PART" }, new[] { "SECTION", "WORKPART" }, new[] { "SECTION", "WORKPART" }, new[] { "SECTION", "WORKPART" }, new[] { "SECTION", "WORKPART" }),
         ["movement_name"] = new(Array.Empty<string>(), new[] { "MOVEMENTNAME", "MOVEMENT NAME" }, new[] { "MOVEMENTNAME" }, new[] { "MOVEMENTNAME" }, new[] { "MOVEMENTNAME" }, new[] { "MOVEMENTNAME" }),
         ["movement"] = new(Array.Empty<string>(), new[] { "MOVEMENT", "MOVEMENTNUMBER" }, new[] { "MOVEMENT", "MOVEMENTNUMBER" }, new[] { "MOVEMENT" }, new[] { "MOVEMENT" }, new[] { "MOVEMENT" }),
         ["franchise"] = new(Array.Empty<string>(), new[] { "FRANCHISE", "SERIES" }, new[] { "FRANCHISE", "SERIES" }, new[] { "FRANCHISE" }, new[] { "FRANCHISE" }, new[] { "FRANCHISE" }),
@@ -475,8 +477,8 @@ public static class TagIO
 
         if (cover != null)
         {
-            TL.Picture picture = new(new TL.ByteVector(cover)) { Type = TL.PictureType.FrontCover };
-            tag.Pictures = new TL.IPicture[] { picture };
+                        // (an empty cover: the pictures taken out)
+            tag.Pictures = cover.Length == 0 ? Array.Empty<TL.IPicture>() : new TL.IPicture[] { new TL.Picture(new TL.ByteVector(cover)) { Type = TL.PictureType.FrontCover } };
         }
         f.Save();
     }

@@ -61,6 +61,7 @@ public sealed class LyricsView : Grid
     private List<Run> activeRuns = new();
     private List<LyricsWord>? activeWords;
     private int currentIndex = -2;
+    private double lastPositionMs;
     private bool needsPlace = true;
 
     private double[] lineOffsets = Array.Empty<double>();
@@ -351,6 +352,11 @@ public sealed class LyricsView : Grid
         }
 
         int index = doc.IndexAt(positionMs);
+        // (going back one line only when the time really went back — a seek, a restart: the position as reported and as
+        // guessed between reports can differ by a moment, and the highlight flashed between two lines at their border)
+        if (index == currentIndex - 1 && currentIndex >= 1 && positionMs > lastPositionMs - 700 && doc.Lines[currentIndex].TimeMs - positionMs < 400)
+            index = currentIndex;
+        lastPositionMs = positionMs;
         if (index != currentIndex)
         {
             int old = currentIndex;

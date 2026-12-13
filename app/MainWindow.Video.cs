@@ -127,7 +127,7 @@ window.htpc = {
     }
 
     // the music video is built in (YoutubeSearch / VideoMatch): only the in-app browser is needed
-    private bool AnyVideoAction() => WebView2Available() || PluginService.All.Any(p => p.Enabled
+    private bool AnyVideoAction() => YoutubeReady() || PluginService.All.Any(p => p.Enabled
         && p.Manifest.Actions.Any(a => a.Type.Equals("video", StringComparison.OrdinalIgnoreCase) && AddonManager.IsActionEnabled(p.Manifest.Id, a.Id)));
 
     private void RunQuickVideo()
@@ -137,7 +137,7 @@ window.htpc = {
             RunPlugin(quick.Plugin, quick.Action, quick.Context);
             return;
         }
-        if (state.Track is TrackInfo t && WebView2Available())
+        if (state.Track is TrackInfo t && YoutubeReady())
         {
             _ = StartYoutubeAsync(new PluginContext
             {
@@ -168,6 +168,9 @@ window.htpc = {
         _ = StartYoutubeAsync(context);
         return true;
     }
+
+    /// <summary>The YouTube music videos can be watched: their plugin is on (it comes with Lyra) and WebView2 is there.</summary>
+    private static bool YoutubeReady() => !AppMode.Movies && PluginService.FeatureOn("youtube") && WebView2Available();
 
     private static bool WebView2Available()
     {

@@ -243,6 +243,7 @@ public static class Organizer
     /// </summary>
     public static async Task<(int Back, int Failed)> UndoAsync(VideoLibrary lib, string backup)
     {
+        if (!CanUndo(backup)) return (0, 0);   // (already undone, or the backup has no moves)
         List<OrganizeStep> steps = System.Text.Json.JsonSerializer.Deserialize<List<OrganizeStep>>(File.ReadAllText(Path.Combine(backup, MovesFile))) ?? new();
         int back = 0, failed = 0;
         await Task.Run(() =>

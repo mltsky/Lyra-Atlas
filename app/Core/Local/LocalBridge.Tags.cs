@@ -159,6 +159,23 @@ public sealed partial class LocalBridge
                     ok = StartJob(job, ref error);
                     return true;
                 }
+            // the album's artwork taken away: out of the songs (kept in the undo backup) and the folder's cover pictures
+            // to the Recycle Bin
+            case "remove_cover":
+                {
+                    string[] urls = Strings(m, "urls");
+                    if (urls.Length == 0) { ok = false; error = "missing_urls"; return true; }
+                    foreach (string folderPicture in urls.SelectMany(CoverFinder.FolderPictures).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
+                    {
+                        try { Recycle(folderPicture); }
+                        catch { /* in use */ }
+                    }
+                    foreach (string url in urls) CoverFinder.MarkNoCover(url);
+                    TagJob job = NewJob("set_cover", true);
+                    foreach (string url in urls) job.Items.Add((url, new Dictionary<string, string>(), Array.Empty<byte>()));
+                    ok = StartJob(job, ref error);
+                    return true;
+                }
             case "list_backups":
                 Emit(new Dictionary<string, object?> { ["type"] = "backups", ["backups"] = ListBackups() });
                 return true;
@@ -166,29 +183,35 @@ public sealed partial class LocalBridge
                 {
                     string id = m.Str("backup_id") ?? "";
                     if (id.Length == 0 || id.Length > 40 || id.Any(c => !char.IsAsciiDigit(c) && c != '-')) { ok = false; error = "invalid_backup_id"; return true; }
-                    string path = Path.Combine(BackupDir, id + ".json");
-                    if (!File.Exists(path)) { ok = false; error = "backup_not_found"; return true; }
-                    TagJob job = NewJob("undo", false);
-                    using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path)))
-                    {
-                        foreach (JsonElement entry in doc.RootElement.Arr("entries"))
-                        {
-                            string? url = entry.Str("url");
-                            if (url == null) continue;
-                            Dictionary<string, string> old = new();
-                            if (entry.Obj("tags") is JsonElement tags)
-                                foreach (JsonProperty p in tags.EnumerateObject())
-                                    if (TagIO.IsEditable(p.Name)) old[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : "";
-                            byte[]? cover = null;
-                            if (entry.Str("cover_file") is string coverFile)
-                            {
-                                string cf = Path.Combine(BackupDir, Path.GetFileName(coverFile));
-                                if (File.Exists(cf)) cover = File.ReadAllBytes(cf);
-                            }
-                            job.Items.Add((url, old, cover));
-                        }
-                    }
+                    if (UndoJob(id, "undo") is not TagJob job) { ok = false; error = "backup_not_found"; return true; }
                     ok = StartJob(job, ref error);
+                    if (ok) RememberUndo(id, job.Id);
+                    return true;
+                }
+            // Ctrl+Z / Ctrl+Alt+Z: the last tag change undone, the last undo done again
+            case "undo_last":
+                {
+                    TagHistory h = LoadHistory();
+                    string? id = ListBackups().Select(b => b["id"] as string ?? "")
+                        .FirstOrDefault(b => b.Length > 0 && !h.Undone.Contains(b) && !h.Redo.Any(r => r.Backup == b) && KindOf(b) != "undo");
+                    if (id == null || UndoJob(id, "undo") is not TagJob job) { ok = false; error = "nothing_to_undo"; return true; }
+                    ok = StartJob(job, ref error);
+                    if (ok) RememberUndo(id, job.Id);
+                    return true;
+                }
+            case "redo_last":
+                {
+                    TagHistory h = LoadHistory();
+                    if (h.Redo.Count == 0) { ok = false; error = "nothing_to_redo"; return true; }
+                    TagHistory.Step step = h.Redo[^1];
+                    if (UndoJob(step.Backup, "redo") is not TagJob job) { ok = false; error = "nothing_to_redo"; return true; }
+                    ok = StartJob(job, ref error);
+                    if (ok)
+                    {
+                        h.Redo.RemoveAt(h.Redo.Count - 1);
+                        h.Undone.Add(step.Backup);   // (the redo's own backup stands for that change now)
+                        SaveHistory(h);
+                    }
                     return true;
                 }
             case "cancel_job":
@@ -263,6 +286,7 @@ public sealed partial class LocalBridge
         if (tagJob != null) { error = "busy"; return false; }
         if (job.Items.Count == 0) { error = "nothing_to_do"; return false; }
         tagJob = job;
+        if (job.Kind is not "undo" and not "redo") ForgetRedo();
 
         // the old values, taken now (the library's, on this thread); lyrics and covers are read from the files in the background
         List<Dictionary<string, string>> before = job.Items.Select(item =>
@@ -402,6 +426,7 @@ public sealed partial class LocalBridge
             store.MarkDirty();
             pages = null;
         }
+        if (cover is { Length: > 0 }) CoverFinder.ClearNoCover(url);   // (a cover given again after it was removed)
         if (cover != null) CoverFinder.Forget(url);
         if (deferred)
         {
@@ -500,6 +525,96 @@ public sealed partial class LocalBridge
         {
             CrashLog.Write("tags (cópia de segurança)", ex);
         }
+    }
+
+    // ---------------------------------------------------------------- undo and redo
+
+    /// <summary>Which backups were undone, and the undos that can be done again (each undo keeps a backup of what it
+    /// changed: redoing restores that one).</summary>
+    private sealed class TagHistory
+    {
+        public sealed class Step
+        {
+            public string Original { get; set; } = "";
+            public string Backup { get; set; } = "";
+        }
+        public List<string> Undone { get; set; } = new();
+        public List<Step> Redo { get; set; } = new();
+    }
+
+    private static string HistoryPath => Path.Combine(BackupDir, "history.state");
+
+    private static TagHistory LoadHistory()
+    {
+        try { return File.Exists(HistoryPath) ? JsonSerializer.Deserialize<TagHistory>(File.ReadAllText(HistoryPath)) ?? new() : new(); }
+        catch { return new(); }
+    }
+
+    private static void SaveHistory(TagHistory h)
+    {
+        try
+        {
+            Directory.CreateDirectory(BackupDir);
+            if (h.Undone.Count > 200) h.Undone.RemoveRange(0, h.Undone.Count - 200);
+            File.WriteAllText(HistoryPath, JsonSerializer.Serialize(h));
+        }
+        catch { /* not kept */ }
+    }
+
+    private static void RememberUndo(string original, string undoBackup)
+    {
+        TagHistory h = LoadHistory();
+        h.Undone.Add(original);
+        h.Redo.Add(new TagHistory.Step { Original = original, Backup = undoBackup });
+        SaveHistory(h);
+    }
+
+    /// <summary>A new change: what was undone can't be done again any more.</summary>
+    private static void ForgetRedo()
+    {
+        TagHistory h = LoadHistory();
+        if (h.Redo.Count == 0) return;
+        foreach (TagHistory.Step step in h.Redo) h.Undone.Add(step.Backup);
+        h.Redo.Clear();
+        SaveHistory(h);
+    }
+
+    private static string KindOf(string backupId)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(BackupDir, backupId + ".json")));
+            return doc.RootElement.Str("kind") ?? "";
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>A job putting back what a backup kept (with a backup of its own: it can be undone or redone).</summary>
+    private static TagJob? UndoJob(string id, string kind)
+    {
+        string path = Path.Combine(BackupDir, id + ".json");
+        if (!File.Exists(path)) return null;
+        TagJob job = NewJob(kind, true);
+        using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            foreach (JsonElement entry in doc.RootElement.Arr("entries"))
+            {
+                string? url = entry.Str("url");
+                if (url == null) continue;
+                Dictionary<string, string> old = new();
+                if (entry.Obj("tags") is JsonElement tags)
+                    foreach (JsonProperty p in tags.EnumerateObject())
+                        if (TagIO.IsEditable(p.Name)) old[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : "";
+                byte[]? cover = null;
+                if (entry.Str("cover_file") is string coverFile)
+                {
+                    string cf = Path.Combine(BackupDir, Path.GetFileName(coverFile));
+                    if (File.Exists(cf)) cover = File.ReadAllBytes(cf);
+                }
+                job.Items.Add((url, old, cover));
+            }
+        }
+        return job;
     }
 
     private static List<Dictionary<string, object?>> ListBackups()

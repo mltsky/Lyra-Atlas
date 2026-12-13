@@ -4,7 +4,7 @@ Updated with every delivery. The rules are in `CLAUDE.md`.
 
 ## Versions
 
-- PC (Lyra & Atlas): **2.36.0**; Android **2.6.1** (versionCode 24). Android mockups: Design canvas https://claude.ai/artifact/RUTJbuowCWLZodZYwRNEyp (A cover first, B shelf + bottom tabs, C light cards). UI rules in CLAUDE.md. Batch 10 done (Open with: MainWindow.OpenWith.cs + installer registry; quick search: Core/QuickSearch.cs, Controls/QuickSearchWindow.cs, MainWindow.QuickSearch.cs, GlobalHotkey ids; ColorScape.cs; phone lyrics-save; Android Pal light/dark, prefs.layout "mini", LyricsEditor.kt). Waiting: the user's direction for the Android redesign (#69).
+- PC (Lyra & Atlas): **2.38.0**; Android **2.7.0** (versionCode 25). Android mockups: Design canvas https://claude.ai/artifact/RUTJbuowCWLZodZYwRNEyp (A cover first, B shelf + bottom tabs, C light cards). UI rules in CLAUDE.md. Batch 10 done (Open with: MainWindow.OpenWith.cs + installer registry; quick search: Core/QuickSearch.cs, Controls/QuickSearchWindow.cs, MainWindow.QuickSearch.cs, GlobalHotkey ids; ColorScape.cs; phone lyrics-save; Android Pal light/dark, prefs.layout "mini", LyricsEditor.kt). Waiting: the user's direction for the Android redesign (#69).
 - Romanized lyrics (batch 9, 2.33): Core/LyricsRoman.cs (On/Only/Scale/Version, song.romanized.lrc sidecar, Romanized(), SaveSidecar); Romanizer.TryGetLine allows Latin words; TV LyricsView marks roman runs (RomanMark) so karaoke counts only word runs.
 - Android (Lyra Remote): **2.5.4** (versionCode 22).
 
@@ -64,7 +64,7 @@ Updated with every delivery. The rules are in `CLAUDE.md`.
 - **Batch 9 — romanized lyrics everywhere:** #44 #53 #55 #56 #57 #58 #61.
 - **Batch 10 — big features and docs:** #4 open with Lyra from Explorer, #59 floating quick search, #66 album color
   backgrounds, #64/#69/#70 Android themes, redesign, lyrics editing, #78 README and GitHub docs.
-- **Later:** renaming the options to read simply and professionally; the media server, Soulseek and Spotify plugins;
+- **Later:** renaming the options to read simply and professionally; the media server and Spotify plugins (Soulseek: started in 2.37, plugins/soulseek, its own .lyraplugin);
   Deluge (waiting for the person's app); a presentation of the app.
 
 ## Decisions

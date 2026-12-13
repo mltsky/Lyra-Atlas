@@ -301,6 +301,9 @@ public sealed class AlbumWall : DeskScroller
         return -1;
     }
 
+    /// <summary>The album open now (its panel), or null.</summary>
+    public AlbumInfo? OpenAlbum => expanded >= 0 && expanded < albums.Count && detail != null ? albums[expanded] : null;
+
     /// <summary>Opens an album (closing the one open), scrolled into view.</summary>
     public void Open(AlbumInfo album, bool scroll = true)
     {

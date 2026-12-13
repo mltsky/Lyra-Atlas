@@ -174,7 +174,14 @@ The fields, in the tag editor, the review and patterns:
 | Tag | Pattern | |
 | --- | --- | --- |
 | `WORK` | `%work%` | the work ("Symphony No. 5 in C minor, Op. 67") |
+| `SECTION` (also read: `WORKPART`) | `%section%` | a big work's part or act ("Part One", "Act II") |
 | `MOVEMENTNAME`, `MOVEMENT` | `%movementname%`, `%movement%` | the movement and its number |
+
+A work's kind comes from the genre first (Opera, Symphony, Passion, Oratorio, Cantata, Ballet, Mass, Songs…), then its
+title, and names its levels: symphonies, concertos, sonatas and suites have **movements**; Passions, oratorios,
+cantatas, operas and ballets have **numbers** in **parts** or **acts**; song cycles have **songs**. Without the tags,
+titles are read the way taggers write them — "St Matthew Passion, BWV 244: Part One: No. 1 Chorus: Kommt…" — and a
+disc named "Part One" or "Act II" names its songs' part.
 | `COMPOSER`, `CONDUCTOR` | `%composer%`, `%conductor%` | |
 | `FRANCHISE` | `%franchise%` | "Final Fantasy" |
 | `SOUNDTRACK TYPE` | `%soundtracktype%` | Game, Movie, TV, Anime |

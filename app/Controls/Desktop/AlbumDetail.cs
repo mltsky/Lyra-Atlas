@@ -22,7 +22,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
     private readonly DesktopLook look;
     private readonly AlbumInfo album;
     private readonly List<(LibTrack Track, TextBlock Number, TextBlock Title)> rows = new();
-    private readonly StackPanel albumStars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, Opacity = 0, Height = 16 };
+    private readonly StackPanel albumStars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(-StarGap, 6, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, Opacity = 0, Height = 16 };
     private int albumHalves;
 
     private AppConfig C => host.Config;
@@ -123,16 +123,25 @@ public sealed class AlbumDetail : Border, IPlayingAware
         Grid coverStack = new();
         coverStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         coverStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        coverStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         coverStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         coverStack.Children.Add(cover);
+        // the files' format, under the cover (when asked there)
+        if (C.DesktopFormatBadge == "cover" && FormatBadge() is { } badgeUnder)
+        {
+            badgeUnder.HorizontalAlignment = HorizontalAlignment.Center;
+            badgeUnder.Margin = new Thickness(0, 10, 0, 0);
+            Grid.SetRow(badgeUnder, 1);
+            coverStack.Children.Add(badgeUnder);
+        }
         // the other pictures in the album's folder (not a booklet's): small, under the cover; a click shows one large
         if (C.DesktopAltCovers)
         {
             FrameworkElement others = OtherCovers(cover);
-            Grid.SetRow(others, 1);
+            Grid.SetRow(others, 2);
             coverStack.Children.Add(others);
         }
-        Grid.SetRow(reflectionRoom, 2);
+        Grid.SetRow(reflectionRoom, 3);
         if (C.DesktopReflection) coverStack.Children.Add(reflectionRoom);
         if (album.CoverUrl.Length > 0)
         {
@@ -186,21 +195,37 @@ public sealed class AlbumDetail : Border, IPlayingAware
         }
         else names.Children.Add(title);
         // artist · year (· its type: Game, Movie, EP..., when asked)
+        bool classical = album.Tracks.FirstOrDefault()?.Category == "classical";
         string kind = album.Tracks.FirstOrDefault()?.SoundtrackType is { Length: > 0 } st ? st
-            : album.ReleaseType.Length > 0 ? album.ReleaseType : album.Group;
+            : album.ReleaseType.Length > 0 ? album.ReleaseType : classical ? "" : album.Group;
         List<string> meta = new();
         if (album.Artist.Length > 0) meta.Add(album.Artist);
         if (YearOf(album.Year) is { Length: > 0 } year) meta.Add(year);
+        // classical: the composer's period, and the genre (the kind of work: Opera, Symphony, Passion…)
+        string periodText = classical && WorkStructure.PeriodOf(album, host.Library) is { Length: > 0 } period ? host.Loc["period." + period] : "";
+        bool composerRight = classical && C.DesktopClassicalComposer;
+        string composerName = classical ? (album.IsWork ? album.Artist : album.Tracks.Select(t => t.Composer).FirstOrDefault(c => c.Length > 0) ?? "") : "";
+        // (the composer at the right: not in the artist line too)
+        if (composerRight && composerName.Length > 0 && meta.Count > 0 && string.Equals(meta[0], composerName, StringComparison.OrdinalIgnoreCase)) meta.RemoveAt(0);
+        if (classical)
+        {
+            if (!genreHere)
+            {
+                string genre = album.Tracks.Select(t => GenreTree.Primary(t.Genre)).FirstOrDefault(g => g.Length > 0) ?? "";
+                if (genre.Length > 0) meta.Add(genre);
+                else if (FormOfAlbum is var f && f != "other") meta.Add(host.Loc["form." + f]);
+            }
+        }
         if (C.DesktopShowMediaType && kind.Length > 0) meta.Add(kind);
         // its media (CD, Vinyl, Digital, SACD…: the MEDIATYPE tag), after the type
-        if (C.DesktopShowMedia && album.Tracks.Select(t => t.MediaType).FirstOrDefault(m => m.Length > 0) is { } media
-            && !string.Equals(media, kind, StringComparison.OrdinalIgnoreCase))
-            meta.Add(media);
+        string mediaText = C.DesktopShowMedia && album.Tracks.Select(t => t.MediaType).FirstOrDefault(m => m.Length > 0) is { } media
+            && !string.Equals(media, kind, StringComparison.OrdinalIgnoreCase) ? media : "";
+        if (mediaText.Length > 0 && !C.DesktopMediaRight) meta.Add(mediaText);
         // (in one of the cover's vivid colors, made light, as MusicBee's)
         // the booklet (a booklet folder's pictures, or PDFs): a small link under the title
         if (openBooklet != null && Booklets.Has(album))
         {
-            StackPanel link = new() { Orientation = Orientation.Horizontal, Cursor = Cursors.Hand, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+            StackPanel link = new() { Orientation = Orientation.Horizontal, Cursor = Cursors.Hand, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 5, 0, 0) };
             link.Children.Add(DesktopIcons.Make("book", 13, CardSecondary));
             link.Children.Add(new TextBlock { Text = host.Loc["booklet.open"], FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
             link.MouseEnter += (_, _) => link.Opacity = 0.75;
@@ -234,7 +259,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         PaintAlbumStars();
         albumStars.MouseLeftButtonUp += (_, e) =>
         {
-            int halves = HalvesAt(e.GetPosition(albumStars).X, 16);
+            int halves = HalvesAt(e.GetPosition(albumStars).X - StarGap, 16);
             if (halves == AlbumMarks.Current.OwnHalves(album)) halves = 0;
             AlbumMarks.Current.SetHalves(album, halves);
             albumHalves = AlbumMarks.Current.HalvesOf(album);
@@ -244,7 +269,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         head.Children.Add(names);
         // after the stars, the album's heart: a click loves or unloves it; like the stars, it fades in under the mouse
         // and stays once loved
-        Border albumHeart = new() { Padding = new Thickness(3, 0, 4, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        Border albumHeart = new() { Padding = new Thickness(7, 0, 4, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         bool loved = AlbumMarks.Current.IsFavorite(album);
         void PaintHeart() => albumHeart.Child = DesktopIcons.Make(loved ? "heart" : "heart_off", 14, loved ? look.AccentBrush : CardSecondary);
         PaintHeart();
@@ -264,7 +289,8 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // (the heart slides aside to make room) and close again after
         albumStars.ClipToBounds = true;
         albumStars.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double starsWidth = Math.Max(albumStars.DesiredSize.Width, 5 * 16);
+        // (a little room past the last star: it was cut off at the edge)
+        double starsWidth = Math.Max(albumStars.DesiredSize.Width, 5 * 16) + 4;
         void Room(bool open)
         {
             if (albumHalves > 0)
@@ -284,9 +310,27 @@ public sealed class AlbumDetail : Border, IPlayingAware
             });
         }
         if (albumHalves == 0) albumStars.Width = 0;
+        // the heart too takes no room while hidden (not a favorite, not under the mouse): what follows it (a classical
+        // album's work) sits in its place, and slides aside when it shows
+        albumHeart.ClipToBounds = true;
+        albumHeart.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double heartWidth = Math.Max(albumHeart.DesiredSize.Width, 21);
+        void HeartRoom(bool open)
+        {
+            double from = double.IsNaN(albumHeart.Width) ? albumHeart.ActualWidth : albumHeart.Width;
+            if (double.IsNaN(from)) from = open ? 0 : heartWidth;
+            albumHeart.BeginAnimation(WidthProperty, null);
+            albumHeart.Width = from;
+            albumHeart.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(from, open ? heartWidth : 0, TimeSpan.FromMilliseconds(open ? 180 : 240))
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
+            });
+        }
+        albumHeart.Width = loved ? heartWidth : 0;
         head.MouseEnter += (_, _) =>
         {
             Room(true);
+            HeartRoom(true);
             Fade(albumStars, 1);
             Fade(albumHeart, loved ? 1 : 0.7);
         };
@@ -297,7 +341,11 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 Fade(albumStars, 0);
                 Room(false);
             }
-            if (!loved) Fade(albumHeart, 0);
+            if (!loved)
+            {
+                Fade(albumHeart, 0);
+                HeartRoom(false);
+            }
         };
         // the stars and the heart together, wherever the stars go
         StackPanel rating = new() { Orientation = Orientation.Horizontal };
@@ -306,13 +354,36 @@ public sealed class AlbumDetail : Border, IPlayingAware
         List<string> right = new() { host.Loc.Format("desktop.songs", album.Tracks.Count) };
         double totalMs = album.Tracks.Sum(t => LengthMs(t.Length));
         if (totalMs > 0) right.Add(LongTime(totalMs));
-        StackPanel rightText = new() { HorizontalAlignment = HorizontalAlignment.Right, Opacity = 0.62, Margin = new Thickness(16, 4, 0, 0) };
-        rightText.Children.Add(new TextBlock { Text = string.Join("  ·  ", right), FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, TextAlignment = TextAlignment.Right });
+        StackPanel rightText = new() { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16, 4, 0, 0) };
+        // the line: [the composer, bigger] [the media, a chip] [the format badge] songs · time
+        StackPanel rightLine = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        if (composerRight && composerName.Length > 0)
+        {
+            StackPanel who = new() { Margin = new Thickness(0, -3, 12, 0), VerticalAlignment = VerticalAlignment.Top };
+            who.Children.Add(new TextBlock { Text = composerName, FontSize = 15.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = CardSecondary, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right });
+            // its period under it
+            if (periodText.Length > 0)
+                who.Children.Add(new TextBlock { Text = periodText, FontSize = 11.5, FontFamily = look.Font, Foreground = CardSecondary, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Right });
+            rightLine.Children.Add(who);
+        }
+        if (mediaText.Length > 0 && C.DesktopMediaRight) rightLine.Children.Add(Chip(mediaText, C.DesktopMediaChip));
+        if (C.DesktopFormatBadge == "right" && FormatBadge() is { } badgeRight) { badgeRight.Margin = new Thickness(0, -2, 10, 0); rightLine.Children.Add(badgeRight); }
+        rightLine.Children.Add(new TextBlock { Text = string.Join("  ·  ", right), FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, TextAlignment = TextAlignment.Right, Opacity = 0.62 });
+        rightText.Children.Add(rightLine);
         // under it, the album's own rating (shown under the mouse; at full strength, though the text beside it is fainter)
         albumStars.HorizontalAlignment = HorizontalAlignment.Left;
         albumStars.Margin = new Thickness(0);
         rating.Children.Add(albumStars);
         rating.Children.Add(albumHeart);
+        // classical: after the heart, the work (all the songs are one) and the composer's period, smaller
+        if (classical)
+        {
+            List<string> works = album.Tracks.Where(InWork).Select(t => t.Work).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!album.IsWork && works.Count == 1 && album.Tracks.All(InWork))
+                rating.Children.Add(new TextBlock { Text = works[0], FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, Opacity = 0.85, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 320 });
+            if (!composerRight && periodText.Length > 0)
+                rating.Children.Add(new TextBlock { Text = periodText, FontSize = 11, FontFamily = look.Font, Foreground = CardSecondary, Opacity = 0.65, Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        }
         rating.HorizontalAlignment = HorizontalAlignment.Right;
         Grid rightSide = new() { Margin = new Thickness(16, 0, 0, 0) };
         rightText.Margin = new Thickness(0, 4, 0, 0);
@@ -357,7 +428,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // ---- the songs (a double click plays from one): two columns when there are more than a few
         List<string> urls = album.Tracks.Select(t => t.Url).ToList();
         FrameworkElement songs = MakeSongs(urls, trackMenu);
-        songs.Margin = new Thickness(0, 8, 0, 0);
+        songs.Margin = new Thickness(0, bookletLink != null ? 3 : 8, 0, 0);   // (a little closer under the booklet's link)
         side.Children.Add(songs);
 
         layout.Margin = new Thickness(26, 16, 26, 26);
@@ -494,6 +565,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
     private void PaintAlbumStars()
     {
         albumStars.Children.Clear();
+        albumStars.Children.Add(new Border { Width = StarGap, Background = Brushes.Transparent });   // (a click here: no rating)
         for (int i = 0; i < 5; i++) albumStars.Children.Add(Star(Math.Clamp(albumHalves - i * 2, 0, 2), 16));
     }
 
@@ -511,8 +583,12 @@ public sealed class AlbumDetail : Border, IPlayingAware
     }
 
     /// <summary>The rating a click at x gives (stars of that size): the left half of a star, half of it.</summary>
+    /// <summary>The empty space before the first star: a click there takes the rating away.</summary>
+    private const double StarGap = 7;
+
     private static int HalvesAt(double x, double size)
     {
+        if (x < 0) return 0;
         double pitch = size * 1.18;
         int star = Math.Clamp((int)(x / pitch), 0, 4);
         return star * 2 + (x - star * pitch < size / 2 ? 1 : 2);
@@ -521,17 +597,41 @@ public sealed class AlbumDetail : Border, IPlayingAware
     private static void Fade(UIElement e, double to) =>
         e.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(to > 0 ? 140 : 260)));
 
+    /// <summary>The kind of work (its genre first, else its title): symphony, opera, passion… (Core/WorkStructure).</summary>
+    private string FormOfAlbum => WorkStructure.FormOf(album);
+
+    /// <summary>A classical song that belongs to a work (not a title that only became its own "work").</summary>
+    private static bool InWork(LibTrack t) => t.Work.Length > 0 && !(t.WorkLoose && string.Equals(t.Work, t.DisplayTitle.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A classical album (not a work's page) with two works or more: the works as headers, their movements under them.</summary>
+    private bool WorkHeads => !album.IsWork && album.Tracks.FirstOrDefault()?.Category == "classical"
+        && album.Tracks.Where(InWork).Select(t => t.Work).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2;
+
     private FrameworkElement MakeSongs(List<string> urls, Action<LibTrack, int, UIElement> trackMenu)
     {
         List<FrameworkElement> items = new();
         bool discs = album.DiscCount > 1 || album.Sections != null;
+        bool workHeads = WorkHeads;
         int lastSection = int.MinValue;
+        string lastPart = "", lastWork = "";
         for (int i = 0; i < album.Tracks.Count; i++)
         {
             LibTrack t = album.Tracks[i];
             int section = album.SectionOf(t);
+            // a big work's parts (Part One, Act II…): a smaller header inside the disc or recording
+            void PartHeader()
+            {
+                if (t.Section.Length == 0 || string.Equals(t.Section, lastPart, StringComparison.OrdinalIgnoreCase)) return;
+                lastPart = t.Section;
+                items.Add(new TextBlock
+                {
+                    Text = t.Section, FontSize = 12, FontStyle = FontStyles.Italic, FontFamily = look.Font, Foreground = CardSecondary,
+                    Margin = new Thickness(6, items.Count == 0 ? 0 : 8, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+            }
             if (discs && section != lastSection)
             {
+                lastPart = "";
                 lastSection = section;
                 string name = album.DiscNames.TryGetValue(section, out string? n) && n.Length > 0
                     ? host.Loc.Format("desktop.disc_named", section, n)
@@ -542,6 +642,23 @@ public sealed class AlbumDetail : Border, IPlayingAware
                     Margin = new Thickness(6, items.Count == 0 ? 0 : 10, 0, 4),
                 });
             }
+            // a classical album's works (Sonata No. 1…, Partita No. 2…): a header each, its movements under it
+            if (workHeads)
+            {
+                string work = InWork(t) ? t.Work : "";
+                if (!string.Equals(work, lastWork, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastWork = work;
+                    lastPart = "";
+                    if (work.Length > 0)
+                        items.Add(new TextBlock
+                        {
+                            Text = work, FontSize = 13, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = CardSecondary,
+                            Margin = new Thickness(6, items.Count == 0 ? 0 : 12, 0, 3), TextTrimming = TextTrimming.CharacterEllipsis,
+                        });
+                }
+            }
+            PartHeader();
             items.Add(SongRow(t, i, urls, trackMenu));
         }
 
@@ -581,7 +698,9 @@ public sealed class AlbumDetail : Border, IPlayingAware
     /// <summary>A song's title, with its romanized or translated name below it or after it (smaller, fainter).</summary>
     private void SetSongTitle(TextBlock block, LibTrack t)
     {
-        string shown = album.IsWork && t.MovementName.Length > 0 ? t.MovementName : t.DisplayTitle;
+        // (a work's page, or a classical album under its works' headers: the movement's own name)
+        bool movement = album.IsWork || (InWork(t) && (WorkHeads || album.Tracks.FirstOrDefault()?.Category == "classical" && WorkStructure.AlbumIsOneWork(album.Title)));
+        string shown = movement && t.MovementName.Length > 0 ? t.MovementName : t.DisplayTitle;
         string? extra = C.DesktopRoman == "off" ? null : host.Romanizer.TryGet(shown);
         block.Inlines.Clear();
         block.Inlines.Add(new Run(shown));
@@ -829,7 +948,70 @@ public sealed class AlbumDetail : Border, IPlayingAware
     private Brush NumberBrush => C.DesktopStrongNumbers ? CardSecondary : CardDim;
 
     private string? OtherArtist(LibTrack t) =>
-        t.Artist.Length > 0 && !string.Equals(t.Artist, album.Artist, StringComparison.OrdinalIgnoreCase) && !album.IsWork ? t.Artist : null;
+        t.Artist.Length > 0 && !string.Equals(t.Artist, album.Artist, StringComparison.OrdinalIgnoreCase) && !album.IsWork
+        && !(C.DesktopClassicalHideArtist && t.Category == "classical") ? t.Artist : null;
+
+    /// <summary>A small label; as a chip: a rounded card around it.</summary>
+    private FrameworkElement Chip(string text, bool card)
+    {
+        TextBlock label = new() { Text = text, FontSize = 12, FontFamily = look.Font, Foreground = CardSecondary, VerticalAlignment = VerticalAlignment.Center };
+        if (!card) { label.Margin = new Thickness(0, 0, 10, 0); label.Opacity = 0.8; return label; }
+        return new Border
+        {
+            Child = label, CornerRadius = new CornerRadius(DesktopLook.R(7)), Padding = new Thickness(8, 2, 8, 3), Margin = new Thickness(0, -2, 10, 0),
+            Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+    }
+
+    /// <summary>
+    /// The files' format (FLAC · 24/96, MP3 · 320 kbps): lossless or hi-res in gold, its outline shimmering slowly;
+    /// lossy in the cover's colors. Null when nothing's known.
+    /// </summary>
+    private FrameworkElement? FormatBadge()
+    {
+        LibTrack? first = album.Tracks.FirstOrDefault();
+        if (first == null) return null;
+        string ext = System.IO.Path.GetExtension(first.Url).TrimStart('.').ToUpperInvariant();
+        if (ext.Length == 0) return null;
+        bool lossless = ext is "FLAC" or "ALAC" or "WAV" or "AIFF" or "AIF" or "APE" or "WV" or "DSF" or "DFF" or "TTA";
+        if (ext == "M4A" && first.Bitrate > 600) { ext = "ALAC"; lossless = true; }
+        int rate = album.Tracks.Select(t => t.SampleRate).DefaultIfEmpty(0).Max();
+        int kbps = (int)album.Tracks.Where(t => t.Bitrate > 0).Select(t => t.Bitrate).DefaultIfEmpty(0).Average();
+        bool hiRes = rate > 48000;
+        string detail = lossless ? (rate > 0 ? (rate % 1000 == 0 ? (rate / 1000) + " kHz" : (rate / 1000.0).ToString("0.#") + " kHz") : "")
+                                 : kbps > 0 ? kbps + " kbps" : "";
+        string text = detail.Length > 0 ? ext + " · " + detail : ext;
+        bool gold = lossless || hiRes;
+        TextBlock label = new() { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, VerticalAlignment = VerticalAlignment.Center };
+        Border badge = new() { Child = label, CornerRadius = new CornerRadius(DesktopLook.R(7)), Padding = new Thickness(8, 2, 8, 3), BorderThickness = new Thickness(1.4), VerticalAlignment = VerticalAlignment.Top };
+        if (gold)
+        {
+            label.Foreground = DesktopLook.Frozen(Color.FromRgb(0xF3, 0xD3, 0x7A));
+            badge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xD4, 0xA2, 0x3A));
+            // (a light that travels along the gold outline)
+            LinearGradientBrush shine = new() { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1), MappingMode = BrushMappingMode.RelativeToBoundingBox };
+            GradientStop glow = new(Color.FromRgb(0xFF, 0xF1, 0xC2), 0);
+            shine.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0x86, 0x2B), -0.4));
+            shine.GradientStops.Add(glow);
+            shine.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0x86, 0x2B), 0.4));
+            badge.BorderBrush = shine;
+            System.Windows.Media.Animation.DoubleAnimation along = new(-0.4, 1.4, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+            System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(along, 24);
+            glow.BeginAnimation(GradientStop.OffsetProperty, along);
+            shine.GradientStops[0].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(-0.8, 1.0, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+            shine.GradientStops[2].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.8, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+        }
+        else
+        {
+            // the cover's color (the panel's accent)
+            label.Foreground = CardSecondary;
+            Color c = look.AccentBrush is SolidColorBrush accent ? accent.Color : Colors.White;
+            badge.Background = new SolidColorBrush(Color.FromArgb(0x30, c.R, c.G, c.B));
+            badge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, c.R, c.G, c.B));
+        }
+        return badge;
+    }
 
     // ---- the song playing: the line being sung under its title (synced lyrics; Settings › An opened album)
     private TextBlock? lyricLine;
@@ -867,7 +1049,9 @@ public sealed class AlbumDetail : Border, IPlayingAware
 
         TextBlock number = new()
         {
-            Text = t.TrackNo > 0 ? t.TrackNo.ToString() : (index + 1).ToString(),
+            // (a work's movements and numbers by their own number: I, II… or 1, 2…, as its kind counts them)
+            Text = album.IsWork && t.Movement > 0 ? WorkStructure.NumberText(t.Movement, FormOfAlbum)
+                 : t.TrackNo > 0 ? t.TrackNo.ToString() : (index + 1).ToString(),
             FontSize = C.DesktopStrongNumbers ? 13 : 12.5, FontFamily = look.Font, Foreground = NumberBrush,
             FontWeight = C.DesktopStrongNumbers ? FontWeights.SemiBold : FontWeights.Normal,
             TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
@@ -895,17 +1079,18 @@ public sealed class AlbumDetail : Border, IPlayingAware
         };
         bool LovedShown() => t.Favorite && C.DesktopShowLoved;
         heart.Opacity = LovedShown() ? 1 : 0;
-        StackPanel stars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+        StackPanel stars = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(6 - StarGap, 0, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         void PaintStars()
         {
             stars.Children.Clear();
+            stars.Children.Add(new Border { Width = StarGap, Background = Brushes.Transparent });   // (a click here: no rating)
             int halves = (int)Math.Round(t.Rating * 2);
             for (int i = 0; i < 5; i++) stars.Children.Add(Star(Math.Clamp(halves - i * 2, 0, 2), 12));
         }
         PaintStars();
         stars.MouseLeftButtonUp += (_, e) =>
         {
-            int halves = HalvesAt(e.GetPosition(stars).X, 12);
+            int halves = HalvesAt(e.GetPosition(stars).X - StarGap, 12);
             if (halves == (int)Math.Round(t.Rating * 2)) halves = 0;
             t.Rating = halves / 2.0;
             host.SetTrackRating(t.Url, halves);

@@ -426,6 +426,7 @@ public sealed class DesktopReview : Grid
                 new(host.Loc.Format("review.refuse_ask", r.Str("album") ?? ""), null),
                 DeskMenu.Item.Line,
                 new(L("review.refuse_go"), () => { host.Send(new { cmd = "review_refuse", id }); selectedId = null; }, "clear"),
+                new(L("review.dismiss"), () => { host.Send(new { cmd = "review_dismiss", id }); selectedId = null; }, "ban"),
                 new(L("tags.cancel"), null, "back"),
             });
         };

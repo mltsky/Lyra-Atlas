@@ -135,6 +135,19 @@ public partial class MainWindow : IScreenHost
 
         // Caixa de texto com teclado na tela (busca e edição de tags)
         textEntry = new TextEntryPopup(this) { BlurRoot = () => WindowRoot };
+        // (while the desktop window is the one in use, the TV mode's menus and text boxes show in it)
+        menuPopup.Redirect = (title, items, selected) =>
+        {
+            if (!DesktopVisible || desktopWindow == null) return false;
+            desktopWindow.ShowMenu(title, items, selected);
+            return true;
+        };
+        textEntry.Redirect = (title, initial, accept, changed, cancel) =>
+        {
+            if (!DesktopVisible || desktopWindow == null) return false;
+            desktopWindow.AskTextInCard(title, initial, accept, changed, cancel);
+            return true;
+        };
         PopupHost.Children.Add(textEntry);
         textEntry.Closed += RefreshHints;
         focusGuard.Tick += OnFocusGuardTick;
@@ -292,6 +305,12 @@ public partial class MainWindow : IScreenHost
     /// <summary>Abre uma tela; Voltar retorna à anterior.</summary>
     private void Navigate(ScreenId target)
     {
+        // a setting run from the desktop window that needs a TV screen (a remapping, a sync...): to TV mode for it
+        if ((desktopRowRun || desktopWindow?.Menu.Running == true) && DesktopVisible)
+        {
+            desktopRowRun = false;
+            ((Controls.Desktop.IDesktopHost)this).SwitchToTv();
+        }
         // a video playing in the background: Now Playing opens the video player again
         if (target == ScreenId.NowPlaying && VideoInBackground)
         {

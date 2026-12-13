@@ -118,8 +118,16 @@ public sealed class PopupMenu : Grid
     private bool chaining;
     private string PageKey() => string.Join("\u001f", items.Select(i => i.Label));
 
+    /// <summary>Shows the menu somewhere else instead (the desktop window, while it's the one in use): true when it did.</summary>
+    public Func<string, IReadOnlyList<PopupItem>, int, bool>? Redirect { get; set; }
+
     public void Show(string title, IReadOnlyList<PopupItem> newItems, int initialSelection = 0)
     {
+        if (Redirect?.Invoke(title, newItems, initialSelection) == true)
+        {
+            if (IsOpen) Close();
+            return;
+        }
         // desfoque só do cartão: a foto é tirada ANTES de o menu aparecer
         bool cardBlur = host.Config.MenuBlur == "card";
         snapshot.Image = cardBlur ? CardBlur.Capture(BlurRoot?.Invoke()) : null;

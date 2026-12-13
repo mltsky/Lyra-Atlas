@@ -29,7 +29,8 @@ public sealed class MiniPanel : Grid
     private readonly TextBlock backGlyph = new() { Text = "‹", FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -4, 0, 0) };
     private readonly TextBlock headerTitle = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Border pinButton = new();
-    private readonly TextBlock pinGlyph = new() { Text = "📌", FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    // (an outlined pin; on top of the other windows: the same pin filled)
+    private readonly TextBlock pinGlyph = new() { Text = "\uE718", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border closeButton = new();
     private readonly TextBlock closeGlyph = new() { Text = "✕", FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
@@ -259,7 +260,9 @@ public sealed class MiniPanel : Grid
         headerTitle.Visibility = c.MiniShowName ? Visibility.Visible : Visibility.Collapsed;
         if (current != null) headerTitle.Text = host.MenuText(host.Loc[current.TitleKey]);
 
-        pinGlyph.Opacity = host.MiniTopmost ? 1.0 : 0.35;
+        pinGlyph.Text = host.MiniTopmost ? "\uE841" : "\uE718";
+        pinGlyph.Foreground = host.MiniTopmost ? new SolidColorBrush(host.Style.Accent) : host.Style.TextBrush;
+        pinGlyph.Opacity = host.MiniTopmost ? 1.0 : 0.55;
         Color accent = host.Style.Accent;
         pinButton.Background = host.MiniTopmost ? new SolidColorBrush(Color.FromArgb(0x38, accent.R, accent.G, accent.B)) : Brushes.Transparent;
 

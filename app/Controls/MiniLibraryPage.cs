@@ -377,7 +377,8 @@ public sealed class MiniLibraryPage : MiniPage
         IReadOnlyList<AlbumInfo> list = albums;
         // classical's Works tab: names only (a work has no cover of its own)
         bool pictures = !(Host.Library.Category == "classical" && view.Kind == Kind.Albums && view.Source == "main");
-        grid.BindCell = (cell, i, isCursor) => ((AlbumRow)cell).Bind(list[i], isCursor, Host, height, pictures, artistOnly: view.Kind == Kind.Albums);
+        bool kind = Host.Config.MiniAlbumKind;
+        grid.BindCell = (cell, i, isCursor) => ((AlbumRow)cell).Bind(list[i], isCursor, Host, height, pictures, artistOnly: view.Kind == Kind.Albums || kind, kind: kind);
         grid.SetItems(list.Count, cursor, center);
     }
 
@@ -389,11 +390,25 @@ public sealed class MiniLibraryPage : MiniPage
         grid.Gap = 3;
         grid.HeightForWidth = _ => height;
         IReadOnlyList<LibTrack> list = tracks;
+        // a work's page: its movements (numbers) by their own number and name, with the part they're in (Part One, Act II)
+        AlbumInfo? work = albumPage && view.Album is { IsWork: true } w ? w : null;
+        string form = work != null ? WorkStructure.FormOf(work) : "";
         grid.BindCell = (cell, i, isCursor) =>
         {
             LibTrack t = list[i];
-            string? number = albumPage && t.TrackNo > 0 ? t.TrackNo.ToString() : null;
-            ((TrackRow)cell).Bind(t, isCursor, t.Url == Host.CurrentTrack?.Url, number, Host, rowHeight: height, showCover: !albumPage, showAlbum: !albumPage);
+            string? number = work != null && t.Movement > 0 ? WorkStructure.NumberText(t.Movement, form)
+                           : albumPage && t.TrackNo > 0 ? t.TrackNo.ToString() : null;
+            // (the movement's own name, short; the part or act it's in named once, on its first movement)
+            bool classicalHere = albumPage && t.Category == "classical" && t.Work.Length > 0 && t.MovementName.Length > 0;
+            string? title = work != null || classicalHere ? (t.MovementName.Length > 0 ? t.MovementName : null) : null;
+            bool firstOfPart = t.Section.Length > 0 && (i == 0 || !string.Equals(list[i - 1].Section, t.Section, StringComparison.OrdinalIgnoreCase));
+            bool firstOfWork = work == null && classicalHere && (i == 0 || !string.Equals(list[i - 1].Work, t.Work, StringComparison.OrdinalIgnoreCase));
+            string? side = !albumPage ? null
+                : firstOfWork ? t.Work + (t.Section.Length > 0 ? "  ·  " + t.Section : "")
+                : firstOfPart ? t.Section
+                : t.Section.Length > 0 || classicalHere ? "" : null;
+            ((TrackRow)cell).Bind(t, isCursor, t.Url == Host.CurrentTrack?.Url, number, Host, rowHeight: height, showCover: !albumPage, showAlbum: !albumPage,
+                titleText: title, sideText: side);
         };
         grid.SetItems(list.Count, cursor, center);
     }

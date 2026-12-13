@@ -231,8 +231,12 @@ public sealed class TextEntryPopup : Grid
 
     /// <param name="onChanged">Chamado a cada mudança do texto (busca ao vivo). Pode ser null.</param>
     /// <param name="onCancel">Chamado se o usuário cancelar (para desfazer o que a busca ao vivo mostrou).</param>
+    /// <summary>Asks somewhere else instead (the desktop window, while it's the one in use): true when it did.</summary>
+    public Func<string, string, Action<string>, Action<string>?, Action?, bool>? Redirect { get; set; }
+
     public void Show(string title, string initial, Action<string> onAccept, Action<string>? onChanged = null, Action? onCancel = null)
     {
+        if (Redirect?.Invoke(title, initial, onAccept, onChanged, onCancel) == true) return;
         // desfoque só do cartão: a foto é tirada antes de o teclado aparecer
         snapshot = host.Config.KeyboardBlur == "card" ? CardBlur.Capture(BlurRoot?.Invoke()) : null;
         blurBack.Background = null;

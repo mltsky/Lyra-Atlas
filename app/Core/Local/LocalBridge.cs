@@ -14,7 +14,7 @@ namespace HtpcPlayer.Core.Local;
 /// </summary>
 public sealed partial class LocalBridge : IDisposable
 {
-    public const string EngineVersion = "2.36.0";
+    public const string EngineVersion = "2.38.0";
 
     private readonly AppConfig config;
     private readonly BlockingCollection<Action> work = new();

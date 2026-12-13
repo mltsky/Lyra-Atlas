@@ -168,7 +168,7 @@ public sealed class QuickSearchWindow : Window
 
     private readonly Stack<(string Title, List<QuickSearch.Result> Items, int Chosen)> drill = new();
 
-    private static bool CanOpen(QuickSearch.Result r) => r.Kind != QuickSearch.Kind.Track;
+    private static bool CanOpen(QuickSearch.Result r) => r.Kind is not (QuickSearch.Kind.Track or QuickSearch.Kind.Lyrics);
 
     private void Open(QuickSearch.Result r)
     {
@@ -191,6 +191,9 @@ public sealed class QuickSearchWindow : Window
         Refresh(slide: -1);
         return true;
     }
+
+    private string? lyricsAsked;                      // (\l: the words asked last, and the songs found for them)
+    private List<QuickSearch.Result>? lyricsFound;
 
     private void Refresh() => Refresh(0);
 
@@ -228,7 +231,7 @@ public sealed class QuickSearchWindow : Window
         {
             results = new();
             WrapPanel codes = new() { Margin = new Thickness(10, 0, 10, 8) };
-            foreach ((string code, string key) in new[] { ("\\c", "quick.code_c"), ("\\a", "quick.code_a"), ("\\t", "quick.code_t"), ("\\r", "quick.code_r"), ("\\w", "quick.code_w"), ("\\f", "quick.code_f") })
+            foreach ((string code, string key) in new[] { ("\\c", "quick.code_c"), ("\\a", "quick.code_a"), ("\\t", "quick.code_t"), ("\\r", "quick.code_r"), ("\\w", "quick.code_w"), ("\\f", "quick.code_f"), ("\\l", "quick.code_l") })
             {
                 bool on = box.Text.Split(' ').Contains(code);
                 Border chip = new()
@@ -249,7 +252,33 @@ public sealed class QuickSearchWindow : Window
             list.Children.Add(codes);
             return;
         }
-        results = QuickSearch.Find(host.Library.AllTracks, q);
+        if (q.Lyrics)
+        {
+            // \l: the songs whose lyrics have the words (asked of the engine; shown when they come)
+            if (q.Text != lyricsAsked)
+            {
+                lyricsAsked = q.Text;
+                lyricsFound = null;
+                string asked = q.Text;
+                host.Lyrics.AskQuick(asked, hits => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (asked != lyricsAsked) return;
+                    lyricsFound = hits.Select(h => host.Library.Find(h.Key) is LibTrack t
+                            ? new QuickSearch.Result(QuickSearch.Kind.Lyrics, t.DisplayTitle + (t.Artist.Length > 0 ? "  —  " + t.Artist : ""), h.Value, new List<LibTrack> { t })
+                            : null)
+                        .Where(r => r != null).Select(r => r!).Take(40).ToList();
+                    if (IsVisible) Refresh();
+                })));
+            }
+            if (lyricsFound == null)
+            {
+                results = new();
+                list.Children.Add(new TextBlock { Text = L(host.Lyrics.Available ? "quick.lyrics_searching" : "quick.lyrics_unavailable"), FontSize = 14, Foreground = new SolidColorBrush(Color.FromArgb(0x90, 255, 255, 255)), Margin = new Thickness(12, 2, 12, 10) });
+                return;
+            }
+            results = lyricsFound;
+        }
+        else results = QuickSearch.Find(host.Library.AllTracks, q);
         chosen = Math.Clamp(chosen, 0, Math.Max(0, results.Count - 1));
         if (results.Count == 0)
         {

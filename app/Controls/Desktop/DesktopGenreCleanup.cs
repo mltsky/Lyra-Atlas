@@ -180,6 +180,21 @@ public sealed class DesktopGenreCleanup : Grid
         }
         else
         {
+            // one genre renamed everywhere: picked from the list (typing narrows it), then its new name
+            Border renameOne = Button(L("genres.rename") + "…", () => { });
+            renameOne.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                List<string> all = host.Library.AllTracks.SelectMany(t => GenreTree.All(t.Genre)).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();
+                DeskPicker.Show(renameOne, look, L("genres.rename"), all, genre =>
+                    DeskPrompt.Show(renameOne, look, host.Loc.Format("genres.rename_prompt", genre), genre, name =>
+                    {
+                        string to = name.Trim();
+                        if (to.Length > 0 && to != genre) host.ApplyGenreRenames(new Dictionary<string, string> { [genre] = to });
+                    }));
+            };
+            foot.Children.Add(renameOne);
             foot.Children.Add(Label(host.Loc.Format("genres.songs", songs)));
             foot.Children.Add(Button(L("genres.apply"), () =>
             {

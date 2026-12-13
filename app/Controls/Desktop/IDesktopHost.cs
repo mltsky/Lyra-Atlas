@@ -11,6 +11,18 @@ public sealed record DesktopSettingGroup(string Title, List<DesktopSettingItem> 
 
 public interface IDesktopHost : IScreenHost
 {
+    /// <summary>A song's lyrics shared on LRCLIB (asked first: it's public).</summary>
+    void ShareLyrics(string url);
+
+    /// <summary>A franchise's soundtrack menus (find, details, pictures, not a franchise), the TV mode's, shown here.</summary>
+    void SoundtrackAction(string name, List<LibTrack> songs, string what);
+
+    /// <summary>Playing stops (a video closes).</summary>
+    void StopPlayback();
+
+    /// <summary>The last tag change put back (redo: the last undo done again).</summary>
+    void UndoLastTagChange(bool redo);
+
     /// <summary>An artist's biography (as Now Playing shows it; null: none found).</summary>
     Task<string?> ArtistBioAsync(string artist);
 
@@ -70,7 +82,10 @@ public interface IDesktopHost : IScreenHost
     void PlayAlbumVideo(HtpcVideo.VideoItem item);
 
     /// <summary>The albums' videos kept elsewhere, moved into their albums' folders (with a backup to undo). How many.</summary>
-    Task<int> MoveAlbumVideosHome();
+    Task<int> MoveAlbumVideosHome(IReadOnlyCollection<string>? onlyIds = null);
+
+    /// <summary>The albums' videos kept outside their folders: each one's id, title and where it goes.</summary>
+    IReadOnlyList<(string Id, string Title, string To)> AlbumVideosAwayList();
 
     /// <summary>The last move of the albums' videos can be undone (its backup is there).</summary>
     /// <summary>Moving (or copying) songs into place by the folder patterns: the whole library (null) or these songs.
@@ -90,6 +105,9 @@ public interface IDesktopHost : IScreenHost
 
     /// <summary>Albums of the library, their tags looked up again in the review (as new music is).</summary>
     void RetagAlbums(IReadOnlyList<string> urls);
+
+    /// <summary>"Download Lyrics" for these songs: how to save them, only the ones without or all, then go.</summary>
+    void DownloadLyrics(IReadOnlyList<string> urls);
     /// <summary>The app's own library (organizing needs it).</summary>
     bool CanOrganize { get; }
     bool CanUndoAlbumVideos { get; }
@@ -168,6 +186,33 @@ public interface IDesktopHost : IScreenHost
     bool CanWatchVideos { get; }
     /// <summary>The song playing, as a plugin context (null: nothing playing).</summary>
     PluginContext? PlayingSong();
+
+    // ---- music source plugins (Soulseek...): Find music
+
+    /// <summary>It may run its program (asked once).</summary>
+    bool SourceAllowed(PluginInfo plugin);
+
+    void AllowSource(PluginInfo plugin);
+
+    /// <summary>Starts its program and signs in (false: not allowed, or its settings aren't filled in).</summary>
+    bool ConnectSource(MusicSource source);
+
+    /// <summary>Keeps a setting (a running program signs in again with it).</summary>
+    void SetSourceSetting(PluginInfo plugin, string id, string value);
+
+    /// <summary>"42% · 3 of 12", "waiting (12th)"...</summary>
+    string DownloadState(SourceDownload download);
+
+    // ---- server plugins (the media server)
+
+    /// <summary>Started again with its settings, or stopped (off, not allowed, not set up).</summary>
+    void ApplyServer(PluginInfo plugin);
+
+    /// <summary>"http://192.168.0.10:4040" for each of the computer's addresses.</summary>
+    IReadOnlyList<string> ServerAddresses(MediaServerLink server);
+
+    /// <summary>"Running", "2 playing · Symfonium", "Port 4040 is in use"...</summary>
+    string ServerStateText(MediaServerLink server);
 }
 
 /// <summary>A video of an album: the video, its number (from its file's name), its title, and whether it is in the album's folder.</summary>

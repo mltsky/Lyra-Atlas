@@ -162,7 +162,14 @@ public sealed class DesktopLyricsEditor : Grid
     public void TryClose()
     {
         if (!IsOpen) return;
-        if ((dirty || (mode != Mode.Edit && times.Any(t => t >= 0))) && !asking)
+        // (a line still being typed counts: it's kept first, then asked about — a click outside closed it unasked)
+        if (lineBox != null && sel < lines.Count && lineBox.Text.Trim() != lines[sel])
+        {
+            lines[sel] = lineBox.Text.Trim();
+            dirty = true;
+        }
+        lineBox = null;
+        if ((dirty || started || (mode != Mode.Edit && times.Any(t => t >= 0))) && !asking)
         {
             asking = true;
             Build();
@@ -189,6 +196,7 @@ public sealed class DesktopLyricsEditor : Grid
 
     private void Build()
     {
+        followed = -1;
         double radius = DesktopLook.R(12);
         card.CornerRadius = new CornerRadius(radius);
         card.BorderBrush = look.DividerBrush;
@@ -226,6 +234,7 @@ public sealed class DesktopLyricsEditor : Grid
         if (pasteBox != null)
         {
             tools.Children.Add(Button(L("lyrics_ed.paste_go"), UsePasted, main: true));
+            tools.Children.Add(Button(L("lyrics_ed.open_file") + "…", OpenFile));
         }
         else if (mode == Mode.Edit)
         {
@@ -242,6 +251,7 @@ public sealed class DesktopLyricsEditor : Grid
             tools.Children.Add(Button(L("sync.shift_all") + "…", () => AskShift(all: true)));
             tools.Children.Add(Button(L("sync.shift_from_here") + "…", () => AskShift(all: false)));
             tools.Children.Add(Button((host.IsPlaying ? "❚❚  " : "▶  ") + L("lyrics_ed.play_pause") + "  (P)", PlayPause));
+            tools.Children.Add(Button(L("lyrics_ed.open_file") + "…", OpenFile));
         }
         else
         {
@@ -340,7 +350,12 @@ public sealed class DesktopLyricsEditor : Grid
         int at = i;
         row.MouseLeftButtonDown += (_, e) =>
         {
-            if (mode != Mode.Edit) return;
+            // syncing: a click on a line makes it the one waiting for its mark (the song goes back to the line before it)
+            if (mode != Mode.Edit)
+            {
+                if (started && pasteBox == null) { GoToLine(at); e.Handled = true; }
+                return;
+            }
             if (lineBox != null && at != sel) CommitLine();
             sel = at;
             if (e.ClickCount == 2) EditText();
@@ -391,10 +406,15 @@ public sealed class DesktopLyricsEditor : Grid
             Build();
         }
         Refresh();
-        // the line waiting (sync) or chosen (edit) stays in sight
+        // the line waiting (sync) or chosen (edit) brought into sight when it changes — not every moment: scrolling away
+        // to look at other lines stays where it was scrolled to
         int keep = mode == Mode.Edit ? sel : index;
+        if (keep == followed) return;
+        followed = keep;
         if (keep >= 0 && keep < rows.Count && lineBox == null) KeepInSight(rows[keep].Row);
     }
+
+    private int followed = -1;   // (the line last brought into sight)
 
     private void KeepInSight(FrameworkElement row)
     {
@@ -466,6 +486,8 @@ public sealed class DesktopLyricsEditor : Grid
             {
                 case Key.Space: case Key.Enter: if (started) Stamp(); else Start(); break;
                 case Key.B: if (started) InsertBlank(); break;
+                case Key.Up: if (started) GoToLine(index - 1); break;
+                case Key.Down: if (started) GoToLine(index + 1); break;
                 case Key.Back: if (started) Undo(); break;
                 case Key.Left: SeekBy(-5000); break;
                 case Key.Right: SeekBy(5000); break;
@@ -479,6 +501,41 @@ public sealed class DesktopLyricsEditor : Grid
     }
 
     // ================================================================ syncing (and re-syncing)
+
+    /// <summary>A lyrics file from the computer (.lrc, .txt, .srt): with times, edited as they are; without, to be synced.</summary>
+    private void OpenFile()
+    {
+        Microsoft.Win32.OpenFileDialog pick = new() { Filter = L("lyrics_ed.file_filter") + "|*.lrc;*.txt;*.srt;*.vtt|*.*|*.*" };
+        if (pick.ShowDialog() != true) return;
+        string text;
+        try { text = System.IO.File.ReadAllText(pick.FileName); }
+        catch (Exception ex)
+        {
+            host.ShowToast(ex.Message);
+            return;
+        }
+        HtpcPlayer.Lyrics.LyricsDoc doc = HtpcPlayer.Lyrics.LyricsParser.Parse(text);
+        if (doc.Lines.Count == 0) { host.ShowToast(L("lyrics_ed.file_empty")); return; }
+        pasteBox = null;
+        if (doc.IsSynced)
+        {
+            mode = Mode.Edit;
+            lines = doc.Lines.Select(l => l.Text.Trim()).ToList();
+            times = doc.Lines.Select(l => Math.Max(0, l.TimeMs)).ToList();
+        }
+        else
+        {
+            mode = Mode.Sync;
+            started = false;
+            lines = doc.Lines.Select(l => l.Text.Trim()).Where(t => t.Length > 0).ToList();
+            times = Enumerable.Repeat(-1.0, lines.Count).ToList();
+        }
+        originalLines = lines.ToList();
+        index = sel = 0;
+        dirty = true;
+        Build();
+        Focus();
+    }
 
     private void UsePasted()
     {
@@ -521,6 +578,20 @@ public sealed class DesktopLyricsEditor : Grid
         lastDeleted = null;
         dirty = true;
         Refresh();
+    }
+
+    /// <summary>Syncing: line <paramref name="i"/> waits for its mark now (↑ ↓ or a click). Its time is kept until it's
+    /// marked again; the song goes to a moment before it, so it can be marked as it's sung.</summary>
+    private void GoToLine(int i)
+    {
+        if (lines.Count == 0) return;
+        index = Math.Clamp(i, 0, lines.Count);
+        double back = index > 0 && times[index - 1] >= 0 ? times[index - 1]
+            : index < times.Count && times[index] >= 0 ? Math.Max(0, times[index] - 2000) : -1;
+        if (back >= 0) host.SeekTo(back);
+        lastDeleted = null;
+        Refresh();
+        if (index < rows.Count) KeepInSight(rows[index].Row);
     }
 
     private void InsertBlank()

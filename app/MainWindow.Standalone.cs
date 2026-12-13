@@ -405,6 +405,13 @@ public partial class MainWindow
         // the phone remote (Android app) on the home network: MainWindow.PhoneRemote.cs
         AddHeader("settings.phone_header");
         AddRow("settings.phone_remote", PhoneRemoteValue, _ => SetPhoneRemote(!config.PhoneRemote));
+        AddRow("settings.phone_get_app", RemoteApkValue, null, () => ShowToast(RemoteApkValue()));
+        // the server plugins (the media server): their state, and their menu
+        foreach (PluginInfo server in ServerPlugins)
+        {
+            PluginInfo p = server;
+            AddRow(p.Manifest.Name, () => servers.TryGetValue(p.Manifest.Id, out MediaServerLink? link) ? ServerStateText(link) : loc["server.state_off"], null, () => OpenServer(p));
+        }
         AddRow("settings.phone_pair", () => "…", null, StartPairing);
         AddRow("settings.phone_paired", () => config.PairedPhones.Count == 0 ? loc["value.none"] : config.PairedPhones.Count.ToString(), null, PairedPhonesMenu);
         AddRow("settings.phone_port", () => config.PhoneRemotePort.ToString(), null, () =>
@@ -438,8 +445,17 @@ public partial class MainWindow
             return;
         }
         BeginCategory("settings.cat.player");
-        AddRow("settings.player_mode", () => loc[IsStandalone ? "value.mode_standalone" : "value.mode_musicbee"],
-            _ => SwitchPlayerMode(IsStandalone ? "musicbee" : "standalone"));
+        bool hideMusicBee = IsStandalone && config.HideMusicBee;
+        if (!hideMusicBee)
+            AddRow("settings.player_mode", () => OnOff(!IsStandalone),
+                _ => SwitchPlayerMode(IsStandalone ? "musicbee" : "standalone"));
+        if (IsStandalone)
+            AddRow("settings.hide_musicbee", () => OnOff(config.HideMusicBee), _ =>
+            {
+                config.HideMusicBee = !config.HideMusicBee;
+                config.Save();
+                RefreshSettings();
+            });
 
         if (!IsStandalone)
         {
@@ -457,6 +473,8 @@ public partial class MainWindow
         AddRow("settings.scan_on_start", () => OnOff(config.ScanOnStart), _ => config.ScanOnStart = !config.ScanOnStart);
         AddSoundRows();
 
+        if (!hideMusicBee)
+        {
         BeginSub("settings.mb_header");
         AddRow("settings.mb_import_now", () => config.MusicBeeImported ? loc["local.imported"] : "…", null,
             () => StartMusicBeeSync(config.MusicBeeSyncMethod == "launch" ? "launch" : "export"));
@@ -466,6 +484,7 @@ public partial class MainWindow
         AddRow("settings.mb_sync_method", () => loc[config.MusicBeeSyncMethod == "launch" ? "value.sync_launch" : "value.sync_export"], _ =>
             config.MusicBeeSyncMethod = config.MusicBeeSyncMethod == "launch" ? "export" : "launch");
         AddRow("settings.mb_xml", XmlValue, null, XmlOptions);
+        }
         BeginSub("settings.import_header");
         AddImportRows();
         AddBackupRows();

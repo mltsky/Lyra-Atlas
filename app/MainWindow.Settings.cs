@@ -573,7 +573,6 @@ public partial class MainWindow
             if (config.MinimizeToTray) EnsureTray();
             else RemoveTrayIfUnneeded();
         });
-        AddRow("settings.taskbar_card", () => OnOff(config.TaskbarCard), d => { config.TaskbarCard = !config.TaskbarCard; RefreshTaskbarCard(); });
         // the quick search: its shortcut and its look
         BeginSub("settings.sec.quick");
         AddRow("settings.quick_open", () => "…", null, () => Dispatcher.BeginInvoke(new Action(OpenQuickSearch)));
@@ -1280,6 +1279,11 @@ public partial class MainWindow
             config.RatePopupMode = CycleOption(new[] { "track", "album", "both" }, config.RatePopupMode, d));
         AddRow("settings.rate_popup_favorite", () => OnOff(config.RatePopupFavorite), d => config.RatePopupFavorite = !config.RatePopupFavorite);
         AddRow("settings.search_live", () => OnOff(config.SearchLive), d => config.SearchLive = !config.SearchLive);
+        AddRow("settings.album_split", () => loc["value.split_" + config.AlbumSplit], d =>
+        {
+            config.AlbumSplit = CycleOption(new[] { "none", "media", "release", "edition", "folder" }, config.AlbumSplit, d);
+            library.SetAlbumSplit(config.AlbumSplit);
+        });
         BeginSub("settings.sub.np_controls");
         AddRow("settings.lyrics_default_on", () => OnOff(config.LyricsDefaultOn), d => config.LyricsDefaultOn = !config.LyricsDefaultOn);
         AddRow("settings.bio_favorite_button", () => OnOff(config.BioFavoriteButton), d => config.BioFavoriteButton = !config.BioFavoriteButton);
@@ -1387,30 +1391,7 @@ public partial class MainWindow
         BuildPlayerSettings();
         BuildTagToolSettings();
 
-        BeginCategory("settings.cat.musicbee");
-        AddRow("settings.plugin_version", () =>
-        {
-            if (client.IsLocal) return loc["value.engine_builtin"];
-            if (!connected) return loc["value.off"];
-            if (pluginVersion == null) return loc["plugin.unknown"];
-            return Version.TryParse(pluginVersion, out Version? v) && v >= MinPluginVersion ? pluginVersion : pluginVersion + "  ⚠ " + loc["plugin.update"];
-        }, null);
-        if (!IsStandalone)
-        {
-            AddRow("settings.musicbee_launch", () => OnOff(config.LaunchMusicBee), d => config.LaunchMusicBee = !config.LaunchMusicBee);
-            AddRow("settings.musicbee_mode", () => loc["value.launch_" + config.LaunchMode], d =>
-            {
-                string[] modes = { "minimized", "hidden", "normal" };
-                config.LaunchMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.LaunchMode), 0), modes.Length, d)];
-            });
-        }
-        AddRow("settings.musicbee_path",
-            () => string.IsNullOrWhiteSpace(config.MusicBeePath) ? loc["value.not_set"] : Path.GetFileName(Path.GetDirectoryName(config.MusicBeePath)) + "\\MusicBee.exe",
-            null,
-            () => BrowseForMusicBee(explain: false));
-        AddRow("settings.keep_focus", () => OnOff(config.KeepFocusAfterLaunch), d => config.KeepFocusAfterLaunch = !config.KeepFocusAfterLaunch);
-        if (!IsStandalone)
-            AddRow("settings.close_musicbee", () => OnOff(config.CloseMusicBeeOnExit), d => config.CloseMusicBeeOnExit = !config.CloseMusicBeeOnExit);
+        if (!(IsStandalone && config.HideMusicBee)) BuildMusicBeeSettings();
 
         BeginCategory("settings.cat.addons");
         AddRow("settings.addons_themes", () => AddonCount(AddonKind.Theme).ToString(), null, () => OpenAddonList(AddonKind.Theme));
@@ -1418,6 +1399,17 @@ public partial class MainWindow
         AddRow("settings.addons_icons", () => AddonCount(AddonKind.Icons).ToString(), null, () => OpenAddonList(AddonKind.Icons));
         AddRow("settings.addons_plugins", () => AddonCount(AddonKind.Plugin).ToString(), null, () => OpenAddonList(AddonKind.Plugin));
         AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
+        // each add-on with settings of its own (Soulseek's folder and account, the server's…), right here
+        List<PluginInfo> withSettings = PluginService.All.Where(p => p.Manifest.Settings.Count > 0).OrderBy(p => p.Manifest.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (withSettings.Count > 0)
+        {
+            AddHeader("settings.addons_settings");
+            foreach (PluginInfo plugin in withSettings)
+            {
+                PluginInfo p = plugin;
+                AddRow(p.Manifest.Name, () => OnOff(p.Enabled) + "  ›", null, () => ShowSourceSettingsTv(p, null));
+            }
+        }
         BeginSub("settings.addons_install");
         AddRow("settings.addons_install_file", () => "…", null, InstallFromFile);
         AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
@@ -1458,7 +1450,7 @@ public partial class MainWindow
             RefreshSettings();
         });
         AddRow("settings.youtube_use_tv", () => OnOff(config.YoutubeUseTvApp), d => config.YoutubeUseTvApp = !config.YoutubeUseTvApp);
-        AddRow("settings.youtube_tv", () => "…", null, () => _ = OpenYoutubeTvAsync());
+        if (PluginService.FeatureOn("youtube")) AddRow("settings.youtube_tv", () => "…", null, () => _ = OpenYoutubeTvAsync());
         AddRow("settings.youtube_ads", () => OnOff(config.YoutubeTvAdBlock), d =>
         {
             config.YoutubeTvAdBlock = !config.YoutubeTvAdBlock;
@@ -1794,5 +1786,34 @@ public partial class MainWindow
         {
             inOptions = false;
         }
+    }
+
+    /// <summary>Settings › MusicBee (hidden with "Hide MusicBee", when the app's own player is used).</summary>
+    private void BuildMusicBeeSettings()
+    {
+        BeginCategory("settings.cat.musicbee");
+        AddRow("settings.plugin_version", () =>
+        {
+            if (client.IsLocal) return loc["value.engine_builtin"];
+            if (!connected) return loc["value.off"];
+            if (pluginVersion == null) return loc["plugin.unknown"];
+            return Version.TryParse(pluginVersion, out Version? v) && v >= MinPluginVersion ? pluginVersion : pluginVersion + "  ⚠ " + loc["plugin.update"];
+        }, null);
+        if (!IsStandalone)
+        {
+            AddRow("settings.musicbee_launch", () => OnOff(config.LaunchMusicBee), d => config.LaunchMusicBee = !config.LaunchMusicBee);
+            AddRow("settings.musicbee_mode", () => loc["value.launch_" + config.LaunchMode], d =>
+            {
+                string[] modes = { "minimized", "hidden", "normal" };
+                config.LaunchMode = modes[Wrap(Math.Max(Array.IndexOf(modes, config.LaunchMode), 0), modes.Length, d)];
+            });
+        }
+        AddRow("settings.musicbee_path",
+            () => string.IsNullOrWhiteSpace(config.MusicBeePath) ? loc["value.not_set"] : Path.GetFileName(Path.GetDirectoryName(config.MusicBeePath)) + "\\MusicBee.exe",
+            null,
+            () => BrowseForMusicBee(explain: false));
+        AddRow("settings.keep_focus", () => OnOff(config.KeepFocusAfterLaunch), d => config.KeepFocusAfterLaunch = !config.KeepFocusAfterLaunch);
+        if (!IsStandalone)
+            AddRow("settings.close_musicbee", () => OnOff(config.CloseMusicBeeOnExit), d => config.CloseMusicBeeOnExit = !config.CloseMusicBeeOnExit);
     }
 }

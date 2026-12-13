@@ -6,7 +6,7 @@
 #define MoviesName "Atlas"
 #define MoviesExe "Atlas.exe"
 #ifndef AppVersion
-  #define AppVersion "2.36.0"
+  #define AppVersion "2.38.0"
 #endif
 #define AppExe "Lyra.exe"
 #define PluginDll "mb_HtpcBridge.dll"
@@ -110,6 +110,12 @@ Root: HKCU; Subkey: "Software\Classes\Lyra.Audio\shell\open\command"; ValueType:
 Root: HKCU; Subkey: "Software\Classes\Lyra.Audio\shell\enqueue"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Add to {#AppName}'s queue"
 Root: HKCU; Subkey: "Software\Classes\Lyra.Audio\shell\enqueue"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKCU; Subkey: "Software\Classes\Lyra.Audio\shell\enqueue\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --enqueue ""%1"""
+; Lyra's add-on packages (.lyraplugin, .lyraaddon): a double-click installs them
+Root: HKCU; Subkey: "Software\Classes\.lyraplugin"; ValueType: string; ValueName: ""; ValueData: "Lyra.Addon"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.lyraaddon"; ValueType: string; ValueName: ""; ValueData: "Lyra.Addon"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Lyra.Addon"; ValueType: string; ValueName: ""; ValueData: "{#AppName} add-on"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Lyra.Addon\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKCU; Subkey: "Software\Classes\Lyra.Addon\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\audio\shell\Lyra.play"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Play with {#AppName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\audio\shell\Lyra.play"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"",0"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\audio\shell\Lyra.play"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
