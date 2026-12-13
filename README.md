@@ -11,7 +11,7 @@ Lyra.
 
 ![Desktop mode: Now Playing](docs/screenshots/now-playing.png)
 
-![Desktop mode: views](docs/screenshots/desktop%20mode%20views.jpg)
+![Desktop mode: views](docs/screenshots/dekstop%20mode%20views.jpg)
 
 ![Mini mode: views](docs/screenshots/mini%20mode%20views.png)
 
