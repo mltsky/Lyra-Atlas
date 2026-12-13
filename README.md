@@ -20,9 +20,9 @@ downloads for listening away from home.
 
 ![Desktop mode views:](dekstop-mode-views.jpg)
 
-![Mini mode views:](mini-mode-views.png)
+![Mini mode views:](/mini-mode-views.png)
 
-![Mini mode views:](TV-Mode-Views.gif)
+![TV mode views:](/TV-Mode-Views.gif)
 
 **Version 2.36.0**
 
