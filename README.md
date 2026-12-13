@@ -18,11 +18,11 @@ downloads for listening away from home.
 
 ![Desktop mode: the library, with an album open](docs/screenshots/library.png)
 
-![Desktop mode views:](dekstop-mode-views.jpg)
+![Desktop mode views:](dekstop%20mode%20views.jpg)
 
-![Mini mode views:](/mini-mode-views.png)
+![Mini mode views:](/mini%20mode%20views.png)
 
-![TV mode views:](/TV-Mode-Views.gif)
+![TV mode views:](/TV%20Mode%20Views.gif)
 
 **Version 2.36.0**
 
