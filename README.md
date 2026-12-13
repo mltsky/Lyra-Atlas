@@ -18,7 +18,11 @@ downloads for listening away from home.
 
 ![Desktop mode: the library, with an album open](docs/screenshots/library.png)
 
-*Formerly HTPC Player and HTPC Movies (renamed in 2.0.0; see [docs/integration.md](docs/integration.md)).*
+![Desktop mode views:](dekstop-mode-views.jpg)
+
+![Mini mode views:](mini-mode-views.png)
+
+![Mini mode views:](TV-Mode-Views.gif)
 
 **Version 2.36.0**
 
