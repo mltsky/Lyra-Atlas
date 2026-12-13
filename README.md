@@ -7,9 +7,15 @@ MusicBrainz, classical and soundtrack libraries done properly, videos and DVDs.
 **Atlas** is the same app built for films, TV shows, anime and DVDs. **Lyra Remote**, the Android app, comes with
 Lyra.
 
+![Desktop mode: the library, with an album open](docs/screenshots/library.png)
+
 ![Desktop mode: Now Playing](docs/screenshots/now-playing.png)
 
-![Desktop mode: the library, with an album open](docs/screenshots/library.png)
+![Desktop mode: views](docs/screenshots/desktop%20mode%20views.jpg)
+
+![Mini mode: views](docs/screenshots/mini%20mode%20views.png)
+
+![TV mode: views](docs/screenshots/TV%20Mode%20Views.gif)
 
 **Version 2.38.0**
 
