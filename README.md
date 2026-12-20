@@ -197,3 +197,5 @@ Without one, nothing is signed and Windows' SmartScreen warns about the installe
 The video player uses VLC through LibVLCSharp. DVD playback needs VLC's GPL plugins (libdvdnav, libdvdread), which come
 from the `VideoLAN.LibVLC.Windows.GPL` package, so builds that include them must be distributed under the terms of the
 GPL.
+
+
