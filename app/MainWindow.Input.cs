@@ -348,6 +348,11 @@ public partial class MainWindow
                     client.Send(new { cmd = "lyrics_search", url = trackUrl });
                 },
             });
+            items.Add(new PopupItem
+            {
+                Label = loc["lyr.none_mark"], Value = () => NoLyricsMarks.Has(trackUrl) ? "✓" : "",
+                KeepOpen = true, Activate = () => SetNoLyrics(trackUrl, !NoLyricsMarks.Has(trackUrl)),
+            });
             if (lyrics is { Lines.Count: > 0 })
                 items.Add(new PopupItem { Label = loc["lyr.share"], Activate = () => AskShareLyrics(trackUrl) });
         }
@@ -788,7 +793,7 @@ public partial class MainWindow
         RefreshRatePopup();
 
         PopupLayer.Visibility = Visibility.Visible;
-        PopupLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+        PopupLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(180)));
 
         DoubleAnimation grow = new(0.88, 1, TimeSpan.FromMilliseconds(260))
         {

@@ -14,7 +14,7 @@ namespace HtpcPlayer.Core.Local;
 /// </summary>
 public sealed partial class LocalBridge : IDisposable
 {
-    public const string EngineVersion = "2.38.0";
+    public const string EngineVersion = "2.70.0";
 
     private readonly AppConfig config;
     private readonly BlockingCollection<Action> work = new();
@@ -36,6 +36,7 @@ public sealed partial class LocalBridge : IDisposable
         this.config = config;
         thread = new Thread(Loop) { IsBackground = true, Name = "HTPC music engine" };
         StoredTrack.CategoryOf = CategoryOf;   // songs carry their category to the app
+        CoverFinder.DiscFallback = DiscArtOf;    // a song of a disc whose artwork sits in the disc's first song
     }
 
     public void Start()
@@ -43,7 +44,16 @@ public sealed partial class LocalBridge : IDisposable
         if (Running) return;
         Running = true;
         TagIO.NameOverrides = new Dictionary<string, string>(config.TagFieldNames ?? new(), StringComparer.OrdinalIgnoreCase);
+        // LANGUAGE is a tag of its own in the editor: added once to the custom tags, and read from the files
+        bool seedLanguage = !config.LanguageTagSeeded;
+        if (seedLanguage)
+        {
+            config.LanguageTagSeeded = true;
+            if (!config.CustomTags.Any(t => string.Equals(t, "LANGUAGE", StringComparison.OrdinalIgnoreCase))) config.CustomTags.Insert(0, "LANGUAGE");
+            config.Save();
+        }
         TagIO.SetCustomTags(config.CustomTags);
+        TagTools.VersionFolders = config.VersionFolders;
         thread.Start();
         Post(() =>
         {
@@ -57,6 +67,7 @@ public sealed partial class LocalBridge : IDisposable
             EmitState();
             EmitArtwork();
             StartupWork();
+            if (seedLanguage) ReadCustomTagsInBackground();
         });
         tickTimer = new System.Threading.Timer(_ => Post(OnTick), null, 1000, 1000);
     }

@@ -36,6 +36,24 @@ public sealed class PluginManifest
 
     /// <summary>The plugin's icon (a path in its folder, optional).</summary>
     public string Icon { get; set; } = "";
+
+    /// <summary>A streaming service's web player the plugin adds as a tab of the desktop mode (YouTube Music, Spotify...).</summary>
+    public PluginStreamInfo? Stream { get; set; }
+}
+
+/// <summary>A streaming plugin: the site the tab opens, and the script of the plugin that reads what the page plays and presses its buttons.</summary>
+public sealed class PluginStreamInfo
+{
+    /// <summary>The page the tab opens (https only). The script runs only on this site's pages (and its sub-domains).</summary>
+    public string Home { get; set; } = "";
+
+    /// <summary>The script, relative to the plugin's folder (never outside it). It defines <c>window.__lyra</c> with
+    /// <c>poll()</c> (a JSON text: title, artist, album, cover, pos, dur, vol, muted, playing, href) and <c>cmd(name, value)</c>
+    /// (toggle, play, pause, next, prev, seek in seconds, volume 0..1).</summary>
+    public string Script { get; set; } = "bridge.js";
+
+    /// <summary>The button's icon (a name of the app's icons).</summary>
+    public string Icon { get; set; } = "play";
 }
 
 /// <summary>A service plugin's program and what it can do.</summary>
@@ -226,6 +244,12 @@ public static class PluginService
     public static bool FeatureOn(string feature) =>
         plugins.Any(p => p.Enabled && p.Manifest.Feature.Equals(feature, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The streaming plugins that are on: a button each beside the desktop mode's settings.</summary>
+    public static IEnumerable<PluginInfo> StreamPlugins => plugins.Where(p => p.Enabled && p.Manifest.Stream is { Home.Length: > 0 }
+        && Uri.TryCreate(p.Manifest.Stream.Home, UriKind.Absolute, out Uri? home) && home.Scheme == Uri.UriSchemeHttps);
+
+    public static PluginInfo? StreamPlugin(string id) => StreamPlugins.FirstOrDefault(p => p.Manifest.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Opens a source plugin's Find music window ("source" actions), searching for the text given ("" = none yet).</summary>
     public static Func<PluginInfo, string, bool>? SourceHandler { get; set; }
 
@@ -246,8 +270,9 @@ public static class PluginService
             if (!File.Exists(file)) return null;
             return JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(file), ThemeService.JsonOptions);
         }
-        catch
+        catch (Exception ex)
         {
+            CrashLog.Mark("plugin.json " + folder + ": " + ex.Message);
             return null;
         }
     }

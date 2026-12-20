@@ -148,6 +148,12 @@ public interface IVideoUiHost
     /// <summary>The artist's picture in the music library (its artist page's photo), saved as a file; null: none.</summary>
     Task<string?> ArtistThumbAsync(string artist);
 
+    /// <summary>
+    /// The picture the music library already has for the artist, as a file, without downloading anything: the same one the
+    /// other modes show on their artist tiles (wide: its background). Null outside the music player, or when there is none.
+    /// </summary>
+    string? ArtistPictureFile(string artist, bool wide);
+
     /// <summary>Plays the video and starts choosing a frame of it for its cover.</summary>
     void PlayToPickFrame(VideoItem item, bool wide);
 

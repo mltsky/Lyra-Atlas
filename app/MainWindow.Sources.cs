@@ -31,6 +31,21 @@ public partial class MainWindow
             OpenSource(plugin, query);
             return true;
         };
+        // (the downloads not finished when the app was closed go on, a little after it opens)
+        DispatcherTimer resume = new() { Interval = TimeSpan.FromSeconds(6) };
+        resume.Tick += (_, _) =>
+        {
+            resume.Stop();
+            foreach (PluginInfo plugin in SourcePlugins)
+            {
+                if (!SourceAllowed(plugin) || !PluginSettings.Ready(plugin)) continue;
+                MusicSource s = SourceFor(plugin);
+                if (!s.HasPending) continue;
+                s.ResumePending();
+                CrashLog.Mark($"plugin {plugin.Manifest.Id}: going on with the downloads left from last time");
+            }
+        };
+        resume.Start();
         // (the library changed: what's shared follows, a little later)
         library.Changed += () =>
         {
@@ -294,6 +309,8 @@ public partial class MainWindow
         if (s.Results.Count > 0 || s.Searching)
             items.Add(new() { Label = loc["source.results"], Value = () => s.Searching ? loc["source.searching_short"] : s.Results.Count.ToString(), Activate = () => ShowResultsTv(s) });
         items.Add(new() { Label = loc["source.downloads"], Value = () => DownloadsSummary(s), Activate = () => ShowDownloadsTv(s) });
+        if (s.Plugin.CanShare)
+            items.Add(new() { Label = loc["source.uploads"], Value = () => UploadsSummaryTv(s), Activate = () => ShowUploadsTv(s) });
         items.Add(new() { Label = loc["source.status"], Value = () => SourceStateText(s), KeepOpen = true, Activate = () => { } });
         if (s.Plugin.CanShare)
             items.Add(new() { Label = loc["source.sharing"], Value = () => SharingText(s), KeepOpen = true, Activate = () => { } });
@@ -409,6 +426,59 @@ public partial class MainWindow
         if (items.Count == 0) items.Add(new() { Label = loc["source.no_downloads"], Activate = () => ShowSourceHomeTv(s) });
         items.Add(new() { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => ShowSourceHomeTv(s, 2) });
         menuPopup.Show(loc["source.downloads"], items, selected);
+    }
+
+    private string UploadsSummaryTv(MusicSource s)
+    {
+        int sending = s.Uploads.Count(u => u.Active);
+        return sending > 0 ? loc.Format("source.tab_uploads_active", sending) : s.Uploads.Count.ToString();
+    }
+
+    private string UploadStateTv(SourceUpload u) => u.State switch
+    {
+        "queued" => loc["source.upload_queued"],
+        "sending" => loc.Format("source.upload_sending", (int)(u.Fraction * 100)),
+        "done" => loc["source.upload_done"],
+        "cancelled" => loc["source.upload_cancelled"],
+        _ => loc["source.upload_failed"],
+    };
+
+    private void ShowUploadsTv(MusicSource s, int selected = 0)
+    {
+        tvSource = s;
+        List<PopupItem> items = new();
+        foreach (SourceUpload u in s.Uploads.Take(60))
+        {
+            SourceUpload upload = u;
+            items.Add(new() { Label = MusicSource.LastPart(u.File), Value = () => u.User + " · " + UploadStateTv(upload), Activate = () => UploadMenuTv(s, upload) });
+        }
+        if (s.Uploads.Any(u => !u.Active))
+            items.Add(new() { Label = loc["source.clear_history"], Activate = () => { s.ClearUploadHistory(); ShowUploadsTv(s); } });
+        if (items.Count == 0) items.Add(new() { Label = loc["source.no_uploads"], Activate = () => ShowSourceHomeTv(s) });
+        items.Add(new() { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => ShowSourceHomeTv(s, 2) });
+        menuPopup.Show(loc["source.uploads"], items, selected);
+    }
+
+    private void UploadMenuTv(MusicSource s, SourceUpload u)
+    {
+        int index = s.Uploads.IndexOf(u);
+        bool banned = s.Banned.Contains(u.User);
+        List<PopupItem> items = new()
+        {
+            new() { Label = u.User, Value = () => UploadStateTv(u), KeepOpen = true, Activate = () => { } },
+        };
+        if (u.Active) items.Add(new() { Label = loc["source.cancel"], Activate = () => { s.CancelUpload(u); ShowUploadsTv(s, index); } });
+        items.Add(new()
+        {
+            Label = banned ? loc["source.unban"] : loc["source.ban"],
+            Activate = () =>
+            {
+                if (banned) s.Unban(u.User); else { s.Ban(u.User); ShowToast(loc.Format("source.banned_toast", u.User)); }
+                ShowUploadsTv(s, index);
+            },
+        });
+        items.Add(new() { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => ShowUploadsTv(s, index) });
+        menuPopup.Show(MusicSource.LastPart(u.File), items);
     }
 
     private void DownloadMenuTv(MusicSource s, SourceDownload d)

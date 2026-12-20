@@ -78,6 +78,8 @@ public sealed class AppConfig
     public bool OrganizeCleanFolders { get; set; } = true;     // folders left empty (or with only pictures and .cue/.log/.m3u) are deleted
     public bool OrganizeAfterEdit { get; set; }                // a song saved in the tag editor goes to its place by itself
     public bool MbConfirm { get; set; } = true;                // MusicBrainz: show what it found and the changes first (off: the best match is applied by itself, when sure)
+    public string? AcoustIdKey { get; set; }                   // the key for naming songs by their sound (acoustid.org, free)
+    public List<string> TagSourcesOff { get; set; } = new();    // the sites switched off for downloading tags (musicbrainz | vgmdb | discogs)
     public bool MbCover { get; set; } = true;                  // the cover from the Cover Art Archive (when the song has none, or always with MbCoverReplace)
     public bool MbCoverReplace { get; set; }
     public bool MbFullDate { get; set; }                       // the full release date (2016-02-14) instead of only the year
@@ -349,6 +351,10 @@ public sealed class AppConfig
     public string MiniBackground { get; set; } = "cover";      // cover (capa desfocada) | colors (cores do álbum) | artist (foto do artista) | none
     public double MiniDim { get; set; } = 0.55;                // quanto escurecer o fundo (0 a 0,9)
     public bool MiniAnimations { get; set; } = true;
+    /// <summary>The TV mode's animations (off: everything appears at once, nothing slides or fades).</summary>
+    public bool TvAnimations { get; set; } = true;
+    /// <summary>The desktop window's animations.</summary>
+    public bool DesktopAnimations { get; set; } = true;
     public double MiniAnimSpeed { get; set; } = 1.0;           // 0,5 (lento) a 2,5 (rápido)
     public bool MiniShowPin { get; set; } = true;             // o alfinete de "sempre por cima" no cabeçalho
     public bool MiniShowName { get; set; } = true;            // o nome ("Mini player" / da página) no cabeçalho
@@ -385,6 +391,7 @@ public sealed class AppConfig
     public bool DesktopChapterName { get; set; } = true;
     /// <summary>The review's "move into place as they're added", as last chosen.</summary>
     public bool ReviewOrganize { get; set; }
+    public double ReviewListWidth { get; set; } = 400;
     /// <summary>The desktop library's left panel shown (off: the albums take the whole width; the panel's button brings it back).</summary>
     public bool DesktopLeftPanel { get; set; } = true;
     /// <summary>The taskbar's preview shows the playing song's card (cover, title, artist, album) instead of the window.</summary>
@@ -395,6 +402,14 @@ public sealed class AppConfig
     public string QuickSearchSize { get; set; } = "medium";      // small | medium | large
     public bool QuickSearchTopmost { get; set; } = true;
     public string QuickSearchCorners { get; set; } = "round";    // round | square
+    // the floating lyrics: the line being sung on its own over everything (its shortcut, where it was left, its look)
+    public string FloatingLyricsHotkey { get; set; } = "";
+    public double FloatingLyricsWidth { get; set; } = 900;
+    public bool FloatingLyricsItalic { get; set; }
+    public bool FloatingLyricsRoman { get; set; } = true;   // the romanized line under it (a song in another script)
+    public bool DesktopBioPerformer { get; set; }                 // classical: the biography shows who plays it, not the composer
+    public bool ShowBannedPictures { get; set; } = true;          // banned pictures still listed (faded) in the artist's gallery
+    public bool QuickSearchRomanized { get; set; } = true;        // a name's romanization under it in the quick search
     public string QuickSearchBlur { get; set; } = "light";       // off | light | strong
     public double QuickSearchDim { get; set; } = 0.45;           // how dark the screen behind gets
     /// <summary>The desktop mode's side panels hide when the mouse leaves them and come back at the window's edge.</summary>
@@ -411,6 +426,43 @@ public sealed class AppConfig
     public bool DesktopMediaRight { get; set; }              // album panel: the media (CD, Vinyl…) at the right, before the count
     public bool DesktopMediaChip { get; set; }               // …in a small rounded card
     public string DesktopFormatBadge { get; set; } = "off";  // album panel: FLAC · 24-bit/96 kHz badge: off | right | cover
+    /// <summary>The format badge shows the bitrate too (FLAC · 24-bit/96 kHz · 2411 kbps).</summary>
+    public bool DesktopScoreKind { get; set; } = true;     // a soundtrack's kind (score / licensed) on the right of its panel
+    public bool DesktopFormatBitrate { get; set; } = true;
+    /// <summary>The open album's cover fills the panel's corner, touching its edges (off: a squircle with room around it).</summary>
+    public bool DesktopAlbumCoverEdge { get; set; }
+    /// <summary>The open album: its cover, blurred, behind the whole panel.</summary>
+    public bool DesktopAlbumCoverBehind { get; set; }
+    /// <summary>How blurred that cover is (6 to 90).</summary>
+    public double DesktopAlbumBehindBlur { get; set; } = 45;
+    /// <summary>…and how dark over it (0 to 0.9).</summary>
+    public double DesktopAlbumBehindDim { get; set; } = 0.55;
+    /// <summary>The left panel's tabs list a "Nothing" row for the albums without that tag.</summary>
+    public bool DesktopTagNothing { get; set; } = true;
+    /// <summary>The albums of an artist in groups by their type (Albums, EPs, Singles, Live…), with headers.</summary>
+    public bool GroupByReleaseType { get; set; }
+    /// <summary>Lyrics with no times of their own don't follow the song (a scrollbar instead).</summary>
+    public bool LyricsNoAutoScroll { get; set; }
+    /// <summary>Floating lyrics: where they were left (screen pixels; null = the first time, bottom centre).</summary>
+    public double? FloatingLyricsX { get; set; }
+    public double? FloatingLyricsY { get; set; }
+    /// <summary>Floating lyrics: a shadow under the letters, so they read over anything.</summary>
+    public bool FloatingLyricsShadow { get; set; } = true;
+    /// <summary>Floating lyrics: kept over every other window (off: they sit among the windows like any other).</summary>
+    public bool FloatingLyricsOnTop { get; set; } = true;
+    public double FloatingLyricsSize { get; set; } = 34;
+    /// <summary>The mini player's own particles (null: the desktop's choice).</summary>
+    public string? MiniSparkleStyle { get; set; }
+    /// <summary>How many particles: 1 is the usual count, up to 4 (a lot).</summary>
+    public double SparkleAmount { get; set; } = 1;
+    /// <summary>Soulseek keeps sharing while Lyra is open, even when nothing is being searched for.</summary>
+    public bool SoulseekAlwaysShare { get; set; }
+    /// <summary>The desktop tools menu has "Delete the converted videos" (the media server's).</summary>
+    public bool ServerCleanupInTools { get; set; } = true;
+    /// <summary>A DVD opens its menu (off: its first title plays).</summary>
+    public bool DvdOpenMenu { get; set; } = true;
+    /// <summary>The video library's romanized names: smaller and fainter under the name.</summary>
+    public bool VideoRomanFaint { get; set; } = true;
     /// <summary>The open album: under its genre, smaller, its secondary genres (the genre tag's names after the first comma).</summary>
     public bool DesktopSecondaryGenres { get; set; } = true;
     /// <summary>The left panel's genres: only each album's first genre (off: every genre of its genre tag).</summary>
@@ -435,6 +487,7 @@ public sealed class AppConfig
     public double RomanizeLyricsSize { get; set; } = 0.62;
     /// <summary>Each genre's parent chosen by hand (genre → parent; "" = top level). The others are guessed.</summary>
     public Dictionary<string, string> GenreParents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool GenreRollUp { get; set; } = true;   // a song tagged with a sub-genre also counts under its parent genre
     public string DesktopSort { get; set; } = "artist";
     /// <summary>The desktop albums' second sort (within the first: "none", or a field), and its direction.</summary>
     public string DesktopSort2 { get; set; } = "none";
@@ -458,6 +511,12 @@ public sealed class AppConfig
     /// <summary>How blurred the desktop mode's picture behind is, 0 (sharp) to 100.</summary>
     public double DesktopBlurAmount { get; set; } = 60;
     public string DesktopCoverSize { get; set; } = "medium";
+    public bool VersionFolders { get; set; } = true;       // an album of another release version goes to its own folder ("Album - Deluxe")
+    public bool VersionButtonsEditionOnly { get; set; }
+    public bool SongVersionBadge { get; set; } = true;     // a song with other versions (remix, live...) shows a small chip with its kind
+    public bool BundleByVersion { get; set; }              // albums with the same name and another release version (tag) become one, with buttons
+    public bool BundleByMedia { get; set; }                // ... another media type (CD, Vinyl, Digital)
+    public bool BundleByFormat { get; set; }               // ... another file format (FLAC, MP3)
     public string AlbumSplit { get; set; } = "media";          // what else tells same-named albums apart: none | media | release | edition | folder
     public bool HideMusicBee { get; set; }                       // the MusicBee settings and imports hidden (the app's own player only)
     public double DesktopZoom { get; set; } = 1.0;   // Ctrl + / Ctrl − (and Ctrl + wheel): the covers and posters bigger or smaller (0.6 to 1.8)   // the wall's covers: small | medium | large
@@ -491,12 +550,19 @@ public sealed class AppConfig
     public bool DesktopTrackDot { get; set; } = true;      // an opened album: the dot between a song's number and its title
     public Dictionary<string, List<string>> DesktopFilterTabsBy { get; set; } = new();   // the filter column's tabs, per category
     public Dictionary<string, string> DesktopFilterKindBy { get; set; } = new();         // the tab shown, per category
+    public List<string> TagGroupsFolded { get; set; } = new();                           // the tag editor's groups folded away ("classical", "sort"...)
+    public Dictionary<string, string> DesktopPanelSpots { get; set; } = new();           // a floating panel ("settings", "tags"...) → where it was left ("x,y" from the middle)
     public bool DesktopLyricsWhite { get; set; }           // Now playing: the line sung in white (else the accent)
     public bool DesktopLyricsGlow { get; set; }            // ... glowing
     public bool DesktopParticles { get; set; } = true;     // the theme's particles (sparkles, bokeh...) in the desktop window
     public bool DesktopTint { get; set; }                  // the song's cover's colors mixed over the look
     public string DesktopCorners { get; set; } = "soft";   // square | soft | round
-    public string DesktopSpectrum { get; set; } = "off";   // the visualizer: off | bottom | full (behind everything)
+    public string DesktopSpectrum { get; set; } = "off";   // the visualizer: off | bottom | controls (in the controls strip) | full (behind everything)
+    public bool SpectrumMirrored { get; set; }            // the bands run out from the middle to both sides
+    public bool SpectrumCentred { get; set; }             // the bars grow from a middle line, up and down
+    public bool DesktopWaveBar { get; set; }                   // the position bar moves with the sound, as waves
+    public string DesktopWaveStyle { get; set; } = "wave";     // wave | bars
+    public string DesktopWaveHeight { get; set; } = "medium"; // low | medium | high
     public string DesktopSpectrumStyle { get; set; } = "bars";
     public string DesktopSpectrumColors { get; set; } = "accent";
     public double DesktopSpectrumOpacity { get; set; } = 0.35;
@@ -521,10 +587,48 @@ public sealed class AppConfig
     /// <summary>The playback bar in light, pastel tones of the cover's colors (dark text), in any look.</summary>
     public bool DesktopBarLight { get; set; }
     public bool DesktopBarBright { get; set; }             // the playback bar's colors brighter (still saturated)
+    public bool DiscCoversRechecked { get; set; }          // once: the covers of multi-disc songs read again (disc artwork)
+    public bool DesktopHighlightComplement { get; set; }   // the highlight color of an open album: the cover color's opposite on the color wheel
+    public bool DesktopDiscCovers { get; set; } = true;    // an opened album of several discs: the cover changes to the disc's own (its files' artwork)
+    public bool DesktopDiscChips { get; set; } = true;     // a multi-disc album: a small button for each disc under the cover (a click shows that disc's own cover)
+    // listening: the history, Last.fm, Discord, and the artist panel's sections
+    public bool LastFmScrobble { get; set; }                  // songs listened to (and the one playing) go to Last.fm
+    public string LastFmArtist { get; set; } = "both";        // the artist sent: "track" (the song's), "album" (the album artist) or "both" (the artist and the album-artist field)
+    public bool LastFmComposerClassical { get; set; }         // a song in a folder set as Classical is sent with its composer as the artist
+    public bool LastFmLove { get; set; } = true;              // a song loved here is loved on Last.fm too
+    public string LastFmKey { get; set; } = "";               // the person's own Last.fm API key and secret (last.fm/api/account/create)
+    public string LastFmSecret { get; set; } = "";
+    public string LastFmUser { get; set; } = "";
+    public string LastFmSession { get; set; } = "";           // what Last.fm gave back at sign-in, encrypted for this Windows user (never the password)
+    public bool ListenBrainzScrobble { get; set; }            // songs listened to (and the one playing) go to ListenBrainz
+    public string ListenBrainzToken { get; set; } = "";       // the person's ListenBrainz user token, encrypted for this Windows user
+    public string ListenBrainzUser { get; set; } = "";
+    public bool HideDiscordIcon { get; set; }                 // the top bar's Discord, Last.fm and ListenBrainz icons (their switches stay in Settings)
+    public bool HideLastFmIcon { get; set; }
+    public bool HideListenBrainzIcon { get; set; }
+    public bool DiscordPresence { get; set; }                 // the song playing on the person's Discord profile
+    public string DiscordFormat { get; set; } = "{albumartist} - {title}";   // the Discord line: {albumartist} {artist} {title} {album} {year} {genre}
+    public string DiscordAppId { get; set; } = "";            // the person's own Discord application ID (discord.com/developers/applications)
+    public bool AutoEditions { get; set; }                    // an edition named in an album title ("(Deluxe Edition)") goes to the Edition tag and is shown small after the title; the same for a song's "(Remix)"
+    public bool DesktopAlbumLanguage { get; set; } = true;    // the album panel names the album's language under its artwork
+    public bool AutoSortTags { get; set; }                    // saving tags fills the empty sort tags from their names (artist sort from artist...)
+    public bool LanguageTagSeeded { get; set; }               // the LANGUAGE tag was added to the custom tags once
+    public bool DesktopFavArtistsOnly { get; set; }           // the artists list shows only the loved artists
+    public bool StatsArtwork { get; set; } = true;            // the listening stats show the covers (artists, albums, songs)
+    public bool DesktopArtistHeader { get; set; } = true;     // one artist picked on the left: a card over the albums (their facts, biography, top songs, credits)
+    public string LibraryRetag { get; set; } = "picker";      // looking up the tags of songs already in the library: picker (the release picker, as the tag editor's search) | page (a "Tag lookups" page, apart from New music)
+    public string ImgurClientId { get; set; } = "";           // Discord covers: the person's own free Imgur client ID (the album art is uploaded once per album)
+    public bool ArtistPanelHeart { get; set; } = true;
+    public bool ArtistPanelBio { get; set; } = true;
+    public bool ArtistPanelFacts { get; set; } = true;        // country, years active
+    public bool ArtistPanelCredits { get; set; } = true;      // songs they wrote, conducted or are featured on
+    public bool ArtistPanelTop { get; set; } = true;          // their most played songs and albums here
+    public bool ArtistPanelCovers { get; set; } = true;       // covers of their songs
     public bool DesktopAltCovers { get; set; } = true;     // an opened album: the other pictures in its folder (not the booklet's)
     // the equalizer (the app's own player; with MusicBee only on and off, its own equalizer)
     public string AlbumVideosBackup { get; set; } = "";   // the video library's backup made before the albums' videos were moved (to undo it)
     public bool EqEnabled { get; set; }
+    public double AudioBalance { get; set; }                  // left (-1) to right (1); 0 = centered
     public double EqPreamp { get; set; }
     public double[] EqBands { get; set; } = new double[10];
     public string EqPreset { get; set; } = "flat";                                   // the preset chosen (its key; "" = changed by hand)

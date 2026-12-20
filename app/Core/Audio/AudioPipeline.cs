@@ -47,6 +47,9 @@ public sealed class AudioPipeline : IDisposable
     public float Volume { get; set; } = 1;
     public bool Mute { get; set; }
 
+    /// <summary>Left (-1) to right (+1): the side away from it is turned down; 0 leaves both as they are.</summary>
+    public float Balance { get; set; }
+
     /// <summary>A fade finished on a player that was fading out (the engine stops it).</summary>
     public event Action<MediaPlayer>? FadedOut;
 
@@ -470,6 +473,16 @@ public sealed class AudioPipeline : IDisposable
             float master = owner.Mute ? 0 : owner.Volume;
             if (master != 1)
                 for (int i = offset; i < offset + count; i++) buffer[i] *= master;
+            float balance = owner.Balance;
+            if (balance != 0 && outCh >= 2)
+            {
+                float leftGain = balance > 0 ? 1 - balance : 1, rightGain = balance < 0 ? 1 + balance : 1;
+                for (int i = offset; i + outCh <= offset + count; i += outCh)
+                {
+                    buffer[i] *= leftGain;
+                    buffer[i + 1] *= rightGain;
+                }
+            }
             try { AudioSpectrum.Feed(buffer, offset, count, outCh, WaveFormat.SampleRate); }
             catch { /* (the visualizer: not the sound's problem) */ }
             if (faded != null)

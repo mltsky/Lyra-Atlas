@@ -30,6 +30,12 @@ public sealed class LibTrack
     public string Conductor { get; set; } = "";
     public string Work { get; set; } = "";
     public string MovementName { get; set; } = "";
+    /// <summary>
+    /// The custom tags read from the file (MOOD, LANGUAGE, whatever it has), by their key (x_mood…). The left panel's
+    /// tabs and the sorting can use them like any other tag.
+    /// </summary>
+    public Dictionary<string, string>? Custom { get; set; }
+
     /// <summary>The file's bitrate (kbps) and sample rate (Hz), when known (Lyra's own library).</summary>
     public int Bitrate { get; set; }
     public int SampleRate { get; set; }
@@ -39,6 +45,12 @@ public sealed class LibTrack
     public string Section { get; set; } = "";
     public string Franchise { get; set; } = "";
     public string SoundtrackType { get; set; } = "";   // Game, Movie, TV, Anime...
+    /// <summary>A soundtrack's kind: "score" (written for it) or "licensed" (songs gathered for it). Empty: not said.</summary>
+    public string ScoreKind { get; set; } = "";
+    public string VersionOf { get; set; } = "";     // the song this one is a version of (remix, live...), as the tag says
+    public string TitleNote { get; set; } = "";   // "Remix", "Live"...: what the title said in parentheses (auto edition detection), shown small after it
+    public string VersionKind { get; set; } = "";   // remix | instrumental | live | cover, as the tag says
+    public string ReleaseVersion { get; set; } = "";   // which release of the album: Japanese, Deluxe, Normal...
     public string SoundtrackFor { get; set; } = "";    // the game, movie or show
     // classical works' own tags (shown on the work's page; they win over what was looked up)
     public string Opus { get; set; } = "";             // catalogue number: "Op. 67", "BWV 1007"
@@ -106,6 +118,26 @@ public sealed class AlbumInfo
     public Dictionary<int, string> DiscNames { get; } = new();
 
     public string CoverUrl => Tracks.Count > 0 ? Tracks[0].Url : "";
+
+    /// <summary>The versions of this album bundled together (itself among them; null: it has none). Only the first is listed.</summary>
+    public List<AlbumInfo>? Versions { get; set; }
+
+    /// <summary>What tells this version from the others: its release tag, medium, format ("" = the plain one).</summary>
+    public string VersionLabel { get; set; } = "";
+
+    /// <summary>The edition shown small after the title ("Deluxe"): its Edition tag, when it has one and it is not the standard one.</summary>
+    public string EditionNote
+    {
+        get
+        {
+            if (!LibraryService.AutoEditions) return "";
+            string e = Tracks.Select(t => t.ReleaseVersion.Trim()).FirstOrDefault(v => v.Length > 0) ?? "";
+            return e.Equals("standard", StringComparison.OrdinalIgnoreCase) || e.Equals("normal", StringComparison.OrdinalIgnoreCase) ? "" : e;
+        }
+    }
+    public string VersionEdition { get; set; } = "";   // what makes this version (the levels of the buttons: edition › medium › format)
+    public string VersionMedia { get; set; } = "";
+    public string VersionFormat { get; set; } = "";
 
     private string? searchKey;
     public string SearchKey => searchKey ??= SearchText.Normalize(string.Join(' ', Title, Artist, Year, ReleaseType));

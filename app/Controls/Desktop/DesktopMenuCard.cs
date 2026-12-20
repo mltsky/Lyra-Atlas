@@ -5,6 +5,8 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -95,8 +97,8 @@ public sealed class DesktopMenuCard : Grid
             CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
             TranslateTransform rise = new(0, 14);
             card.RenderTransform = rise;
-            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
-            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(170)) { EasingFunction = ease });
+            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, Motion.DeskMs(220)) { EasingFunction = ease });
         }
     }
 

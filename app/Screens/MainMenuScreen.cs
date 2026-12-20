@@ -289,7 +289,24 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
     {
         ScreenTheme style = Host.Style;
         TrackInfo? track = Host.CurrentTrack;
-        card.Visibility = track == null || !style.Def.MenuCard ? Visibility.Collapsed : Visibility.Visible;
+        // a video playing (a DVD, a music video, a film): its own tags on the card — title, who it is by, year, episode
+        HtpcVideo.VideoItem? video = Host.PlayingVideo;
+        card.Visibility = (track == null && video == null) || !style.Def.MenuCard ? Visibility.Collapsed : Visibility.Visible;
+        if (video != null)
+        {
+            cardLabel.Text = Host.MenuText(L("menu.now_playing"));
+            cardLabel.Foreground = style.DimBrush;
+            NameText.Set(cardTitle, Host.VideoTitle(video), RomanPlace.NowPlaying, Host, 0.6);
+            cardTitle.Foreground = style.TextBrush;
+            string line = video.Show ?? video.Artist ?? video.Director ?? "";
+            if (video.Year is int vy) line = line.Length > 0 ? line + " · " + vy : vy.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (video.Season is int vs && video.Episode is int ve) line += (line.Length > 0 ? " · " : "") + $"S{vs:00}E{ve:00}";
+            NameText.Set(cardArtist, line, RomanPlace.NowPlaying, Host, 0.8);
+            cardArtist.Foreground = style.SecondaryBrush;
+            cardImage.Source = Host.ThemeCover;
+            RefreshStyledNowPlaying();
+            return;
+        }
         if (track == null)
         {
             RefreshStyledNowPlaying();   // (hub, top shelf: a video playing shows there)
@@ -338,14 +355,14 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
         holdScale.ScaleX = 0;
         holdBar.BeginAnimation(OpacityProperty, null);
         holdBar.Opacity = 1;
-        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)));
+        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, Motion.TvMs(ms)));
     }
 
     public void EndHoldVisual()
     {
         holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         holdScale.ScaleX = 0;
-        holdBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
+        holdBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.TvMs(160)));
     }
 
     /// <summary>Textos, cores e os glifos de atalho (que mudam conforme o último dispositivo usado).</summary>
@@ -433,11 +450,11 @@ public sealed partial class MainMenuScreen : ScreenPage, IHoldBar
         {
             bool on = i == selected;
             labelBrushes[i].BeginAnimation(SolidColorBrush.ColorProperty,
-                new ColorAnimation(on ? style.Text : style.Dim, TimeSpan.FromMilliseconds(ms)));
+                new ColorAnimation(on ? style.Text : style.Dim, Motion.TvMs(ms)));
             shifts[i].BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(on ? (rightLayout ? -22 : 22) : 0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });   // o texto se afasta da borda onde está a barra
+                new DoubleAnimation(on ? (rightLayout ? -22 : 22) : 0, Motion.TvMs(ms)) { EasingFunction = ease });   // o texto se afasta da borda onde está a barra
             bars[i].BeginAnimation(WidthProperty,
-                new DoubleAnimation(on && style.Mark.UsesBar ? 5 : 0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });
+                new DoubleAnimation(on && style.Mark.UsesBar ? 5 : 0, Motion.TvMs(ms)) { EasingFunction = ease });
             style.Mark.Apply(rows[i], null, on, side: listSide, lead: 26, radius: style.Def.RowRadius * 2, barByCaller: true);
             shortcuts[i].Opacity = on ? 1 : 0.55;
         }

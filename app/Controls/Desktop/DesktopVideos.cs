@@ -502,7 +502,7 @@ public sealed class DesktopVideos : Grid
 
     private static void Appear(FrameworkElement e)
     {
-        e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     /// <summary>10 times a second while the tab is shown: the controls follow the video.</summary>
@@ -558,7 +558,7 @@ public sealed class DesktopVideos : Grid
         foreach (UIElement e in overlays)
         {
             e.IsHitTestVisible = show && e == controls;
-            e.BeginAnimation(OpacityProperty, new DoubleAnimation(show ? 1 : 0, TimeSpan.FromMilliseconds(show ? 160 : 450)));
+            e.BeginAnimation(OpacityProperty, new DoubleAnimation(show ? 1 : 0, Motion.DeskMs(show ? 160 : 450)));
         }
         // the pointer hides with them (over the picture only)
         watch.Cursor = show ? null : Cursors.None;
@@ -604,7 +604,7 @@ public sealed class DesktopVideos : Grid
         fullWindow.Closed += (_, _) => { if (fullWindow != null) ExitFullScreen(); };
         fullButton.SetKind("fullscreen_exit", Brushes.White);
         fullWindow.Show();
-        fullWindow.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+        fullWindow.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(220)));
         fullWindow.Activate();
     }
 
@@ -722,7 +722,8 @@ public sealed class DesktopVideos : Grid
                 string name = g.Key;
                 VideoItem cover = g.FirstOrDefault(i => i.Fanart != null) ?? g.First();
                 int n = g.Count();
-                grid.Children.Add(Tile(cover, name + "\n" + host.Loc.Format("desktop.videos_n", n), wide: true, () => { inside = ("artist", name); Fill(); Slide(1); }, fanartFirst: true, badge: n.ToString()));
+                grid.Children.Add(Tile(cover, name + "\n" + host.Loc.Format("desktop.videos_n", n), wide: true, () => { inside = ("artist", name); Fill(); Slide(1); },
+                    fanartFirst: true, badge: n.ToString(), picture0: ArtistService.PictureFile(name, true) ?? ArtistService.PictureFile(name)));
             }
             AddTiles(list.Where(i => ArtistOf(i) == null).OrderByDescending(i => i.Added), showArtist: true);
         }
@@ -801,7 +802,7 @@ public sealed class DesktopVideos : Grid
     }
 
     /// <summary>A video's poster (a film's upright, a music video's wide), its title under it; a click plays it.</summary>
-    private Border Tile(VideoItem item, string caption, bool wide, Action run, bool fanartFirst = false, string? badge = null)
+    private Border Tile(VideoItem item, string caption, bool wide, Action run, bool fanartFirst = false, string? badge = null, string? picture0 = null)
     {
         double zoom = Math.Clamp(host.Config.DesktopZoom, 0.6, 1.8);   // (Ctrl + / Ctrl −)
         double w = (wide ? 240 : 150) * zoom, h = (wide ? 135 : 225) * zoom;
@@ -816,7 +817,8 @@ public sealed class DesktopVideos : Grid
                 Background = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)),
                 Child = new TextBlock { Text = badge, FontSize = 11.5, Foreground = Brushes.White, FontFamily = look.Font },
             });
-        string? file = fanartFirst ? item.Fanart ?? item.Poster : item.Poster ?? item.Fanart;
+        // an artist's own photo (the one the other modes show) before a video's cover
+        string? file = picture0 ?? (fanartFirst ? item.Fanart ?? item.Poster : item.Poster ?? item.Fanart);
         if (!string.IsNullOrEmpty(file))
         {
             System.Threading.Tasks.Task.Run(() =>
@@ -835,19 +837,37 @@ public sealed class DesktopVideos : Grid
         }
         StackPanel cell = new() { Width = w };
         cell.Children.Add(poster);
-        cell.Children.Add(new TextBlock
+        TextBlock name = new()
         {
-            Text = caption, FontSize = 12.5, FontFamily = look.Font, Foreground = look.TextBrush, Margin = new Thickness(1, 6, 1, 0),
+            FontSize = 12.5, FontFamily = look.Font, Foreground = look.TextBrush, Margin = new Thickness(1, 6, 1, 0),
             TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 36, TextWrapping = TextWrapping.Wrap,
-        });
+        };
+        // the first line is the name: its romanization goes right after it, smaller and fainter, as the library's lists have
+        string head = caption.Split('\n')[0];
+        string rest = caption.Length > head.Length ? caption[head.Length..] : "";
+        string? roman = Romanizer.NeedsRomanization(head) && host.RomanizationOn(RomanPlace.Artists)
+            ? host.Romanizer.TryGet(head)
+            : null;
+        if (roman is { Length: > 0 } && !string.Equals(roman, head, StringComparison.OrdinalIgnoreCase))
+        {
+            name.Inlines.Add(new System.Windows.Documents.Run(head));
+            name.Inlines.Add(new System.Windows.Documents.Run("  ·  " + roman)
+            {
+                FontSize = 11, FontWeight = FontWeights.Light, Foreground = look.DimBrush,
+            });
+            if (rest.Length > 0) name.Inlines.Add(new System.Windows.Documents.Run(rest));
+            name.MaxHeight = 52;
+        }
+        else name.Text = caption;
+        cell.Children.Add(name);
         if (item.InProgress && badge == null)
             cell.Children.Add(new Border { Height = 3, Margin = new Thickness(1, 4, 1, 0), Background = look.AccentBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = w * 0.4 });
         Border tile = new() { Child = cell, Margin = new Thickness(6, 6, 10, 14), Cursor = Cursors.Hand, Background = Brushes.Transparent };   // (no hover tip: the caption under it already says it)
         // (the mouse over it: it lifts a little — no zoom)
         TranslateTransform lift = new(0, 0);
         poster.RenderTransform = lift;
-        tile.MouseEnter += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, TimeSpan.FromMilliseconds(140)));
-        tile.MouseLeave += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
+        tile.MouseEnter += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-4, Motion.DeskMs(140)));
+        tile.MouseLeave += (_, _) => lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, Motion.DeskMs(160)));
         tile.MouseLeftButtonUp += (_, e) => { e.Handled = true; run(); };
         return tile;
     }

@@ -39,6 +39,7 @@ Put the folder in `%AppData%\HtpcPlayer\Plugins\<id>`, or zip it and drag it ont
 | `actions` | the list below |
 | `service` | optional: a program of the plugin's own that the app runs while it's used (see *Service plugins* below) |
 | `settings` | optional: the plugin's own settings, shown in its menu and its window (see below) |
+| `stream` | optional: a streaming service's web player as a tab of the desktop mode (see *Streaming plugins* below) |
 
 ## Actions
 
@@ -117,6 +118,23 @@ it changes). It can ask Lyra things — `{"type":"ask","id":"q1","what":"playlis
 reports `{"type":"status","state":"online","port":4040,"addresses":[...]}` and `{"type":"activity","streams":1,"client":"..."}`.
 Its action type is `server` (opens its window).
 
+### Streaming plugins
+
+A plugin with a `stream` section adds a button beside the desktop mode's settings; it opens the service's own web page as a tab (in the app's WebView2, signed in as the user). YouTube Music and Spotify are plugins like this, each a `.lyraplugin` of its own (`plugins/ytmusic`, `plugins/spotify`).
+
+```json
+"stream": { "home": "https://music.youtube.com/", "script": "bridge.js", "icon": "play" }
+```
+
+`home` (https only) is the page the tab opens; `script` is a file of the plugin (never outside its folder); `icon` a `.png` of the plugin (white on a transparent background) or a name of the app's icons. The script runs only on pages of `home`'s site (and its sub-domains), before the page's own scripts, and defines `window.__lyra`:
+
+| | |
+|---|---|
+| `poll()` | called once a second: returns a JSON **text** `{"title","artist","album","cover","pos","dur","vol","muted","playing","href"}` — `pos` and `dur` in seconds, `vol` 0..1 (`-1` unknown), `cover` an image address. An empty title means nothing is loaded. |
+| `cmd(name, value)` | the app's controls: `toggle`, `play`, `pause`, `next`, `prev`, `seek` (seconds), `volume` (0..1) |
+
+What `poll()` says is turned into the app's own state: the bar, Now playing, the mini player, the Windows media controls, the control API, Discord and Last.fm follow it, and it is counted in the listening stats. A song of the library started meanwhile takes over and the page is paused.
+
 ### Settings
 
 ```json
@@ -136,7 +154,7 @@ Zip the plugin's folder and name it **`.lyraplugin`**: a double-click installs i
 
 ## Tips
 
-- Reload plugins without restarting: **Settings → Add-ons → Reload plugins**.
+- Plugins reload by themselves when you install, delete or switch one off; a plugin that is edited by hand loads on the next start (or install it again).
 - A broken `plugin.json` is skipped silently; check it with any JSON validator.
 - Updating: install the new zip over the old one.
 - Ideas: *search lyrics on a site*, *open the album on Discogs / Bandcamp*, *copy "Artist – Title"*, *send to an external tag editor* (`run`).

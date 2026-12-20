@@ -6,7 +6,7 @@
 #define MoviesName "Atlas"
 #define MoviesExe "Atlas.exe"
 #ifndef AppVersion
-  #define AppVersion "2.38.0"
+  #define AppVersion "2.70.0"
 #endif
 #define AppExe "Lyra.exe"
 #define PluginDll "mb_HtpcBridge.dll"

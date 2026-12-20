@@ -131,7 +131,7 @@ public sealed class LibraryScreen : ScreenPage
     }
 
     // ---- the header's buttons with the controller: ↑ from the top of the list reaches the period buttons, then the categories
-    private enum HeaderZone { None, Periods, Categories, Recordings }
+    private enum HeaderZone { None, Periods, Categories, Recordings, Versions }
     private HeaderZone headerZone;
     private int headerIndex;
     private readonly List<Action> periodActions = new(), categoryActions = new();
@@ -139,16 +139,19 @@ public sealed class LibraryScreen : ScreenPage
     private void FocusHeader(HeaderZone zone)
     {
         headerZone = zone;
+        if (zone == HeaderZone.Versions) versionRow = 0;
         headerIndex = zone switch
         {
             HeaderZone.Periods => Math.Max(0, VisiblePeriods().IndexOf(Host.Config.ComposerPeriod)),
             HeaderZone.Categories => Math.Max(0, Host.Library.Categories.ToList().IndexOf(Host.Library.Category)),
             HeaderZone.Recordings => recording,
+            HeaderZone.Versions => ValueIndex(),
             _ => 0,
         };
         grid.Opacity = zone == HeaderZone.None ? 1 : 0.7;   // the list steps back while a button is chosen
         UpdateCategoryBars();
         if (WorkPage) ShowRecordings();
+        if (VersionPage) ShowVersions();
         Host.RefreshHints();
     }
 
@@ -160,6 +163,7 @@ public sealed class LibraryScreen : ScreenPage
             HeaderZone.Periods => periodActions.Count,
             HeaderZone.Categories => categoryActions.Count,
             HeaderZone.Recordings => recordingSections.Count,
+            HeaderZone.Versions => VersionLevels() is { Count: > 0 } lv ? lv[Math.Min(versionRow, lv.Count - 1)].Values.Count : 0,
             _ => 0,
         };
         switch (action)
@@ -169,6 +173,7 @@ public sealed class LibraryScreen : ScreenPage
                 if (count == 0) return true;
                 headerIndex = Math.Clamp(headerIndex + (action == InputAction.Right ? 1 : -1), 0, count - 1);
                 if (headerZone == HeaderZone.Recordings) ShowRecordings();
+                else if (headerZone == HeaderZone.Versions) ShowVersions();
                 else UpdateCategoryBars();
                 SoundService.Instance?.Play(UiSound.Move);
                 return true;
@@ -176,11 +181,21 @@ public sealed class LibraryScreen : ScreenPage
                 if (headerZone == HeaderZone.Periods && headerIndex < periodActions.Count) periodActions[headerIndex]();
                 else if (headerZone == HeaderZone.Categories && headerIndex < categoryActions.Count) categoryActions[headerIndex]();
                 else if (headerZone == HeaderZone.Recordings && headerIndex != recording) ChooseRecording(headerIndex);
+                else if (headerZone == HeaderZone.Versions) ChooseVersionAt(headerIndex);
                 return true;
             case InputAction.Up:
-                if (headerZone == HeaderZone.Periods && CategoriesShown) FocusHeader(HeaderZone.Categories);
+                if (headerZone == HeaderZone.Versions && versionRow > 0) { versionRow--; headerIndex = ValueIndex(); ShowVersions(); SoundService.Instance?.Play(UiSound.Move); }
+                else if (headerZone == HeaderZone.Periods && CategoriesShown) FocusHeader(HeaderZone.Categories);
                 return true;
             case InputAction.Down:
+                if (headerZone == HeaderZone.Versions && VersionLevels() is { } below && versionRow < below.Count - 1)
+                {
+                    versionRow++;
+                    headerIndex = ValueIndex();
+                    ShowVersions();
+                    SoundService.Instance?.Play(UiSound.Move);
+                    return true;
+                }
                 FocusHeader(headerZone == HeaderZone.Categories && periodBar.Visibility == Visibility.Visible ? HeaderZone.Periods : HeaderZone.None);
                 return true;
             case InputAction.Back:
@@ -257,6 +272,10 @@ public sealed class LibraryScreen : ScreenPage
     // ---- the search for the mouse (top right): a bar with what is searched, or only the magnifier
     private readonly Border searchButton = new() { Cursor = System.Windows.Input.Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0) };
     private readonly Grid topLine = new();
+
+    // the two buttons beside the search: finding music (Soulseek…) and the new music waiting to be looked over
+    private readonly Border findMusicButton = new() { Cursor = System.Windows.Input.Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+    private readonly Border queueButton = new() { Cursor = System.Windows.Input.Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
     private readonly StackPanel tabLine = new() { Orientation = Orientation.Horizontal };
     private readonly ContentControl tabLeft = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 6), Focusable = false };
     private readonly ContentControl tabRight = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6), Focusable = false };
@@ -310,6 +329,26 @@ public sealed class LibraryScreen : ScreenPage
         searchButton.Padding = mode == "bar" ? new Thickness(size * 0.9, size * 0.5, size * 0.9, size * 0.55) : new Thickness(size * 0.6);
         searchButton.Background = Host.Config.LibrarySearchBackground ? CellHelper.Brush(Color.FromArgb(0x1E, 255, 255, 255)) : Brushes.Transparent;
         searchButton.CornerRadius = new CornerRadius(style.Def.RowRadius);
+
+        // the two buttons beside it: finding music, and the library queue (only when there is something to open)
+        void SideButton(Border button, string labelKey, bool show, int count)
+        {
+            button.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            StackPanel line = new() { Orientation = Orientation.Horizontal };
+            line.Children.Add(new TextBlock
+            {
+                Text = L(labelKey) + (count > 0 ? "  " + count : ""), FontSize = size * 0.8, FontFamily = style.Font,
+                Foreground = style.SecondaryBrush, VerticalAlignment = VerticalAlignment.Center,
+            });
+            button.Child = line;
+            button.Padding = new Thickness(size * 0.8, size * 0.45, size * 0.8, size * 0.5);
+            button.Background = CellHelper.Brush(Color.FromArgb(0x1E, 255, 255, 255));
+            button.CornerRadius = searchButton.CornerRadius;
+        }
+        SideButton(findMusicButton, "menu.find_music", PluginService.All.Any(p => p.Enabled && p.IsSource), 0);
+        int waiting = Host.ReviewItems().Count();
+        SideButton(queueButton, "menu.review", waiting > 0, waiting);
     }
 
     private readonly HashSet<string> askedComposers = new(StringComparer.OrdinalIgnoreCase);
@@ -400,6 +439,114 @@ public sealed class LibraryScreen : ScreenPage
     private readonly TextBlock workMeta = new() { FontSize = 16, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock workFacts = new() { FontSize = 15, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock workAbout = new() { FontSize = 14, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxHeight = 64, MaxWidth = 1100, HorizontalAlignment = HorizontalAlignment.Left };
+    // ---- the versions of an album (bundled by release version, media type or file format)
+    private readonly StackPanel versionStrip = new() { Orientation = Orientation.Vertical };   // (a row for each level: edition, medium, format)
+    private readonly ScrollViewer versionScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
+
+    private bool VersionPage => view.Kind == Kind.AlbumTracks && view.Album is { IsWork: false, Versions.Count: > 1 };
+
+    private int VersionIndex() => view.Album?.Versions?.IndexOf(view.Album) ?? -1;
+
+    private int versionRow;
+
+    /// <summary>One row of version buttons: the values to choose from, the one shown, and the version each leads to.</summary>
+    private sealed record VersionLevelInfo(List<string> Values, Func<string, string> Label, string Current, Func<string, AlbumInfo> Pick);
+
+    /// <summary>The rows, as on the desktop: the editions; under them the media of the chosen edition; under those the file
+    /// formats of the chosen medium. A row with only one choice is left out.</summary>
+    private List<VersionLevelInfo> VersionLevels()
+    {
+        List<VersionLevelInfo> levels = new();
+        if (view.Album is not { Versions: { Count: > 1 } versions } album) return levels;
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        List<string> editions = versions.Select(v => v.VersionEdition).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        List<AlbumInfo> ofEdition = versions.Where(v => Same(v.VersionEdition, album.VersionEdition)).ToList();
+        List<string> medias = ofEdition.Select(v => v.VersionMedia).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        List<AlbumInfo> ofMedia = ofEdition.Where(v => Same(v.VersionMedia, album.VersionMedia)).ToList();
+        List<string> formats = ofMedia.Select(v => v.VersionFormat).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        AlbumInfo Closest(IEnumerable<AlbumInfo> among) =>
+            among.OrderByDescending(v => Same(v.VersionMedia, album.VersionMedia) ? 2 : 0)
+                 .ThenByDescending(v => Same(v.VersionFormat, album.VersionFormat) ? 1 : 0).First();
+        if (editions.Count > 1)
+            levels.Add(new(editions, e => e.Length > 0 ? e : L("version.standard"), album.VersionEdition, e => Closest(versions.Where(v => Same(v.VersionEdition, e)))));
+        if (medias.Count > 1)
+            levels.Add(new(medias, m => m.Length > 0 ? m : "—", album.VersionMedia, m => Closest(ofEdition.Where(v => Same(v.VersionMedia, m)))));
+        if (formats.Count > 1)
+            levels.Add(new(formats, f => f.Length > 0 ? f : "—", album.VersionFormat, f => ofMedia.First(v => Same(v.VersionFormat, f))));
+        // (several versions told apart in a way the rows don't show: the plain list)
+        if (levels.Count == 0)
+            levels.Add(new(versions.Select((v, n) => n.ToString()).ToList(), n => versions[int.Parse(n)].VersionLabel is { Length: > 0 } l ? l : L("version.standard"),
+                VersionIndex().ToString(), n => versions[int.Parse(n)]));
+        return levels;
+    }
+
+    /// <summary>Where the version shown is in the row being chosen from.</summary>
+    private int ValueIndex()
+    {
+        List<VersionLevelInfo> levels = VersionLevels();
+        if (levels.Count == 0) return 0;
+        VersionLevelInfo level = levels[Math.Clamp(versionRow, 0, levels.Count - 1)];
+        return Math.Max(0, level.Values.FindIndex(v => string.Equals(v, level.Current, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void ShowVersions()
+    {
+        versionStrip.Children.Clear();
+        List<VersionLevelInfo> levels = VersionLevels();
+        if (levels.Count == 0) return;
+        versionRow = Math.Clamp(versionRow, 0, levels.Count - 1);
+        ScreenTheme style = Host.Style;
+        Color color = InfoColor;
+        for (int r = 0; r < levels.Count; r++)
+        {
+            int row = r;
+            VersionLevelInfo level = levels[r];
+            StackPanel line = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            for (int i = 0; i < level.Values.Count; i++)
+            {
+                int index = i;
+                string value = level.Values[i];
+                bool chosen = string.Equals(value, level.Current, StringComparison.OrdinalIgnoreCase);
+                bool focused = headerZone == HeaderZone.Versions && versionRow == r && headerIndex == i;
+                Border chip = new()
+                {
+                    Child = new TextBlock { Text = level.Label(value), FontSize = 15, FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal, FontFamily = style.Font, Foreground = style.TextBrush },
+                    Padding = new Thickness(14, 6, 14, 7), Margin = new Thickness(0, 0, 10, 0), CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2),
+                    BorderBrush = focused ? style.FrameBrush : chosen ? CellHelper.Brush(Color.FromArgb(0x90, color.R, color.G, color.B)) : Brushes.Transparent,
+                    Background = chosen ? CellHelper.Brush(Color.FromArgb(0x33, color.R, color.G, color.B)) : CellHelper.Brush(Color.FromArgb(0x14, 255, 255, 255)),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                };
+                chip.MouseLeftButtonUp += (_, e) => { e.Handled = true; versionRow = row; ChooseVersionAt(index); };
+                line.Children.Add(chip);
+                if (focused) chip.Loaded += (_, _) => chip.BringIntoView();
+            }
+            versionStrip.Children.Add(line);
+        }
+    }
+
+    /// <summary>The button at this place in the chosen row pressed.</summary>
+    private void ChooseVersionAt(int index)
+    {
+        List<VersionLevelInfo> levels = VersionLevels();
+        if (levels.Count == 0 || view.Album?.Versions is not { Count: > 1 } versions) return;
+        VersionLevelInfo level = levels[Math.Clamp(versionRow, 0, levels.Count - 1)];
+        if (index < 0 || index >= level.Values.Count) return;
+        AlbumInfo target = level.Pick(level.Values[index]);
+        if (ReferenceEquals(target, view.Album)) return;
+        ChooseVersion(versions.IndexOf(target));
+    }
+
+    /// <summary>Shows another version of the album (its songs below).</summary>
+    private void ChooseVersion(int index)
+    {
+        if (view.Album?.Versions is not { Count: > 1 } versions) return;
+        index = ((index % versions.Count) + versions.Count) % versions.Count;
+        view = view with { Album = versions[index] };
+        if (headerZone == HeaderZone.Versions) headerIndex = ValueIndex();
+        ShowView(0, animate: false);
+        SoundService.Instance?.Play(UiSound.Tab);
+    }
+
     private readonly StackPanel recordingStrip = new() { Orientation = Orientation.Horizontal };
     private readonly ScrollViewer recordingScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Margin = new Thickness(0, 14, 0, 0) };
     private List<int> recordingSections = new();
@@ -475,7 +622,12 @@ public sealed class LibraryScreen : ScreenPage
         StackPanel topRight = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         countText.VerticalAlignment = VerticalAlignment.Center;
         topRight.Children.Add(countText);
+        // Find music and the library queue, as buttons you can reach with the controller or the keyboard
+        topRight.Children.Add(findMusicButton);
+        topRight.Children.Add(queueButton);
         topRight.Children.Add(searchButton);
+        findMusicButton.MouseLeftButtonUp += (_, e) => { e.Handled = true; Host.OpenFindMusic(); };
+        queueButton.MouseLeftButtonUp += (_, e) => { e.Handled = true; Host.OpenReviewScreen(); };
         topLine.Children.Add(topRight);
         searchButton.MouseLeftButtonUp += (_, e) =>
         {
@@ -509,6 +661,10 @@ public sealed class LibraryScreen : ScreenPage
         workPanel.Children.Add(recordingScroll);
         Grid.SetRow(workPanel, 1);
         root.Children.Add(workPanel);
+        // an album with other versions bundled with it: a button each, above its songs
+        versionScroll.Content = versionStrip;
+        Grid.SetRow(versionScroll, 1);
+        root.Children.Add(versionScroll);
 
         // Área de conteúdo: painel lateral (opcional) + lista
         content.ColumnDefinitions.Add(detailColumn);
@@ -1269,6 +1425,87 @@ public sealed class LibraryScreen : ScreenPage
     private static List<PopupItem> OrderRatings(List<PopupItem> items) =>
         items.OrderBy(i => i.Kind switch { "rating" => 0, "ban" => 2, _ => 1 }).ToList();
 
+    /// <summary>
+    /// A genre's own menu: play it, rename it, put it under another genre, the genre manager — not the usual album and
+    /// track rows, which mean nothing for a genre.
+    /// </summary>
+    private void GenreOptions(ArtistEntry genre)
+    {
+        List<string> urls = genre.Albums.SelectMany(a => a.Tracks).Select(t => t.Url).Distinct().ToList();
+        List<PopupItem> items = new()
+        {
+            new PopupItem { Label = L("library.opt_play_album"), Activate = () => Host.PlayTracks(urls.Take(2000).ToList(), 0) },
+            new PopupItem { Label = L("library.opt_shuffle_album"), Activate = () => Host.QueueWith(QueueMode.Shuffle, urls) },
+            new PopupItem { Label = L("library.opt_queue_album"), Activate = () => Host.AddToQueue(urls) },
+            new PopupItem { Label = L("library.opt_next_album"), Activate = () => Host.QueueWith(QueueMode.Next, urls) },
+            new PopupItem
+            {
+                Label = L("genres.rename"),
+                Activate = () => Host.ShowTextEntry(Host.Loc.Format("genres.rename_prompt", genre.Name), genre.Name, value =>
+                {
+                    if (value.Trim().Length == 0 || value.Trim() == genre.Name) return;
+                    Host.RenameGenre(genre.Name, value.Trim());
+                }),
+            },
+        };
+        Host.ShowPopup(genre.Name, items);
+    }
+
+    /// <summary>"Join with another": the albums found by typing part of a name, then how this one differs (its edition or medium).</summary>
+    private void JoinWithAnother(AlbumInfo album)
+    {
+        Host.ShowTextEntry(L("version.join_pick"), "", typed =>
+        {
+            string[] words = SearchText.Normalize(typed).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            List<AlbumInfo> found = Host.Library.Albums
+                .Where(a => !a.IsWork && !ReferenceEquals(a, album) && a.Versions?.Contains(album) != true)
+                .Where(a => { string hay = SearchText.Normalize(a.Title + " " + a.Artist); return words.All(hay.Contains); })
+                .OrderBy(a => a.Title, StringComparer.CurrentCultureIgnoreCase).Take(14).ToList();
+            if (found.Count == 0) { Host.ShowToast(L("review.filter_none")); return; }
+            List<PopupItem> items = new();
+            foreach (AlbumInfo target in found)
+            {
+                AlbumInfo t = target;
+                items.Add(new PopupItem
+                {
+                    Label = t.Title + "  —  " + t.Artist + (t.Year.Length >= 4 ? "  (" + t.Year[..4] + ")" : ""),
+                    Activate = () => JoinAs(album, t),
+                });
+            }
+            Host.ShowPopup(L("version.join_pick"), items);
+        });
+    }
+
+    private void JoinAs(AlbumInfo album, AlbumInfo target)
+    {
+        void Join(string key, string value)
+        {
+            if (value.Trim().Length == 0) return;
+            string artist = target.Tracks.Select(t => t.AlbumArtist).FirstOrDefault(a => a.Length > 0) ?? target.Artist;
+            List<string> urls = album.Tracks.Select(t => t.Url).ToList();
+            Dictionary<string, string> tags = new() { ["album"] = target.Title, ["album_artist"] = artist, [key] = value.Trim() };
+            Host.Send(new { cmd = "set_tags", urls, tags });
+            Host.Library.ApplyTagChanges(urls, tags);
+            AppConfig c = Host.Config;
+            if (key == "release_version") c.BundleByVersion = true; else c.BundleByMedia = true;
+            Host.SaveConfig();
+            Host.Library.SetBundles(c.BundleByVersion, c.BundleByMedia, c.BundleByFormat);
+            Host.ShowToast(Host.Loc.Format("version.joined", album.Title, target.Title));
+        }
+        List<PopupItem> how = new();
+        List<string> presets = Host.Library.Tracks.Select(t => t.ReleaseVersion.Trim()).Where(v => v.Length > 0)
+            .Concat(new[] { L("version.standard"), "Deluxe", "Japanese", "Remaster", "Limited" })
+            .Distinct(StringComparer.CurrentCultureIgnoreCase).Take(12).ToList();
+        foreach (string preset in presets)
+        {
+            string chosen = preset;
+            how.Add(new PopupItem { Label = L("version.as_version") + ": " + chosen, Activate = () => Join("release_version", chosen) });
+        }
+        how.Add(new PopupItem { Label = L("version.as_version") + "…", Activate = () => Host.ShowTextEntry(L("version.as_version"), "", v => Join("release_version", v)) });
+        how.Add(new PopupItem { Label = L("version.as_media") + "…", Activate = () => Host.ShowTextEntry(L("version.as_media"), "", v => Join("media_type", v)) });
+        Host.ShowPopup(L("version.join_as"), how);
+    }
+
     private void OpenTrackOptions() => OpenTrackOptions(null);
 
     /// <summary>The options of what is chosen; <paramref name="openGroup"/> (album, artist, tagging) opens that category's menu at once (coming back from one of its menus).</summary>
@@ -1280,6 +1517,14 @@ public sealed class LibraryScreen : ScreenPage
             return;
         }
         if (grid.Count == 0) return;
+        // a genre: a menu of its own, with the genre's own things and nothing else
+        ArtistEntry? underCursor = view.Kind == Kind.ArtistAlbums ? view.Artist
+            : grid.CursorIndex >= 0 && grid.CursorIndex < shownArtists.Count ? shownArtists[grid.CursorIndex] : null;
+        if (underCursor is { Kind: "genre" or "genre_all" } pickedGenre)
+        {
+            GenreOptions(pickedGenre);
+            return;
+        }
         if (view.Kind == Kind.AlbumTracks && view.Album != null && grid.CursorIndex >= 0 && grid.CursorIndex < albumItems.Count
             && albumItems[grid.CursorIndex] is Controls.Desktop.AlbumVideo albumVideo)
         {
@@ -1328,6 +1573,19 @@ public sealed class LibraryScreen : ScreenPage
             queue.Add(new PopupItem { Label = L("library.opt_queue_this"), Activate = () => Host.AddToQueue(new[] { track.Url }) });
             queue.Add(new PopupItem { Label = L("library.opt_play_next"), Activate = () => Host.QueueWith(QueueMode.Next, new[] { track.Url }) });
             tagging.Add(new PopupItem { Label = L("tags.edit_track"), Activate = () => Host.EditTags(new[] { track }, false, track.DisplayTitle) });
+            if (SongVersions.Others(track, Host.Library.Tracks) is { Count: > 0 } sameSong)
+            {
+                tagging.Add(new PopupItem
+                {
+                    Label = L("version.others"),
+                    IsGroup = true,
+                    Activate = () => Host.ShowPopup(L("version.others"), sameSong.Take(20).Select(o => new PopupItem
+                    {
+                        Label = o.Title + "  —  " + o.Artist + (SongVersions.KindLabel(o, L) is { Length: > 0 } k ? "  ·  " + k : ""),
+                        Activate = () => Host.PlayTracks(new List<string> { o.Url }, 0),
+                    }).ToList()),
+                });
+            }
 
             // só na página do álbum: favorito e nota do álbum também
             if (view.Kind == Kind.AlbumTracks && view.Album != null) album = view.Album;
@@ -1381,7 +1639,18 @@ public sealed class LibraryScreen : ScreenPage
             favorites.Add(AlbumRatingItem(album, Named("library.", noun, "album", "_rating")));
             AlbumInfo pickedAlbum = album;
             tagging.Add(new PopupItem { Label = Named("tags.edit_", noun, "album"), Activate = () => Host.EditTags(pickedAlbum.Tracks, true, CellHelper.AlbumName(pickedAlbum, Host.Loc)) });
+            if (!pickedAlbum.IsWork) tagging.Add(new PopupItem { Label = L("version.join"), Activate = () => JoinWithAnother(pickedAlbum) });
             if (Host.HasBooklet(pickedAlbum)) albumOpts.Add(new PopupItem { Label = L("booklet.open"), Activate = () => Host.OpenBooklet(pickedAlbum) });
+            // its booklet looked for online (the scans go beside the album)
+            albumOpts.Add(new PopupItem
+            {
+                Label = L("booklet.find"),
+                Activate = () =>
+                {
+                    Host.Send(new { cmd = "booklets_find", urls = pickedAlbum.Tracks.Select(t => t.Url).ToList() });
+                    Host.ShowToast(L("booklet.looking"));
+                },
+            });
             if (pickedAlbum.IsWork) albumOpts.Add(new PopupItem { Label = L("work.edit_details"), IsGroup = true, Activate = () => WorkDetailsMenu(pickedAlbum) });
             if (Host.Library.Category == "soundtracks")
             {
@@ -1416,7 +1685,21 @@ public sealed class LibraryScreen : ScreenPage
             if (entry != null)
             {
                 List<LibTrack> all = entry.Albums.SelectMany(a => a.Tracks).Distinct().ToList();
-                tagging.Add(new PopupItem { Label = Named("tags.edit_", noun, "artist"), Activate = () => Host.EditTags(all, true, pickedArtist) });
+                // the name itself, in every tag of its songs (artist, album artist, composer — each where it is this name)
+                artistOpts.Add(new PopupItem
+                {
+                    Label = L("artist.rename"), IsGroup = true,
+                    Activate = () => Host.ShowTextEntry(Host.Loc.Format("artist.rename_prompt", pickedArtist), pickedArtist, value =>
+                    {
+                        if (Host.RenameArtistEverywhere(pickedArtist, value) == 0) return;
+                        Host.Library.NotifyChanged();
+                        Restyle();   // (the library is read again: the page drawn from the new names)
+                    }),
+                });
+                // its name in Latin letters, typed (empty: found by itself again)
+                artistOpts.Add(new PopupItem { Label = L("roman.edit"), IsGroup = true, Activate = () => Host.EditRomanization(new[] { pickedArtist }) });
+                // its songs' tags cleaned up; the editor is reached from an album or a song
+                tagging.Add(new PopupItem { Label = L("tools.clean"), Activate = () => Host.CleanTags(all.Select(t => t.Url).ToList()) });
                 if (noun == "composer" && IsClassical)
                     artistOpts.Insert(0, new PopupItem { Label = L("library.composer_years"), IsGroup = true, Activate = () => ComposerYearsEntry(entry) });
                 if (Host.Library.Category == "soundtracks" && Def.ArtistSource == "main")
@@ -1458,8 +1741,9 @@ public sealed class LibraryScreen : ScreenPage
                               : SelectedUrls();
         if (toolUrls.Count > 0) tagging.AddRange(Host.TagToolItems(toolUrls, title, BackToTagging));
 
-        // Páginas do artista, do álbum e da playlist: o conjunto todo
-        if (view.Kind is Kind.ArtistAlbums or Kind.AlbumTracks or Kind.PlaylistTracks)
+        // (a playlist's page keeps its own "all of it" rows; an album's and an artist's have Play Album, Shuffled Play
+        // and Add to Queue already, so Play All, Play All Shuffled and Add all to the queue are gone from there)
+        if (view.Kind is Kind.PlaylistTracks)
         {
             List<string> all = ContextTracks().Select(t => t.Url).ToList();
             if (all.Count > 0)
@@ -2089,6 +2373,8 @@ public sealed class LibraryScreen : ScreenPage
         int version = ++detailVersion;
         bool work = WorkPage, header = HeaderPage;
         workPanel.Visibility = work || header ? Visibility.Visible : Visibility.Collapsed;
+        versionScroll.Visibility = VersionPage ? Visibility.Visible : Visibility.Collapsed;
+        if (VersionPage) ShowVersions();
         if (work) ShowWorkPanel();
         else if (header) ShowHeaderPanel();
         bool show = view.Kind is Kind.ArtistAlbums or Kind.AlbumTracks && !work && !header;
@@ -2609,6 +2895,7 @@ public sealed class LibraryScreen : ScreenPage
                 {
                     // the Genres tab: the top genres; a genre with sub-genres opens on them, "All of it" first
                     library.ChosenGenreParents = Host.Config.GenreParents;
+                    library.GenreRollUp = Host.Config.GenreRollUp;
                     if (view.Artist is ArtistEntry parent && parent.Kind == "genre")
                     {
                         ArtistEntry all = new() { Name = Host.Loc.Format("library.genre_all", parent.Name), Kind = "genre_all", TrackCount = parent.TrackCount };
@@ -2633,7 +2920,7 @@ public sealed class LibraryScreen : ScreenPage
                 ConfigureAlbums(shownAlbums, cursor);
                 break;
             case Kind.ArtistAlbums:
-                shownAlbums = view.Artist!.Albums;
+                shownAlbums = GroupedByType(view.Artist!.Albums);
                 ConfigureAlbums(shownAlbums, cursor);
                 break;
             case Kind.Tracks:
@@ -2684,8 +2971,8 @@ public sealed class LibraryScreen : ScreenPage
 
     private void SlideIn()
     {
-        grid.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
-        gridShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(300))
+        grid.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(260)));
+        gridShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(36, 0, Motion.TvMs(300))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         });
@@ -2838,6 +3125,22 @@ public sealed class LibraryScreen : ScreenPage
     private static readonly string[] FormGroups = WorkStructure.FormOrder;
 
     /// <summary>Works with a heading before each group: their form on a composer's page; the composer, or the form, in the Works tab.</summary>
+    /// <summary>
+    /// An artist's albums by release type (Albums, EPs, Singles, Live…) when that is on (Settings › Library › Group by
+    /// release type): the groups in their usual order, each keeping the sort inside it.
+    /// </summary>
+    private IReadOnlyList<AlbumInfo> GroupedByType(IReadOnlyList<AlbumInfo> albums)
+    {
+        if (!Host.Config.GroupByReleaseType || albums.Count < 2) return albums;
+        return albums.OrderBy(a => TrackTags.ReleaseTypeRank(TypeGroupOf(a)))
+                     .ThenBy(TypeGroupOf, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    private string TypeGroupOf(AlbumInfo album) => album.ReleaseType.Length > 0 ? album.ReleaseType : L("desktop.type_other");
+
+    /// <summary>The groups folded away (a composer's forms): Enter on a heading folds and unfolds it.</summary>
+    private readonly HashSet<string> folded = new(StringComparer.CurrentCultureIgnoreCase);
+
     private List<object> WorkRows(IReadOnlyList<AlbumInfo> albums)
     {
         List<object> rows = new();
@@ -2849,15 +3152,18 @@ public sealed class LibraryScreen : ScreenPage
             if (first == "artist") group = a => a.Artist;
             else if (first == "form") group = a => L("form.group_" + (a.IsWork && FormGroups.Contains(a.Group) ? a.Group : "other"));
         }
+        // an artist's albums by release type, each group under its heading (Settings › Library)
+        if (view.Kind == Kind.ArtistAlbums && Host.Config.GroupByReleaseType && !Searching) group = TypeGroupOf;
         string? last = null;
+        bool canFold = group != null && ComposerPage;   // a composer's works: each form (Symphonies, Sonatas…) folds away
         foreach (AlbumInfo album in albums)
         {
             if (group != null && group(album) is string g && g != last)
             {
-                rows.Add(new SectionHeader(g));
+                rows.Add(new SectionHeader(g, canFold ? folded.Contains(g) : null));
                 last = g;
             }
-            rows.Add(album);
+            if (last == null || !canFold || !folded.Contains(last)) rows.Add(album);
         }
         return rows;
     }
@@ -3186,7 +3492,8 @@ public sealed class LibraryScreen : ScreenPage
 
     private bool IsHeader(int index) =>
         (view.Kind == Kind.AlbumTracks && index >= 0 && index < albumItems.Count && albumItems[index] is DiscHeader)
-        || (pageRows != null && index >= 0 && index < pageRows.Count && pageRows[index] is SectionHeader);
+        || (pageRows != null && index >= 0 && index < pageRows.Count && pageRows[index] is SectionHeader { Folded: null });
+
 
     private static string Roman(int n)
     {
@@ -3218,6 +3525,7 @@ public sealed class LibraryScreen : ScreenPage
     private void ReachTop()
     {
         if (WorkPage && recordingSections.Count > 1) FocusHeader(HeaderZone.Recordings);
+        else if (VersionPage) FocusHeader(HeaderZone.Versions);
         else if (trail.Count == 0 && periodBar.Visibility == Visibility.Visible) FocusHeader(HeaderZone.Periods);
         else if (trail.Count == 0 && CategoriesShown) FocusHeader(HeaderZone.Categories);
     }
@@ -3535,6 +3843,13 @@ public sealed class LibraryScreen : ScreenPage
     {
         bool isPlaylistView = view.Kind is Kind.Playlists or Kind.PlaylistTracks;
         if ((!isPlaylistView && !Host.Library.Loaded) || grid.Count == 0) return;
+        // a heading that folds: it folds its works away, or brings them back
+        if (pageRows != null && index >= 0 && index < pageRows.Count && pageRows[index] is SectionHeader { Folded: not null } head)
+        {
+            if (!folded.Remove(head.Text)) folded.Add(head.Text);
+            ShowView(index, animate: false);
+            return;
+        }
 
         switch (view.Kind)
         {
@@ -3766,6 +4081,8 @@ public sealed class LibraryScreen : ScreenPage
         bool otherRecordings = WorkPage && recordingSections.Count > 1;
         switch (action)
         {
+            case InputAction.PrevTrack when VersionPage: ChooseVersion(VersionIndex() - 1); return true;
+            case InputAction.NextTrack when VersionPage: ChooseVersion(VersionIndex() + 1); return true;
             case InputAction.Up: MoveVertical(-1); return true;
             case InputAction.Down: MoveVertical(1); return true;
             case InputAction.Left when otherRecordings:
@@ -3802,6 +4119,12 @@ public sealed class LibraryScreen : ScreenPage
                 return true;
             case InputAction.SeekForward:
                 if (AlbumPageBooklet) { Host.OpenBooklet(view.Album!); return true; }   // the album's page: its booklet
+                // an artist's page: their pictures (the gallery), right from here
+                if (view.Kind == Kind.ArtistAlbums && view.Artist is { Kind: not ("genre" or "genre_all" or "franchise") } who)
+                {
+                    Host.ChooseArtistPicture(who.Name);
+                    return true;
+                }
                 if (CategoriesShown && Host.Config.LibraryTriggers != "letters") SwitchCategory(1);
                 else JumpLetter(1);
                 return true;
@@ -3875,13 +4198,16 @@ public sealed class LibraryScreen : ScreenPage
                 if (trail.Count == 0) hints.Add((InputAction.Search, "hint.search"));
             }
             if (headerZone != HeaderZone.None) hints[0] = (InputAction.Accept, headerZone == HeaderZone.Recordings ? "hint.choose_recording" : "hint.choose");
-            if (WorkPage && recordingSections.Count > 1) hints.Add((InputAction.NextTrack, "hint.other_recording"));
+            if (VersionPage) hints.Add((InputAction.NextTrack, "hint.other_version"));
+            else if (WorkPage && recordingSections.Count > 1) hints.Add((InputAction.NextTrack, "hint.other_recording"));
             else if (trail.Count == 0)
             {
                 hints.Add((InputAction.PrevTrack, "hint.prev_tab"));
                 hints.Add((InputAction.NextTrack, "hint.next_tab"));
             }
             if (AlbumPageBooklet) hints.Add((InputAction.SeekForward, "booklet.open"));
+            else if (view.Kind == Kind.ArtistAlbums && view.Artist is { Kind: not ("genre" or "genre_all" or "franchise") })
+                hints.Add((InputAction.SeekForward, "library.choose_picture_artist"));
             else if (CategoriesShown && Host.Config.LibraryTriggers != "letters") hints.Add((InputAction.SeekForward, "hint.category"));
             else if (KeyAt(grid.CursorIndex) != null) hints.Add((InputAction.SeekForward, "hint.letter_jump"));
             hints.Add((InputAction.ToggleLyrics, "hint.now_playing"));

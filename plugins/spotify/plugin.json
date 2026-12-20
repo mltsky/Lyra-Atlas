@@ -1,0 +1,15 @@
+{
+  "id": "spotify",
+  "name": "Spotify",
+  "version": "1.0.0",
+  "author": "Lyra",
+  "description": "Spotify's own web player as a tab of the desktop mode, signed in as you (Premium is needed to play): browse, search and play. What plays shows in the whole app (the bar, Now playing, the mini player, the control API) and goes to Last.fm and Discord.",
+  "homepage": "https://github.com/mltsky/Lyra-Atlas",
+  "minAppVersion": "2.61.0",
+  "permissions": ["network"],
+  "stream": {
+    "home": "https://open.spotify.com/",
+    "script": "bridge.js",
+    "icon": "icon.png"
+  }
+}

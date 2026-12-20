@@ -35,8 +35,13 @@ public sealed class WorksList : ScrollViewer
 
     public void Restyle(DesktopLook newLook) => look = newLook;
 
+    /// <summary>The composers folded shut (a click on a heading folds and unfolds it; it stays as left).</summary>
+    private readonly HashSet<string> shut = new(StringComparer.CurrentCultureIgnoreCase);
+    private IReadOnlyList<AlbumInfo> shown = Array.Empty<AlbumInfo>();
+
     public void SetWorks(IReadOnlyList<AlbumInfo> works)
     {
+        shown = works;
         list.Children.Clear();
         openDetail = null;
         // by composer (A–Z), each composer's works by title
@@ -44,14 +49,40 @@ public sealed class WorksList : ScrollViewer
                      .GroupBy(w => string.IsNullOrWhiteSpace(w.Artist) ? host.Loc["desktop.unknown_composer"] : w.Artist, StringComparer.CurrentCultureIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
         {
+            string who = composer.Key;
+            bool folded = shut.Contains(who);
             TextBlock heading = new()
             {
                 FontSize = 15.5, FontWeight = FontWeights.SemiBold, FontFamily = look.TitleFont, Foreground = look.TextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            NameText.Set(heading, who, RomanPlace.Artists, host, 0.7);
+            // a click on the composer folds their works away (the arrow and how many they have)
+            StackPanel line = new() { Orientation = Orientation.Horizontal };
+            line.Children.Add(new TextBlock
+            {
+                Text = folded ? "▸" : "▾", FontSize = 12, Foreground = look.SecondaryBrush, FontFamily = look.Font,
+                Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Width = 12,
+            });
+            line.Children.Add(heading);
+            line.Children.Add(new TextBlock
+            {
+                Text = "  " + host.Loc.Format("library.count_works", composer.Count()), FontSize = 12, FontFamily = look.Font,
+                Foreground = look.DimBrush, VerticalAlignment = VerticalAlignment.Center,
+            });
+            Border head = new()
+            {
+                Child = line, Background = Brushes.Transparent, Cursor = Cursors.Hand,
                 Margin = new Thickness(0, list.Children.Count == 0 ? 4 : 18, 0, 4),
             };
-            NameText.Set(heading, composer.Key, RomanPlace.Artists, host, 0.7);
-            list.Children.Add(heading);
+            head.MouseLeftButtonUp += (_, _) =>
+            {
+                if (!shut.Remove(who)) shut.Add(who);
+                SetWorks(shown);
+            };
+            list.Children.Add(head);
             list.Children.Add(new Border { Height = 1, Background = look.DividerBrush, Margin = new Thickness(0, 0, 0, 4) });
+            if (folded) continue;
             foreach (AlbumInfo work in composer.OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase))
                 list.Children.Add(Row(work));
         }

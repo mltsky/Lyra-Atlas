@@ -24,6 +24,7 @@ public sealed class DesktopGenreCleanup : Grid
     private DeskGlass? glass;
     private readonly Grid content = new() { Margin = new Thickness(26, 20, 24, 20) };
     private readonly StackPanel top = new();
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     private readonly StackPanel list = new();
     private readonly StackPanel bottom = new() { Margin = new Thickness(0, 12, 0, 0) };
@@ -42,11 +43,7 @@ public sealed class DesktopGenreCleanup : Grid
         this.look = look;
         this.scene = scene;
         Visibility = Visibility.Collapsed;
-        Background = Brushes.Transparent;
-        MouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource == this) Close();
-        };
+        // (it floats: a click away no longer closes it, and the window behind it stays usable)
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -61,6 +58,8 @@ public sealed class DesktopGenreCleanup : Grid
         card.Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 4, Opacity = 0.45, Color = Colors.Black };
         card.MouseLeftButtonUp += (_, e) => e.Handled = true;
         Children.Add(card);
+        floating = DeskFloat.Make(this, card, host.Config, "genres");
+        floating.DragBy(top);
         SizeChanged += (_, _) => card.Height = Math.Max(380, ActualHeight * 0.86);
         PreviewKeyDown += (_, e) =>
         {
@@ -96,8 +95,8 @@ public sealed class DesktopGenreCleanup : Grid
         // (it rises in, fading: no zoom)
         TranslateTransform rise = new(0, 18);
         card.RenderTransform = rise;
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
         Focus();
     }
 
@@ -137,10 +136,33 @@ public sealed class DesktopGenreCleanup : Grid
         head.Children.Add(close);
         head.Children.Add(new TextBlock { Text = L("genres.title"), FontSize = 19, FontWeight = FontWeights.SemiBold, FontFamily = look.TitleFont, Foreground = look.TextBrush });
         top.Children.Add(head);
-        top.Children.Add(new TextBlock { Text = L("genres.intro"), FontSize = 12.5, FontFamily = look.Font, Foreground = look.DimBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10) });
+        top.Children.Add(new TextBlock { Text = L(onTree ? "genres.tree_intro" : "genres.intro"), FontSize = 12.5, FontFamily = look.Font, Foreground = look.DimBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 8) });
+        // ---- the two sides of the manager: joining genres, and how they sit under one another
+        WrapPanel tabs = new() { Margin = new Thickness(0, 0, 0, 10) };
+        foreach ((string key, bool tree) in new[] { ("genres.tab_merge", false), ("genres.tab_tree", true) })
+        {
+            bool wanted = tree;
+            Border tab = Chip(L(key), onTree == tree, false);
+            tab.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (onTree == wanted) return;
+                onTree = wanted;
+                Build();
+            };
+            tabs.Children.Add(tab);
+        }
+        top.Children.Add(tabs);
+
+        list.Children.Clear();
+        if (onTree)
+        {
+            BuildTree();
+            bottom.Children.Clear();
+            return;
+        }
 
         // ---- the groups found
-        list.Children.Clear();
         list.Children.Add(Heading(groups.Count == 0 ? L("genres.none") : host.Loc.Format("genres.title_found", groups.Count)));
         foreach (GenreCleanup.Group g in groups) list.Children.Add(GroupRow(g));
 
@@ -181,7 +203,7 @@ public sealed class DesktopGenreCleanup : Grid
         else
         {
             // one genre renamed everywhere: picked from the list (typing narrows it), then its new name
-            Border renameOne = Button(L("genres.rename") + "…", () => { });
+            Border renameOne = Button(L("genres.rename") + "…", null);
             renameOne.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
@@ -204,6 +226,85 @@ public sealed class DesktopGenreCleanup : Grid
             }, main: songs > 0));
         }
         bottom.Children.Add(foot);
+    }
+
+    private bool onTree;   // which side is shown: joining genres, or the hierarchy
+
+    /// <summary>
+    /// The hierarchy: every genre with the genre it is part of, the children indented under their parent, and the rule
+    /// that makes a song tagged with a sub-genre count under its parent too.
+    /// </summary>
+    private void BuildTree()
+    {
+        Dictionary<string, string> parents = host.Config.GenreParents;
+        List<string> all = host.Library.AllTracks.SelectMany(t => GenreTree.All(t.Genre))
+            .Concat(parents.Values.Where(v => v.Length > 0))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+        // the rule
+        WrapPanel rule = new() { Margin = new Thickness(0, 0, 0, 10) };
+        rule.Children.Add(Label(L("genres.roll_up")));
+        rule.Children.Add(Switch(() => host.Config.GenreRollUp, v =>
+        {
+            host.Config.GenreRollUp = v;
+            host.SaveConfig();
+            host.Library.GenreRollUp = v;
+            host.Library.NotifyChanged();
+        }));
+        list.Children.Add(rule);
+        list.Children.Add(new TextBlock
+        {
+            Text = L("genres.roll_up_help"), FontSize = 12.5, FontFamily = look.Font, Foreground = look.DimBrush,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10),
+        });
+
+        list.Children.Add(Heading(L("genres.tree_title")));
+        // the top level first, then what is under each of them
+        List<string> top = all.Where(g => !parents.TryGetValue(g, out string? p) || p.Length == 0
+            || !all.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        foreach (string parent in top)
+        {
+            list.Children.Add(TreeRow(parent, all, 0));
+            foreach (string child in all.Where(g => parents.TryGetValue(g, out string? p) && string.Equals(p, parent, StringComparison.OrdinalIgnoreCase)))
+                list.Children.Add(TreeRow(child, all, 1));
+        }
+    }
+
+    /// <summary>A genre in the hierarchy: its name, how many songs have it, and the genre it is part of (or none).</summary>
+    private FrameworkElement TreeRow(string genre, List<string> all, int depth)
+    {
+        int songs = host.Library.AllTracks.Count(t => GenreTree.All(t.Genre).Contains(genre, StringComparer.OrdinalIgnoreCase));
+        DockPanel row = new();
+        Border part = Button(host.Config.GenreParents.TryGetValue(genre, out string? has) && has.Length > 0 ? has : L("genres.top_level"), null);
+        part.Margin = new Thickness(10, 0, 0, 0);
+        part.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            List<string> choices = new() { L("genres.top_level") };
+            choices.AddRange(all.Where(g => !string.Equals(g, genre, StringComparison.OrdinalIgnoreCase)));
+            DeskPicker.Show(part, look, host.Loc.Format("genres.part_of", genre), choices, chosen =>
+            {
+                foreach (string old in host.Config.GenreParents.Keys.Where(k => string.Equals(k, genre, StringComparison.OrdinalIgnoreCase)).ToList())
+                    host.Config.GenreParents.Remove(old);
+                if (chosen != L("genres.top_level")) host.Config.GenreParents[genre] = chosen;
+                host.SaveConfig();
+                host.Library.ChosenGenreParents = host.Config.GenreParents;
+                host.Library.NotifyChanged();
+                Build();
+            });
+        };
+        DockPanel.SetDock(part, Dock.Right);
+        row.Children.Add(part);
+        row.Children.Add(new TextBlock
+        {
+            Text = genre + "   " + songs, FontSize = 13.5, FontFamily = look.Font, Foreground = look.TextBrush,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        return new Border
+        {
+            Child = row, CornerRadius = new CornerRadius(DesktopLook.R(8)), Background = depth > 0 ? Brushes.Transparent : look.HoverBrush,
+            Padding = new Thickness(12, 7, 10, 7), Margin = new Thickness(depth * 22, 0, 0, 5),
+        };
     }
 
     private WrapPanel censusPanel = new();

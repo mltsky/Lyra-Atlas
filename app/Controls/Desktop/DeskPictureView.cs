@@ -5,6 +5,8 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -64,7 +66,7 @@ public static class DeskPictureView
         layer.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         whole.Children.Add(layer);
         closeShown = Close;
-        layer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
+        layer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, Motion.DeskMs(180)));
         layer.Focus();
         Keyboard.Focus(layer);
     }

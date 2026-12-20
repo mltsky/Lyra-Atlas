@@ -385,13 +385,13 @@ public partial class MainWindow
         if (opening)
         {
             PreviewShift.BeginAnimation(TranslateTransform.XProperty, null);
-            GalleryPreview.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+            GalleryPreview.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(220)));
         }
         else if (slide != 0)
         {
             CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-            PreviewShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(slide * 360, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
-            PreviewImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(280)));
+            PreviewShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(slide * 360, 0, Motion.TvMs(280)) { EasingFunction = ease });
+            PreviewImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(280)));
         }
         RefreshHints();
     }

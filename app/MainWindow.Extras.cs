@@ -47,9 +47,9 @@ public partial class MainWindow
         RequestQueue("side", Math.Max(0, sideCurrent - 3), sideCurrent < 0 ? 40 : 20);
 
         CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-        QueueShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-620, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(520, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, TimeSpan.FromMilliseconds(420)));
+        QueueShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-620, 0, Motion.TvMs(420)) { EasingFunction = ease });
+        NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(520, Motion.TvMs(420)) { EasingFunction = ease });
+        NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, Motion.TvMs(420)));
         RefreshHints();
     }
 
@@ -69,8 +69,8 @@ public partial class MainWindow
 
         if (!immediate)
         {
-            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });
-            NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(ms)));
+            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, Motion.TvMs(ms)) { EasingFunction = ease });
+            NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.TvMs(ms)));
         }
         RefreshHints();
     }
@@ -566,7 +566,7 @@ public partial class MainWindow
         imagePicker.MoreOptionsText = "☰  " + loc["picture.search_more"];
         string title = loc.Format(background ? "picture.title_background" : "picture.title", artist);
         if (!name.Equals(artist, StringComparison.OrdinalIgnoreCase)) title += "  ·  " + loc.Format("picture.searched_as", name);
-        imagePicker.Show(title, items, async index =>
+        async void Picked(int index)
         {
             byte[]? full = await HtpcVideo.MetadataService.GetBytesAsync(usable[index].FullUrl) ?? thumbs[results.IndexOf(usable[index])];
             bool saved = full != null && (background
@@ -584,7 +584,16 @@ public partial class MainWindow
             artistBackgroundName = null; artistWithoutPhotos = null;
             RefreshArtistBackground();
             if (page == ScreenId.Library) libraryScreen.DataChanged();
-        }, wide: background);
+        }
+        // in desktop mode the choice shows in that window (the TV picker lives in the main window, which is hidden there)
+        if (DesktopVisible && desktopWindow != null)
+        {
+            Controls.Desktop.DeskPicturePicker.Show(desktopWindow, desktopWindow.Look, title, loc["tags.cancel"],
+                items.Select(i => (i.Label, i.Image)).ToList(), Picked, wide: background,
+                more: ("☰  " + loc["picture.search_more"], () => ArtistPictureSearchMenu(artist, background)));
+            return;
+        }
+        imagePicker.Show(title, items, index => Picked(index), wide: background);
     }
 
     /// <summary>

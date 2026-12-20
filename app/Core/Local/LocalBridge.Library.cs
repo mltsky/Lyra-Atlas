@@ -188,6 +188,9 @@ public sealed partial class LocalBridge
                 }
 
             // ---- the standalone library itself
+            case "convert_audio":
+                StartConvert(m);
+                return true;
             case "scan_library":
                 StartScan(true);
                 return true;
@@ -208,6 +211,40 @@ public sealed partial class LocalBridge
     /// <summary>Songs whose cover can't be read (a format Windows has no decoder for): not read again this session — they
     /// were read and failed every time their album showed.</summary>
     private readonly HashSet<string> coverFailed = new(StringComparer.OrdinalIgnoreCase);
+
+    // (disc → the song carrying its artwork, "" = none: asked once)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> discArtSource = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The artwork of the disc a song belongs to, when the song has none itself (the disc's artwork was put in only
+    /// some of its songs): the same disc of the same album in the same folder.</summary>
+    private byte[]? DiscArtOf(string path)
+    {
+        try
+        {
+            StoredTrack? song = store.Get(path);
+            if (song == null) return null;
+            string folder = Path.GetDirectoryName(path) ?? "";
+            string album = song.Tag("album");
+            if (album.Length == 0) return null;
+            string disc = song.Tag("disc_no");
+            string key = folder + "\u0001" + album + "\u0001" + disc;
+            string source = discArtSource.GetOrAdd(key, _ =>
+            {
+                IEnumerable<StoredTrack> mates = store.Tracks
+                    .Where(t => string.Equals(Path.GetDirectoryName(t.Path), folder, StringComparison.OrdinalIgnoreCase)
+                                && string.Equals(t.Tag("album"), album, StringComparison.OrdinalIgnoreCase) && t.Tag("disc_no") == disc)
+                    .OrderBy(t => int.TryParse(t.Tag("track_no").Split('/')[0], out int n) ? n : 999).ThenBy(t => t.Path);
+                foreach (StoredTrack t in mates)
+                    if (TagIO.ReadPicture(t.Path) != null) return t.Path;
+                return "";
+            });
+            return source.Length > 0 && !string.Equals(source, path, StringComparison.OrdinalIgnoreCase) ? TagIO.ReadPicture(source) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private async Task SendCoverAsync(string url, int size)
     {

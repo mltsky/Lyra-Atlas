@@ -507,6 +507,41 @@ public sealed class ArtistService
 
     internal static string FolderFor(string name) => Path.Combine(CacheRoot, Sha1(name.Trim().ToLowerInvariant()));
 
+    /// <summary>The picture already saved for the artist, read from disk (null: nothing saved yet, nothing downloaded).</summary>
+    public static System.Windows.Media.Imaging.BitmapSource? Saved(string name, bool wide = false)
+    {
+        try
+        {
+            if (PictureFile(name, wide) is not { } file) return null;
+            return ImageGuard.ReadFile(file, bytes => ImageTools.DecodeUntrusted(bytes, wide ? 1280 : 700), trace: true);
+        }
+        catch
+        {
+            return null;   // (being written, or not a picture after all)
+        }
+    }
+
+    /// <summary>
+    /// The picture already saved for the artist (wide: its background), as a file path, without downloading anything.
+    /// The chosen one first, then the downloaded ones. Null: nothing saved for them yet.
+    /// </summary>
+    public static string? PictureFile(string name, bool wide = false)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        string folder = FolderFor(name);
+        // whatever this artist already has here, in the order the other modes prefer (a background as a last resort for a
+        // photo, and the other way round: better their own picture than an album cover)
+        string[] files = wide
+            ? new[] { "custom_bg.jpg", "fanart1.jpg", "fanart2.jpg", "fanart3.jpg", "fanart4.jpg", "custom.jpg", "thumb.jpg", "musicbee.jpg" }
+            : new[] { "custom.jpg", "thumb.jpg", "musicbee.jpg", "custom_bg.jpg", "fanart1.jpg", "fanart2.jpg" };
+        foreach (string file in files)
+        {
+            string path = Path.Combine(folder, file);
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
     /// <summary>Guarda a foto escolhida (fica em %AppData%\HtpcPlayer\Artists\...\custom.jpg e passa a valer no lugar da baixada).</summary>
     /// <summary>
     /// Grava com segurança: escreve num arquivo temporário e troca pelo definitivo, tentando de novo algumas vezes (uma leitura da foto

@@ -61,9 +61,14 @@ public sealed class TagEditorScreen : ScreenPage
         ("arranger", "tags.arranger", false), ("lyricist", "tags.lyricist", false), ("subtitle", "tags.subtitle", false), ("composer_sort", "tags.composer_sort", false),
         // soundtracks
         ("franchise", "tags.franchise", false), ("st_type", "tags.st_type", false), ("st_title", "tags.st_title", false),
+        ("score_kind", "tags.score_kind", false),
+        // which release of the album it is (bundles the versions of an album)
+        ("release_version", "tags.release_version", false),
+        // a remix, instrumental, live take or cover of another song
+        ("version_of", "tags.version_of", false), ("version_kind", "tags.version_kind", false),
     };
 
-    private static readonly string[] AlbumKeys = { "album", "album_artist", "year", "genre", "release_type", "media_type" };
+    private static readonly string[] AlbumKeys = { "album", "album_artist", "year", "genre", "release_type", "media_type", "release_version" };
 
     // editing many songs at once (an album, a composer, a work): the fields their category uses too
     private static readonly string[] ClassicalKeys = { "composer", "work", "section", "opus", "work_key", "composed", "conductor", "orchestra", "soloists", "choir", "category" };
@@ -71,10 +76,10 @@ public sealed class TagEditorScreen : ScreenPage
     /// <summary>The fields shown even when the file doesn't have them yet: a classical song's work, part (act) and
     /// movement; a soundtrack's franchise and kind.</summary>
     internal static string[] AlwaysFor(IReadOnlyList<LibTrack> tracks) =>
-        tracks.Any(t => t.Category == "classical") ? new[] { "composer", "work", "section", "movement_name", "movement", "conductor" }
-        : tracks.Any(t => t.Category == "soundtracks") ? new[] { "franchise", "st_type", "st_title" }
-        : Array.Empty<string>();
-    private static readonly string[] SoundtrackKeys = { "franchise", "st_type", "st_title", "composer", "category" };
+        tracks.Any(t => t.Category == "classical") ? new[] { "composer", "work", "section", "movement_name", "movement", "conductor", "release_version", "version_of", "version_kind" }
+        : tracks.Any(t => t.Category == "soundtracks") ? new[] { "franchise", "st_type", "st_title", "score_kind", "release_version", "version_of", "version_kind" }
+        : new[] { "release_version", "version_of", "version_kind" };
+    private static readonly string[] SoundtrackKeys = { "franchise", "st_type", "st_title", "score_kind", "composer", "category" };
 
     private string[] ManyKeys() => ManyKeysFor(tracks);
 
@@ -84,6 +89,13 @@ public sealed class TagEditorScreen : ScreenPage
         : AlbumKeys;
 
     private readonly Grid root = new();
+
+    /// <summary>The album's cover, or the artist's picture when their songs are edited together.</summary>
+    private readonly Border picture = new()
+    {
+        Width = 132, Height = 132, Margin = new Thickness(18, 0, 0, 10), VerticalAlignment = VerticalAlignment.Top,
+        Visibility = Visibility.Collapsed,
+    };
     private readonly TextBlock title = new() { FontSize = 30 };
     private readonly TextBlock info = new() { FontSize = 15, Margin = new Thickness(0, 2, 0, 10) };
     private readonly TextBlock status = new() { FontSize = 18, Margin = new Thickness(0, 10, 0, 0) };
@@ -93,6 +105,7 @@ public sealed class TagEditorScreen : ScreenPage
 
     private List<LibTrack> tracks = new();
     private bool wholeAlbum;
+    private bool allTags;   // an album: every tag there is, not only the album's usual fields
     private string heading = "";
     private int selected;
     private bool busy;
@@ -114,8 +127,16 @@ public sealed class TagEditorScreen : ScreenPage
         scroll.Content = list;
         Grid.SetRow(scroll, 2);
         Grid.SetRow(status, 3);
+        // the album's cover (an artist's songs: their picture), at the top right while the tags are edited
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetRowSpan(picture, 2);
+        Grid.SetColumn(picture, 1);
+        Grid.SetColumnSpan(scroll, 2);
+        Grid.SetColumnSpan(status, 2);
         root.Children.Add(title);
         root.Children.Add(info);
+        root.Children.Add(picture);
         root.Children.Add(scroll);
         root.Children.Add(status);
         Children.Add(root);
@@ -130,6 +151,7 @@ public sealed class TagEditorScreen : ScreenPage
         tracks = items.ToList();
         wholeAlbum = album;
         heading = headingText;
+        ShowPicture();
         selected = 0;
         busy = false;
         loadedTags = false;
@@ -139,7 +161,8 @@ public sealed class TagEditorScreen : ScreenPage
 
         if (wholeAlbum)
         {
-            foreach (string key in ManyKeys())
+            // every field, not only the album's usual ones, when "All tags" is on (A on the last row turns it on)
+            foreach (string key in allTags ? TrackFields.Select(f => f.Key).Concat(ExtraFields.Select(f => f.Key)).Distinct() : ManyKeys())
             {
                 (string Key, string Label, bool Numeric) def = Array.Find(TrackFields, f => f.Key == key);
                 if (def.Key == null) def = Array.Find(ExtraFields, f => f.Key == key);
@@ -150,6 +173,16 @@ public sealed class TagEditorScreen : ScreenPage
                 row.Mixed = values.Count > 1;
                 rows.Add(row);
             }
+            // the switch itself: the album's usual fields, or every tag there is
+            rows.Add(new Row
+            {
+                Label = L(allTags ? "tags.fewer_fields" : "tags.all_fields"),
+                Run = () =>
+                {
+                    allTags = !allTags;
+                    Begin(tracks, album: true, heading);
+                },
+            });
             AddActionRows();
             loadedTags = true;
             status.Text = "";
@@ -195,6 +228,7 @@ public sealed class TagEditorScreen : ScreenPage
     {
         rows.Add(new Row { Label = L("tags.save"), Run = RequestSave });
         rows.Add(new Row { Label = L("tags.find_cover"), Run = FindCover });
+        rows.Add(new Row { Label = L("tags.cover_save"), Run = SaveArt });
         rows.Add(new Row { Label = L("tags.undo_last"), Run = UndoLast });
     }
 
@@ -238,6 +272,22 @@ public sealed class TagEditorScreen : ScreenPage
     {
         Restyle();
         Render();
+    }
+
+    /// <summary>Puts the album's cover (or the artist's picture) in the corner; nothing to show: no room taken.</summary>
+    private void ShowPicture()
+    {
+        picture.Visibility = Visibility.Collapsed;
+        picture.Background = null;
+        picture.CornerRadius = new CornerRadius(Host.Style.Look.CoverRadius);
+        if (tracks.Count == 0) return;
+        string url = tracks[0].Url;
+        Host.Covers.Request(url, bitmap =>
+        {
+            if (bitmap == null || tracks.Count == 0 || tracks[0].Url != url) return;
+            picture.Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+            picture.Visibility = Visibility.Visible;
+        });
     }
 
     public override void Restyle()
@@ -396,6 +446,15 @@ public sealed class TagEditorScreen : ScreenPage
         });
     }
 
+    /// <summary>The album's artwork written out as a picture file (the folder is picked first).</summary>
+    private void SaveArt()
+    {
+        if (tracks.Count == 0) return;
+        LibTrack first = tracks[0];
+        string artist = string.IsNullOrWhiteSpace(first.AlbumArtist) ? first.Artist : first.AlbumArtist;
+        Host.SaveAlbumArt(first.Url, $"{artist} - {first.Album}".Trim(' ', '-'));
+    }
+
     private void OpenMenu()
     {
         List<PopupItem> items = new()
@@ -403,6 +462,8 @@ public sealed class TagEditorScreen : ScreenPage
             new PopupItem { Label = L("tags.save"), Activate = RequestSave },
             new PopupItem { Label = L("tags.revert_all"), Activate = () => { foreach (Row r in rows) if (r.IsField) r.Value = r.Original; Refresh(); } },
             new PopupItem { Label = L("tags.find_cover"), Activate = FindCover },
+            new PopupItem { Label = L("tags.cover_save"), Activate = SaveArt },
+            new PopupItem { Label = L("tags.by_sound"), Activate = NameBySound },
             new PopupItem { Label = L("tags.undo_last"), Activate = UndoLast },
         };
         Host.ShowPopup(L("hint.options"), items);
@@ -490,7 +551,7 @@ public sealed class TagEditorScreen : ScreenPage
                 Host.ShowToast(L("tags.saved"));
                 break;
             case "set_cover":
-                Host.Covers.Forget(tracks.Select(t => t.Url));
+                Host.Covers.Forget(Host.Library.WithBundleMates(tracks.Select(t => t.Url)));
                 Host.ShowToast(L("tags.cover_applied"));
                 Host.Library.NotifyChanged();
                 break;
@@ -503,6 +564,50 @@ public sealed class TagEditorScreen : ScreenPage
         SoundService.Instance?.Play(UiSound.Success);
         pendingChanges = null;
         Refresh();
+    }
+
+    // ================================================================ name by sound
+
+    /// <summary>The song named by its sound (fpcalc listens, AcoustID says what it is): what comes back is a list to pick
+    /// from; the one picked fills the fields here (nothing is written until Save).</summary>
+    private void NameBySound()
+    {
+        if (busy || tracks.Count == 0) return;
+        status.Text = L("tags.by_sound_listening");
+        Host.Send(new { cmd = "fingerprint", urls = tracks.Select(t => t.Url).ToList() });
+    }
+
+    /// <summary>The engine's answer: what AcoustID knows for that sound.</summary>
+    public void OnFingerprint(System.Text.Json.JsonElement message)
+    {
+        status.Text = "";
+        if (!message.Bool("has_key")) { Host.ShowToast(L("tags.by_sound_no_key")); return; }
+        List<PopupItem> items = new();
+        foreach (System.Text.Json.JsonElement found in message.Arr("matches"))
+        {
+            string title = found.Str("title") ?? "", artist = found.Str("artist") ?? "", album = found.Str("album") ?? "";
+            string label = string.Join("  ·  ", new[] { title, artist, album }.Where(x => x.Length > 0));
+            if (label.Length == 0) continue;
+            items.Add(new PopupItem
+            {
+                Label = label,
+                Activate = () =>
+                {
+                    if (tracks.Count == 1 && title.Length > 0) PutField("title", title);
+                    if (artist.Length > 0) PutField("artist", artist);
+                    if (album.Length > 0) PutField("album", album);
+                    Refresh();
+                },
+            });
+        }
+        if (items.Count == 0) { Host.ShowToast(L("tags.by_sound_none")); return; }
+        Host.ShowPopup(L("tags.by_sound_found"), items);
+    }
+
+    private void PutField(string key, string value)
+    {
+        Row? row = rows.FirstOrDefault(r => r.Key == key);
+        if (row != null) row.Value = value;
     }
 
     // ================================================================ capas

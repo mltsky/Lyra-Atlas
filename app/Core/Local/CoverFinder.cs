@@ -25,7 +25,7 @@ public static class CoverFinder
             }
         }
         catch { /* read-only */ }
-        Unkeep(songPath);
+        Unkeep(songPath, always: true);   // (even if it was kept this session: the removal is what counts)
         Forget(songPath);
     }
 
@@ -74,12 +74,16 @@ public static class CoverFinder
         if (dir != null) folderCovers.TryRemove(dir, out _);
     }
 
+    /// <summary>A song with no artwork of its own: its disc's (the artwork of the disc's first song that has one).</summary>
+    public static Func<string, byte[]?>? DiscFallback { get; set; }
+
     public static byte[]? Find(string path)
     {
         byte[]? found = null;
         try
         {
             found = TagIO.ReadPicture(path);
+            if (found == null && DiscFallback?.Invoke(path) is { } discArt) found = discArt;
             if (found == null && FolderCover(path) is string file) found = File.ReadAllBytes(file);
         }
         catch
@@ -131,9 +135,9 @@ public static class CoverFinder
         });
     }
 
-    private static void Unkeep(string songPath)
+    private static void Unkeep(string songPath, bool always = false)
     {
-        if (KeptPath(songPath) is not string copy || keptFolders.ContainsKey(copy)) return;
+        if (KeptPath(songPath) is not string copy || (!always && keptFolders.ContainsKey(copy))) return;
         keptFolders.TryAdd(copy, true);   // once a session
         try { if (File.Exists(copy)) File.Delete(copy); }
         catch { /* in use: next time */ }

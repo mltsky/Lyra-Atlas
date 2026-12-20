@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -93,7 +94,11 @@ public sealed class QuickSearchWindow : Window
         root.Children.Add(card);
         Content = root;
 
-        Deactivated += (_, _) => CloseNow();
+        Deactivated += (_, _) =>
+        {
+            if (rowMenu != null) return;   // (a click went to the row's own menu: that is not leaving the search)
+            CloseNow();
+        };
         SourceInitialized += (_, _) => ApplyBlur();
         SizeToContent = SizeToContent.Height;
         SizeChanged += (_, _) => ClipToCard();
@@ -145,6 +150,24 @@ public sealed class QuickSearchWindow : Window
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
 
     /// <summary>The window cut to the card's rounded shape, so the blur behind it stays inside the card.</summary>
+    /// <summary>A window of ours given rounded corners (it cannot be see-through, or the glass would not work).</summary>
+    private void RoundWindow(IntPtr hwnd, FrameworkElement what, double radius)
+    {
+        try
+        {
+            if (hwnd == IntPtr.Zero || what.ActualWidth < 1) return;
+            PresentationSource? source = PresentationSource.FromVisual(what);
+            double dx = source?.CompositionTarget?.TransformToDevice.M11 ?? 1, dy = source?.CompositionTarget?.TransformToDevice.M22 ?? 1;
+            int w = (int)Math.Ceiling(what.ActualWidth * dx), h = (int)Math.Ceiling(what.ActualHeight * dy);
+            int round = (int)(radius * 2 * dx);
+            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, round, round), true);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Mark("quick search menu shape: " + ex.Message);
+        }
+    }
+
     private void ClipToCard()
     {
         try
@@ -201,6 +224,8 @@ public sealed class QuickSearchWindow : Window
     {
         hint.Visibility = box.Text.Length == 0 && drill.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         list.Children.Clear();
+        rowBoxes.Clear();
+        CloseRowMenu();
         if (slide != 0)
         {
             // (going in slides the list from the right, back from the left)
@@ -285,6 +310,7 @@ public sealed class QuickSearchWindow : Window
             list.Children.Add(new TextBlock { Text = L("quick.none"), FontSize = 14, Foreground = new SolidColorBrush(Color.FromArgb(0x90, 255, 255, 255)), Margin = new Thickness(12, 2, 12, 10) });
             return;
         }
+        rowBoxes.Clear();
         QuickSearch.Kind? lastKind = null;
         for (int i = 0; i < results.Count; i++)
         {
@@ -300,6 +326,21 @@ public sealed class QuickSearchWindow : Window
             }
             list.Children.Add(Row(r, i));
         }
+    }
+
+    // every drawn row, in the results' own order, so a menu can be put beside one and the chosen one repainted
+    private readonly List<Border> rowBoxes = new();
+
+    private FrameworkElement RowAt(int index) => index >= 0 && index < rowBoxes.Count ? rowBoxes[index] : card;
+
+    /// <summary>The row chosen, without building the list again (which would throw away the row a menu sits beside).</summary>
+    private void Pick(int index)
+    {
+        chosen = index;
+        for (int i = 0; i < rowBoxes.Count; i++)
+            rowBoxes[i].Background = i == chosen
+                ? new SolidColorBrush(Color.FromArgb(0x38, 255, 255, 255))
+                : Brushes.Transparent;
     }
 
     private FrameworkElement Row(QuickSearch.Result r, int index)
@@ -323,7 +364,16 @@ public sealed class QuickSearchWindow : Window
         }
         DockPanel.SetDock(d, Dock.Right);
         row.Children.Add(d);
-        row.Children.Add(new TextBlock { Text = r.Title, FontSize = 15, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        // the name, with its romanization under it when it has one (Settings › General › Quick search)
+        StackPanel names = new() { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(new TextBlock { Text = r.Title, FontSize = 15, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (C.QuickSearchRomanized && Roman(r.Title) is { Length: > 0 } roman)
+            names.Children.Add(new TextBlock
+            {
+                Text = roman, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(0x8C, 255, 255, 255)),
+                TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0),
+            });
+        row.Children.Add(names);
         Border b = new()
         {
             Child = row, Padding = new Thickness(12, 7, 12, 8), CornerRadius = new CornerRadius(C.QuickSearchCorners == "square" ? 0 : 9),
@@ -331,10 +381,20 @@ public sealed class QuickSearchWindow : Window
         };
         b.MouseEnter += (_, _) => { if (index != chosen) b.Background = new SolidColorBrush(Color.FromArgb(0x1C, 255, 255, 255)); };
         b.MouseLeave += (_, _) => { if (index != chosen) b.Background = Brushes.Transparent; };
+        while (rowBoxes.Count < index) rowBoxes.Add(b);   // (headings never take a place of their own)
+        if (rowBoxes.Count == index) rowBoxes.Add(b);
+        else rowBoxes[index] = b;
         b.MouseLeftButtonUp += (_, _) =>
         {
             chosen = index;
             Act(Keyboard.Modifiers);
+        };
+        // a right click: everything that can be done with the row, beside the row itself
+        b.MouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            Pick(index);
+            RowMenu(b, false);
         };
         return b;
     }
@@ -345,11 +405,17 @@ public sealed class QuickSearchWindow : Window
         {
             case Key.Escape:
                 e.Handled = true;
+                if (rowMenu != null) { CloseRowMenu(); break; }   // (the row's menu first)
                 if (Back()) break;
                 if (box.Text.Length > 0) box.Text = "";
                 else CloseNow();
                 break;
+            // → opens an artist's albums or an album's tracks; on a track, its queue options beside the row
             case Key.Right when box.CaretIndex == box.Text.Length || drill.Count > 0:
+                e.Handled = true;
+                if (chosen >= 0 && chosen < results.Count && CanOpen(results[chosen])) Open(results[chosen]);
+                else RowMenu(RowAt(chosen), true);
+                break;
             case Key.Tab:
                 e.Handled = true;
                 if (chosen >= 0 && chosen < results.Count && CanOpen(results[chosen])) Open(results[chosen]);
@@ -371,6 +437,117 @@ public sealed class QuickSearchWindow : Window
                 Act(Keyboard.Modifiers);
                 break;
         }
+    }
+
+    /// <summary>A name's romanization, when it has one worth showing.</summary>
+    private string? Roman(string name) => Romanizer.NeedsRomanization(name) ? host.Romanizer.TryGet(name) : null;
+
+    private Window? rowMenu;
+
+    private void CloseRowMenu()
+    {
+        if (rowMenu == null) return;
+        Window gone = rowMenu;
+        rowMenu = null;
+        gone.Close();
+    }
+
+    /// <summary>
+    /// What can be done with the chosen row: only the queue (the right arrow on a song) or everything (a right click).
+    /// It is the quick search's own card again, drawn beside the row, and it slides to the row's left when there is no
+    /// room on the right.
+    /// </summary>
+    private void RowMenu(FrameworkElement at, bool queueOnly)
+    {
+        CloseRowMenu();
+        if (chosen < 0 || chosen >= results.Count) return;
+        QuickSearch.Result r = results[chosen];
+        List<string> urls = r.Tracks.Select(t => t.Url).ToList();
+        if (urls.Count == 0) return;
+
+        double radius = C.QuickSearchCorners == "square" ? 0 : 9;
+        StackPanel rows = new();
+        byte tint = C.QuickSearchBlur == "off" ? (byte)0xF4 : (byte)0x30;   // (blurred: the blur itself carries the tint)
+        Border menuCard = new()
+        {
+            Child = rows,
+            Padding = new Thickness(6),
+            CornerRadius = new CornerRadius(radius + 3),
+            Background = new SolidColorBrush(Color.FromArgb(tint, 0x14, 0x14, 0x18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            MinWidth = 200,
+        };
+        // a window of its own, set up exactly like the search card's window — that is what lets Windows frost it the
+        // same way (a popup never took the blur)
+        Window menu = new()
+        {
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+            ShowActivated = false, SizeToContent = SizeToContent.WidthAndHeight, Background = Brushes.Transparent,
+            Topmost = Topmost, Owner = this, Content = menuCard,
+        };
+        rowMenu = menu;
+        menu.MouseRightButtonUp += (_, _) => CloseRowMenu();
+
+        void Add(string key, Action run)
+        {
+            TextBlock text = new() { Text = L(key), FontSize = 14.5, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+            Border item = new()
+            {
+                Child = text, Padding = new Thickness(12, 7, 14, 8), Cursor = Cursors.Hand,
+                CornerRadius = new CornerRadius(radius), Background = Brushes.Transparent,
+            };
+            item.MouseEnter += (_, _) => item.Background = new SolidColorBrush(Color.FromArgb(0x1C, 255, 255, 255));
+            item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
+            item.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                CloseRowMenu();
+                run();
+            };
+            rows.Children.Add(item);
+        }
+
+        if (!queueOnly)
+            Add("quick.play", () =>
+            {
+                host.Send(new { cmd = "play_tracks", urls, start_index = 0 });
+                CloseNow();
+            });
+        Add("quick.play_next", () =>
+        {
+            host.Send(new { cmd = "queue_next", urls });
+            host.ShowToast(host.Loc.Format("quick.queued", r.Title));
+        });
+        Add("quick.add_queue", () =>
+        {
+            host.Send(new { cmd = "queue_last", urls });
+            host.ShowToast(host.Loc.Format("quick.queued", r.Title));
+        });
+        if (!queueOnly)
+        {
+            if (CanOpen(r)) Add("quick.open", () => Open(r));
+            Add("quick.show_in_app", () =>
+            {
+                CloseNow();
+                showInApp(r.Title);
+            });
+        }
+        // beside the row, level with it, and on its left when there is no room on the right
+        Point corner = at.PointToScreen(new Point(at.ActualWidth, 0));
+        Point mine = at.PointToScreen(new Point(0, 0));
+        menu.SourceInitialized += (_, _) =>
+        {
+            IntPtr handle = new WindowInteropHelper(menu).Handle;
+            BlurFor(handle);
+            menuCard.SizeChanged += (_, _) => RoundWindow(handle, menuCard, radius + 3);
+        };
+        menu.Show();
+        menu.UpdateLayout();
+        double onRight = corner.X + 10;
+        menu.Left = onRight + menu.ActualWidth + 10 > SystemParameters.VirtualScreenWidth ? mine.X - menu.ActualWidth - 10 : onRight;
+        menu.Top = Math.Min(corner.Y - 6, SystemParameters.VirtualScreenHeight - menu.ActualHeight - 8);
+        if (PresentationSource.FromVisual(menuCard) is HwndSource source) RoundWindow(source.Handle, menuCard, radius + 3);
     }
 
     /// <summary>The chosen result: played (Enter), added to the queue (Shift), or shown in the app (Ctrl).</summary>
@@ -410,6 +587,7 @@ public sealed class QuickSearchWindow : Window
     {
         if (closing) return;
         closing = true;
+        CloseRowMenu();
         DoubleAnimation fade = new(Opacity, 0, TimeSpan.FromMilliseconds(110));
         fade.Completed += (_, _) => Close();
         BeginAnimation(OpacityProperty, fade);
@@ -425,12 +603,14 @@ public sealed class QuickSearchWindow : Window
 
     [DllImport("user32.dll")] private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref CompositionData data);
 
-    private void ApplyBlur()
+    private void ApplyBlur() => BlurFor(new WindowInteropHelper(this).Handle);
+
+    /// <summary>The same glass as the card, on any window of ours (the row's menu is a window of its own).</summary>
+    private void BlurFor(IntPtr hwnd)
     {
-        if (C.QuickSearchBlur == "off") return;
+        if (C.QuickSearchBlur == "off" || hwnd == IntPtr.Zero) return;
         try
         {
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
             int alpha = (int)(Math.Clamp(C.QuickSearchDim, 0, 0.9) * 255);
             AccentPolicy accent = new()
             {

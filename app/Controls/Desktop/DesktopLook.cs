@@ -5,6 +5,8 @@ using System.Windows.Media.Effects;
 using WpfPath = System.Windows.Shapes.Path;
 using HtpcPlayer.Screens;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -201,7 +203,7 @@ public sealed class DesktopLook
             case "pulse":
                 {
                     SolidColorBrush b = new(lit);
-                    var pulse = new System.Windows.Media.Animation.DoubleAnimation(0.9, 0.2, TimeSpan.FromSeconds(1.6))
+                    var pulse = new System.Windows.Media.Animation.DoubleAnimation(0.9, 0.2, Motion.DeskSec(1.6))
                     {
                         AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease,
                     };
@@ -216,7 +218,7 @@ public sealed class DesktopLook
                     {
                         GradientStop stop = new(divider, i / 2.0);
                         b.GradientStops.Add(stop);
-                        var wave = new System.Windows.Media.Animation.ColorAnimation(divider, lit, TimeSpan.FromSeconds(1.2))
+                        var wave = new System.Windows.Media.Animation.ColorAnimation(divider, lit, Motion.DeskSec(1.2))
                         {
                             AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
                             BeginTime = TimeSpan.FromSeconds(-0.8 * i), EasingFunction = ease,
@@ -235,7 +237,7 @@ public sealed class DesktopLook
                     b.GradientStops.Add(new GradientStop(divider, 0.62));
                     TranslateTransform run = new();
                     b.RelativeTransform = run;
-                    var along = new System.Windows.Media.Animation.DoubleAnimation(-1, 1, TimeSpan.FromSeconds(3.2)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+                    var along = new System.Windows.Media.Animation.DoubleAnimation(-1, 1, Motion.DeskSec(3.2)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
                     System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(along, 24);
                     run.BeginAnimation(TranslateTransform.XProperty, along);
                     run.BeginAnimation(TranslateTransform.YProperty, along);

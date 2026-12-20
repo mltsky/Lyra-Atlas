@@ -80,6 +80,52 @@ public sealed class AlbumWall : DeskScroller
     /// <summary>The letter an album files under (its artist, its title...: as sorted), for the letter jumps and the letter bar.</summary>
     public Func<AlbumInfo, string>? LetterOf { get; set; }
 
+    /// <summary>
+    /// The group an album belongs to (its release type: Albums, EPs, Singles…), or null for no groups. With groups, each
+    /// one starts on a row of its own, under a heading.
+    /// </summary>
+    public Func<AlbumInfo, string>? GroupOf { get; set; }
+
+    // where each album sits with the groups in the way, and which row each heading is above
+    private readonly List<(int Row, int Col)> places = new();
+    private readonly List<int> firstOfRow = new();
+    private readonly Dictionary<int, string> headings = new();
+    private readonly Dictionary<int, TextBlock> headingBlocks = new();
+    private int laidOutFor = -1;
+    private object? laidOutGroups;
+
+    private const double HeadingHeight = 38;
+
+    /// <summary>Works out each album's row and column, and where the headings go (once per layout).</summary>
+    private void LayOutGroups()
+    {
+        if (laidOutFor == columns && ReferenceEquals(laidOutGroups, GroupOf) && places.Count == albums.Count) return;
+        laidOutFor = columns;
+        laidOutGroups = GroupOf;
+        places.Clear();
+        firstOfRow.Clear();
+        headings.Clear();
+        int row = 0, col = 0;
+        string group = "";
+        for (int i = 0; i < albums.Count; i++)
+        {
+            if (GroupOf != null)
+            {
+                string mine = GroupOf(albums[i]);
+                if (i == 0 || !string.Equals(mine, group, StringComparison.CurrentCultureIgnoreCase))
+                {
+                    group = mine;
+                    if (i > 0 && col > 0) { row++; col = 0; }   // (the group before it ends its row)
+                    headings[row] = mine;
+                }
+            }
+            while (firstOfRow.Count <= row) firstOfRow.Add(i);
+            places.Add((row, col));
+            if (++col >= columns) { col = 0; row++; }
+        }
+        while (firstOfRow.Count <= (albums.Count > 0 ? places[^1].Row : 0)) firstOfRow.Add(Math.Max(0, albums.Count - 1));
+    }
+
     public AlbumInfo? FocusedAlbum => focused >= 0 && focused < albums.Count ? albums[focused] : null;
 
     /// <summary>The marks (loved) drawn again on the albums shown.</summary>
@@ -265,6 +311,7 @@ public sealed class AlbumWall : DeskScroller
         AlbumInfo? open = ExpandedAlbum;
         AlbumInfo? had = FocusedAlbum;
         albums = list;
+        laidOutFor = -1;   // the rows and the groups' headings worked out again for this list
         chosen.Clear();
         chosenAnchor = -1;
         focused = had == null ? -1 : IndexOf(had);
@@ -365,6 +412,24 @@ public sealed class AlbumWall : DeskScroller
         if (expanded >= 0 && expanded < albums.Count && detail != null) OpenAt(expanded, scroll: false);
     }
 
+    private AlbumInfo? versionOf;
+    private int versionIndex = -1;
+
+    /// <summary>Another version of the open album (its version buttons): the panel shows it, in place.</summary>
+    /// <summary>The version chosen in the open card of this album (its tile shows that one's cover and edition), else null.</summary>
+    private AlbumInfo? ShownVersionOf(int i) =>
+        i == versionIndex && versionOf != null && i < albums.Count && albums[i].Versions?.Contains(versionOf) == true ? versionOf : null;
+
+    public void ShowVersion(AlbumInfo version)
+    {
+        if (expanded < 0) return;
+        versionOf = version;
+        versionIndex = expanded;
+        if (live.TryGetValue(expanded, out AlbumCell? tile) && tile.Album != null)
+            tile.Bind(albums[expanded], expanded, covers, ShowPlayingMark ? PlayingUrl : null, CaptionYear, CaptionType, ShownVersionOf(expanded));
+        OpenAt(expanded, scroll: false);
+    }
+
     private void Toggle(int index)
     {
         if (index == expanded) Close();
@@ -386,7 +451,17 @@ public sealed class AlbumWall : DeskScroller
         else if (!unfolding) openness = 1;
         if (MakeDetail != null)
         {
-            detail = MakeDetail(albums[index]);
+            if (versionIndex != index)
+            {
+                int was = versionIndex;
+                versionOf = null;
+                versionIndex = -1;
+                if (was >= 0 && was < albums.Count && live.TryGetValue(was, out AlbumCell? old))
+                    old.Bind(albums[was], was, covers, ShowPlayingMark ? PlayingUrl : null, CaptionYear, CaptionType);
+            }
+            AlbumInfo shown = versionOf != null && albums[index].Versions?.Contains(versionOf) == true ? versionOf : albums[index];
+            detail = MakeDetail(shown);
+            if (detail is AlbumDetail versioned) versioned.VersionChosen += v => ShowVersion(v);
             Content.Children.Add(detail);
             // (it grows or shrinks: a line of lyrics under the song playing): the rows below follow
             FrameworkElement made = detail;
@@ -443,13 +518,17 @@ public sealed class AlbumWall : DeskScroller
     }
 
     private double Pitch => cellH + Gap;
-    private int Rows => albums.Count == 0 ? 0 : (albums.Count + columns - 1) / columns;
-    private int ExpandedRow => expanded < 0 ? -1 : expanded / columns;
+    private int Rows => albums.Count == 0 ? 0 : places.Count == albums.Count ? places[^1].Row + 1 : (albums.Count + columns - 1) / columns;
+    private int ExpandedRow => expanded < 0 ? -1 : expanded < places.Count ? places[expanded].Row : expanded / columns;
     private double Extra => expanded < 0 ? 0 : (detailHeight + DetailGap * 2) * Math.Clamp(openness, 0, 1);
-    private double RowTop(int row) => Pad + row * Pitch + (expanded >= 0 && row > ExpandedRow ? Extra : 0);
-    private double DetailTop => Pad + ExpandedRow * Pitch + cellH + DetailGap;
 
-    protected override double ExtentHeight => Rows == 0 ? 0 : Pad * 2 + Rows * Pitch - Gap + Extra;
+    /// <summary>How much the headings above this row push it down.</summary>
+    private double HeadingsBefore(int row) => headings.Count == 0 ? 0 : headings.Keys.Count(r => r <= row) * HeadingHeight;
+
+    private double RowTop(int row) => Pad + row * Pitch + HeadingsBefore(row) + (expanded >= 0 && row > ExpandedRow ? Extra : 0);
+    private double DetailTop => Pad + ExpandedRow * Pitch + HeadingsBefore(ExpandedRow) + cellH + DetailGap;
+
+    protected override double ExtentHeight => Rows == 0 ? 0 : Pad * 2 + Rows * Pitch - Gap + Extra + HeadingsBefore(Rows - 1);
 
     private void MeasureDetail()
     {
@@ -465,6 +544,7 @@ public sealed class AlbumWall : DeskScroller
     protected override void Realize(double offset, double viewHeight)
     {
         ComputeGeometry();
+        LayOutGroups();
         MeasureDetail();
         int rows = Rows;
         if (rows == 0)
@@ -481,7 +561,28 @@ public sealed class AlbumWall : DeskScroller
         int last = first;
         while (last < rows - 1 && RowTop(last + 1) < offset + viewHeight) last++;
         last = Math.Min(rows - 1, last + 1);
-        int firstIndex = first * columns, lastIndex = Math.Min(albums.Count - 1, (last + 1) * columns - 1);
+        int firstIndex = first < firstOfRow.Count ? firstOfRow[first] : first * columns;
+        int lastIndex = last + 1 < firstOfRow.Count ? firstOfRow[last + 1] - 1 : albums.Count - 1;
+        lastIndex = Math.Min(albums.Count - 1, Math.Max(firstIndex, lastIndex));
+        // the groups' headings (Albums, EPs, Singles…), each above its first row
+        foreach (int r in headingBlocks.Keys.Where(r => r < first || r > last || !headings.ContainsKey(r)).ToList())
+        {
+            Content.Children.Remove(headingBlocks[r]);
+            headingBlocks.Remove(r);
+        }
+        for (int r = first; r <= last; r++)
+        {
+            if (!headings.TryGetValue(r, out string? title)) continue;
+            if (!headingBlocks.TryGetValue(r, out TextBlock? block))
+            {
+                block = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, FontFamily = look.TitleFont, Foreground = look.SecondaryBrush };
+                headingBlocks[r] = block;
+                Content.Children.Add(block);
+            }
+            block.Text = title;
+            Canvas.SetLeft(block, Side);
+            Canvas.SetTop(block, RowTop(r) - offset - HeadingHeight + 10);
+        }
 
         foreach (int i in live.Keys.Where(i => i < firstIndex || i > lastIndex).ToList())
         {
@@ -494,7 +595,7 @@ public sealed class AlbumWall : DeskScroller
             {
                 cell = pool.Count > 0 ? pool.Pop() : MakeCell();
                 cell.Visibility = Visibility.Visible;
-                cell.Bind(albums[i], i, covers, ShowPlayingMark ? PlayingUrl : null, CaptionYear, CaptionType);
+                cell.Bind(albums[i], i, covers, ShowPlayingMark ? PlayingUrl : null, CaptionYear, CaptionType, ShownVersionOf(i));
                 live[i] = cell;
             }
             cell.Focused = i == focused;
@@ -502,7 +603,7 @@ public sealed class AlbumWall : DeskScroller
             cell.Width = cellW;
             cell.Height = cellH;
             cell.CoverSize = cellW;
-            int row = i / columns, col = i % columns;
+            (int row, int col) = i < places.Count ? places[i] : (i / columns, i % columns);
             Canvas.SetLeft(cell, Side + col * (cellW + Gap));
             Canvas.SetTop(cell, RowTop(row) - offset);
         }
@@ -599,8 +700,8 @@ public sealed class AlbumCell : Grid
         Children.Add(artist);
 
         // under the mouse: the cover a little lighter (eased in and out)
-        MouseEnter += (_, _) => shade.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, TimeSpan.FromMilliseconds(140)));
-        MouseLeave += (_, _) => shade.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(220)));
+        MouseEnter += (_, _) => shade.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, Motion.DeskMs(140)));
+        MouseLeave += (_, _) => shade.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, Motion.DeskMs(220)));
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount == 2) DoubleClicked?.Invoke();
@@ -676,15 +777,18 @@ public sealed class AlbumCell : Grid
     /// <summary>The covers in high resolution (Settings › Library): sharper, more memory.</summary>
     public static bool HighRes { get; set; }
 
-    public void Bind(AlbumInfo album, int index, CoverCache covers, string? playingUrl, bool year, bool type)
+    /// <param name="shown">Another version of the album chosen in its open card: its cover and edition are shown on the tile (the tile stays the album's).</param>
+    public void Bind(AlbumInfo album, int index, CoverCache covers, string? playingUrl, bool year, bool type, AlbumInfo? shown = null)
     {
         Album = album;
+        AlbumInfo look0 = shown ?? album;
         Index = index;
         title.Text = album.Title.Length > 0 ? album.Title : "—";
+        if (look0.EditionNote.Length > 0) title.Inlines.Add(new System.Windows.Documents.Run("\u00A0\u00A0(" + look0.EditionNote + ")") { FontSize = Math.Max(8, title.FontSize * 0.82), FontWeight = FontWeights.Normal, Foreground = Brushes.Gray });
         List<string> parts = new() { album.Artist };
         if (year && album.Year.Length > 0) parts.Add(album.Year.Length >= 4 && album.Year[..4].All(char.IsDigit) ? album.Year[..4] : album.Year);
         // its type on a line of its own, between the title and "artist · year"
-        string kind = album.ReleaseType.Length > 0 ? album.ReleaseType : album.Group;
+        string kind = EditionTags.Title(album.ReleaseType.Length > 0 ? album.ReleaseType : album.Group);
         kindText.Text = kind;
         kindText.Visibility = type ? Visibility.Visible : Visibility.Collapsed;
         title.Margin = new Thickness(1, 0, 1, type ? 35 : 19);
@@ -693,7 +797,7 @@ public sealed class AlbumCell : Grid
         cover.Tag = null;
         cover.Background = look.HoverBrush;
         MarkPlaying(playingUrl);
-        string key = album.CoverUrl;
+        string key = look0.CoverUrl;
         if (key.Length == 0) return;
         // (a cover that isn't square shows whole, the rest see-through; in high resolution, the sharp one replaces the small one)
         covers.Request(key, bmp =>

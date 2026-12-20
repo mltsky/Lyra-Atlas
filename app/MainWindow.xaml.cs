@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     private int loveVersion;
 
     /// <summary>Aparece em Configurações e no diagnóstico (F9): serve para conferir qual versão está rodando.</summary>
-    public const string BuildId = "2.38.0";
+    public const string BuildId = "2.70.0";
 
     private bool? titleCompact;
     private int titleVersion;
@@ -102,6 +102,7 @@ public partial class MainWindow : Window
 
         client = new BridgeClient(config);
         client.MessageReceived += m => Dispatcher.InvokeAsync(() => OnMessage(m));
+        StartStreaming();
         client.ConnectionChanged += c => Dispatcher.InvokeAsync(() => OnConnection(c));
 
         gamepad.ButtonPressed += OnPadButton;
@@ -133,6 +134,7 @@ public partial class MainWindow : Window
             miniHotkey.Dispose();
             tray?.Dispose();
             miniWindow?.Close();
+            floatingLyrics?.Close();   // (the floating lyrics go with the app)
             SaveDesktopOnExit();   // (before the window state: it is saved with it)
             SaveWindowState();
             config.Save();
@@ -168,6 +170,9 @@ public partial class MainWindow : Window
         InitRomanization();
         InitMemoryTrim();
         Controls.MiniLyricsView.Scale = config.MiniLyricsScale;
+        library.SetEditionOnly(config.VersionButtonsEditionOnly);
+        LibraryService.AutoEditions = config.AutoEditions;
+        library.SetBundles(config.BundleByVersion, config.BundleByMedia, config.BundleByFormat);
         library.SetAlbumSplit(config.AlbumSplit);   // (what tells same-named albums apart)
         library.SetCategory(config.LibraryCategory);
         HtpcPlayer.Screens.SelectionMark.Motion = config.SelectionMotion;   // the selections' motion, for the whole app   // the library opens on the category shown last
@@ -409,7 +414,7 @@ public partial class MainWindow : Window
     private static void AnimateColor(Brush? brush, Color to, int ms = 180)
     {
         if (brush is SolidColorBrush b && !b.IsFrozen)
-            b.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(to, TimeSpan.FromMilliseconds(ms)));
+            b.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(to, Motion.TvMs(ms)));
     }
 
     private static void AnimateScale(FrameworkElement element, double to, int ms = 160)
@@ -446,7 +451,7 @@ public partial class MainWindow : Window
         if (visible)
         {
             element.Visibility = Visibility.Visible;
-            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(260)));
         }
         else
         {
@@ -489,7 +494,7 @@ public partial class MainWindow : Window
                 }
             };
             element.BeginAnimation(FrameworkElement.MaxHeightProperty, grow);
-            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+            element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(260)));
         }
         else
         {
@@ -503,7 +508,7 @@ public partial class MainWindow : Window
             DoubleAnimation shrink = new(from, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
             shrink.Completed += (_, _) => { if (element.Tag is bool b && !b) element.Visibility = Visibility.Collapsed; };
             element.BeginAnimation(FrameworkElement.MaxHeightProperty, shrink);
-            element.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180)));
+            element.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, Motion.TvMs(180)));
         }
     }
 
@@ -599,6 +604,11 @@ public partial class MainWindow : Window
     private void ApplyEffects()
     {
         EffectsDef fx = T.Effects;
+        SparkleView.Amount = config.SparkleAmount;   // how many of them (Settings › Look)
+        // the animations, each mode's own (Settings › Look › Animations; the mini player's own switch)
+        Motion.Tv = config.TvAnimations;
+        Motion.Desktop = config.DesktopAnimations;
+        Motion.Mini = config.MiniAnimations;
 
         SparkleBack.Stop();
         SparkleFront.Stop();
@@ -635,8 +645,10 @@ public partial class MainWindow : Window
         if (miniWindow == null) return;
         EffectsDef fx = T.Effects;
         bool on = config.MiniParticles && (config.Sparkles ?? fx.Sparkles);
+        // the mini player can have its own kind of particle (Settings › Mini player › Particles), else the main window's
+        string style = config.MiniSparkleStyle is { Length: > 0 } own ? own : config.SparkleStyle ?? fx.SparkleStyle;
         miniWindow.SetSparkles(on, fx.SparkleCount, SparkleColor(fx), fx.SparkleSize, fx.SparkleSpeed, fx.SparkleOpacity,
-            config.SparkleStyle ?? fx.SparkleStyle, fx.SparkleLayer.Equals("back", StringComparison.OrdinalIgnoreCase));
+            style, fx.SparkleLayer.Equals("back", StringComparison.OrdinalIgnoreCase));
     }
 
     private Color SparkleColor(EffectsDef fx) => fx.SparkleColor.ToLowerInvariant() switch
@@ -846,6 +858,12 @@ public partial class MainWindow : Window
                 ? shownStats.Accent
                 : ThemeService.ParseColor(T.Colors.Accent, fallback);
 
+        // the opposite color of the wheel, for the whole interface (Settings › Theme)
+        if (config.DesktopHighlightComplement && shownStats != null)
+        {
+            var (h, s, l) = ColorTools.ToHsl(accent);
+            if (s > 0.08) accent = ColorTools.FromHsl((h + 0.5) % 1.0, s, l);
+        }
         AnimateColor(accentBrush, accent, 400);
 
         screenTheme = MakeScreenTheme();
@@ -908,7 +926,7 @@ public partial class MainWindow : Window
         }
 
         dim = Math.Clamp(dim + config.DimBoost, 0, 0.95);
-        DimLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, TimeSpan.FromMilliseconds(500)));
+        DimLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, Motion.TvMs(500)));
     }
 
     /// <summary>Refaz o desfoque (em segundo plano) quando a intensidade muda; a imagem pronta só é trocada no fim.</summary>
@@ -968,6 +986,7 @@ public partial class MainWindow : Window
             : LyricsStyle.Scroll;
 
         FontFamily font = string.IsNullOrWhiteSpace(config.LyricsFont) ? FontFamily : FontCatalog.Resolve(config.LyricsFont);
+        LyricsPanel.NoAutoScroll = config.LyricsNoAutoScroll;
         LyricsPanel.Configure(style, size, font, text, dim, accentFill, align, config.LyricsItalic, config.LyricsBoldCurrent);
         LyricsPanel.SetDocument(lyrics, loc["np.no_lyrics"]);
         UpdateLyricsVisibility();
@@ -1041,6 +1060,7 @@ public partial class MainWindow : Window
 
     private void OnMessage(JsonElement m)
     {
+        if (StreamHoldsMessage(m)) return;   // (a streaming service's tab is the one playing: MainWindow.Streaming.cs)
         PhoneReplyArrived(m);   // an answer a phone remote waits for (MainWindow.PhoneRemote.cs)
         switch (m.Str("type"))
         {
@@ -1059,6 +1079,7 @@ public partial class MainWindow : Window
                     if (volumeTimer.IsEnabled) state.Volume = keepVolume;   // não deixa o estado do servidor brigar com a rampa
                     bool trackChanged = state.Track?.Url != previousUrl;
                     if (trackChanged) OnTrackChanged();
+                    ListeningState(previousTrack, wasPlaying);
                     // (the song's texts only when the song or its details changed: every state message — a pause, the
                     // volume, the position — redid them, several times a second while songs were being picked)
                     if (trackChanged || !Equals(previousTrack, state.Track)) RefreshTrackText();
@@ -1173,6 +1194,7 @@ public partial class MainWindow : Window
     private async Task SetArtworkAsync(string? base64)
     {
         int version = ++artVersion;
+        lastArtworkBase64 = base64;
 
         if (string.IsNullOrEmpty(base64))
         {

@@ -624,12 +624,17 @@ public sealed class LyricsView : Grid
         return (start, end);
     }
 
+    /// <summary>Lyrics without times of their own don't follow the song: they stay where they're scrolled to
+    /// (Settings › Lyrics).</summary>
+    public bool NoAutoScroll { get; set; }
+
     private void PlaceUnsynced(bool animate)
     {
         if (!CanPlace()) return;
 
         (double start, double end) = UnsyncedRange();
-        double target = DateTime.UtcNow < manualUntil
+        double target = NoAutoScroll ? Math.Clamp(shiftTarget, end, start)
+            : DateTime.UtcNow < manualUntil
             ? Math.Clamp(shiftTarget, end, start)                          // o usuário rolou: mantém onde ele deixou
             : start + (end - start) * Math.Clamp(lastProgress, 0, 1);      // senão, segue a música
 
@@ -646,7 +651,7 @@ public sealed class LyricsView : Grid
             return;
         }
 
-        if (DateTime.UtcNow < manualUntil) return; // o usuário está rolando à mão
+        if (NoAutoScroll || DateTime.UtcNow < manualUntil) return; // o usuário está rolando à mão
 
         (double start, double end) = UnsyncedRange();
         double target = start + (end - start) * Math.Clamp(progress, 0, 1);

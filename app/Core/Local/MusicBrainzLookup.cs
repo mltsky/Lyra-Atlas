@@ -62,9 +62,56 @@ public static class MusicBrainzLookup
         return c;
     }
 
-    /// <summary>One request at a time, at most one a second (MusicBrainz's rule); a 503 (too fast) is tried again.</summary>
+    // ---- what MusicBrainz said is kept on disk (mb-cache): picking between a release's versions again, or asking for the same
+    // search, doesn't go back to the site. A search is kept a week, a release two months.
+
+    private static string CacheFolder => Path.Combine(AppConfig.DataDir, "mb-cache");
+
+    private static string CacheFile(string url)
+    {
+        byte[] hash = System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(url));
+        return Path.Combine(CacheFolder, Convert.ToHexString(hash) + ".json");
+    }
+
+    private static JsonElement? FromCache(string url)
+    {
+        try
+        {
+            string file = CacheFile(url);
+            if (!File.Exists(file)) return null;
+            TimeSpan keep = url.Contains("/release/?", StringComparison.Ordinal) || url.Contains("release?recording=", StringComparison.Ordinal) ? TimeSpan.FromDays(7) : TimeSpan.FromDays(60);
+            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > keep) return null;
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file));
+            return doc.RootElement.Clone();
+        }
+        catch
+        {
+            return null;   // damaged: asked again
+        }
+    }
+
+    private static void ToCache(string url, string text)
+    {
+        try
+        {
+            Directory.CreateDirectory(CacheFolder);
+            File.WriteAllText(CacheFile(url), text);
+        }
+        catch
+        {
+            // not kept: asked again next time
+        }
+    }
+
+    /// <summary>True when this release (or search) is already kept on disk.</summary>
+    public static bool IsCached(string id) => Regex.IsMatch(id, "^[0-9a-f-]{36}$") && File.Exists(CacheFile(ReleaseUrl(id)));
+
+    private static string ReleaseUrl(string id) => $"https://musicbrainz.org/ws/2/release/{id}?fmt=json&inc=recordings+artist-credits+labels+release-groups+genres+recording-level-rels+work-rels+work-level-rels+artist-rels";
+
+    /// <summary>One request at a time, at most one a second (MusicBrainz's rule); a 503 (too fast) is tried again. What was asked before comes from disk.</summary>
     private static async Task<JsonElement?> Fetch(string url, CancellationToken token)
     {
+        if (FromCache(url) is JsonElement cached) return cached;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             await Gate.WaitAsync(token).ConfigureAwait(false);
@@ -78,6 +125,7 @@ public static class MusicBrainzLookup
                 if (!response.IsSuccessStatusCode) return null;
                 string text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
                 using JsonDocument doc = JsonDocument.Parse(text);
+                ToCache(url, text);
                 return doc.RootElement.Clone();
             }
             finally
@@ -119,11 +167,36 @@ public static class MusicBrainzLookup
         return list.Where(c => c.Id.Length > 0).OrderByDescending(c => c.Score).ToList();
     }
 
+    /// <summary>The releases a recording (found by its sound) is on: the same kind of list a search gives (a release with as many songs as here first).</summary>
+    public static async Task<List<Candidate>> SearchByRecordings(IEnumerable<string> recordingIds, int trackCount, CancellationToken token)
+    {
+        Dictionary<string, Candidate> found = new();
+        int order = 0;
+        foreach (string recording in recordingIds.Where(i => Regex.IsMatch(i, "^[0-9a-f-]{36}$")).Distinct().Take(3))
+        {
+            JsonElement? root = await Fetch($"https://musicbrainz.org/ws/2/release?recording={recording}&inc=artist-credits+labels+release-groups+media&fmt=json&limit=40", token).ConfigureAwait(false);
+            if (root is not JsonElement r) continue;
+            foreach (JsonElement rel in r.Arr("releases"))
+            {
+                string id = rel.Str("id") ?? "";
+                if (id.Length == 0 || found.ContainsKey(id)) continue;
+                List<JsonElement> media = rel.Arr("media").ToList();
+                int tracks = media.Sum(m => (int)m.Num("track-count"));
+                string formats = string.Join(" + ", media.Select(m => m.Str("format") ?? "").Where(f => f.Length > 0).GroupBy(f => f)
+                                                  .Select(g => g.Count() > 1 ? g.Count() + "×" + g.Key : g.Key));
+                string label = rel.Arr("label-info").Select(l => l.Obj("label")?.Str("name") ?? "").FirstOrDefault(n => n.Length > 0) ?? "";
+                int rank = 90 - order++ + (trackCount > 0 && tracks == trackCount ? 15 : 0) - (rel.Str("status") is string s && s != "Official" ? 10 : 0);
+                found[id] = new Candidate(id, rel.Str("title") ?? "", Credit(rel), rel.Str("date") ?? "", rel.Str("country") ?? "", formats, tracks, label, TypeOf(rel.Obj("release-group")), rank);
+            }
+        }
+        return found.Values.OrderByDescending(c => c.Score).ToList();
+    }
+
     /// <summary>The whole release (its tracks, artists, label, type, genres).</summary>
     public static async Task<Release?> Get(string id, CancellationToken token)
     {
         if (!Regex.IsMatch(id, "^[0-9a-f-]{36}$")) return null;
-        JsonElement? root = await Fetch($"https://musicbrainz.org/ws/2/release/{id}?fmt=json&inc=recordings+artist-credits+labels+release-groups+genres+recording-level-rels+work-rels+work-level-rels+artist-rels", token).ConfigureAwait(false);
+        JsonElement? root = await Fetch(ReleaseUrl(id), token).ConfigureAwait(false);
         if (root is not JsonElement r) return null;
         Release rel = new()
         {
@@ -274,8 +347,14 @@ public static class MusicBrainzLookup
     {
         try
         {
+            // (kept on disk with the rest of what MusicBrainz said: seen once, never downloaded again)
+            string file = Path.Combine(CacheFolder, "cover-" + Regex.Replace(releaseId, "[^0-9a-f-]", "") + ".jpg");
+            if (File.Exists(file)) return await File.ReadAllBytesAsync(file, token).ConfigureAwait(false);
             using HttpResponseMessage response = await Http.GetAsync($"https://coverartarchive.org/release/{releaseId}/front-250", token).ConfigureAwait(false);
-            return response.IsSuccessStatusCode ? await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false) : null;
+            if (!response.IsSuccessStatusCode) return null;
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+            try { Directory.CreateDirectory(CacheFolder); File.WriteAllBytes(file, bytes); } catch { /* not kept */ }
+            return bytes;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

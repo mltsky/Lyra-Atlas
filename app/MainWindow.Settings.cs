@@ -157,6 +157,16 @@ public partial class MainWindow
         menuPopup.Show(title, items);
     }
 
+    private string SoundPackLabel() => config.SoundPack ?? loc["value.theme_default"] + " (" + SoundService.Resolve(T.Ui.SoundPack) + ")";
+
+    private void CycleSoundPack(int d)
+    {
+        string?[] packs = new string?[] { null }.Concat(SoundService.PackNames()).ToArray();
+        config.SoundPack = CycleChoice(packs, config.SoundPack, d);
+        ApplySoundConfig();
+        sound.Play(UiSound.Select);
+    }
+
     private void BeginCategory(string titleKey)
     {
         SettingCategory category = new() { TitleKey = LabelFor(titleKey) };
@@ -588,9 +598,49 @@ public partial class MainWindow
             config.Save();
             RefreshSettings();
         }));
+        // the floating lyrics: the line being sung on its own over everything
+        AddRow("settings.floating_lyrics", () => "…", null, () => Dispatcher.BeginInvoke(new Action(ToggleFloatingLyrics)));
+        AddRow("settings.floating_lyrics_hotkey", () => string.IsNullOrEmpty(config.FloatingLyricsHotkey) ? loc["value.off"] : config.FloatingLyricsHotkey, d =>
+        {
+            string[] choices = { "Ctrl+Alt+L", "Ctrl+Shift+L", "Win+Alt+L", "" };
+            config.FloatingLyricsHotkey = choices[Wrap(Math.Max(0, Array.IndexOf(choices, config.FloatingLyricsHotkey)), choices.Length, d)];
+            ApplyFloatingLyricsHotkey();
+        }, () => ShortcutCapture.Ask(loc["settings.floating_lyrics_hotkey"], config.FloatingLyricsHotkey, loc["shortcut.press_hint"], text =>
+        {
+            config.FloatingLyricsHotkey = text;
+            ApplyFloatingLyricsHotkey();
+            config.Save();
+            RefreshSettings();
+        }));
+        AddRow("settings.floating_lyrics_ontop", () => OnOff(config.FloatingLyricsOnTop), _ =>
+        {
+            config.FloatingLyricsOnTop = !config.FloatingLyricsOnTop;
+            RepaintFloatingLyrics();
+        });
+        AddRow("settings.floating_lyrics_shadow", () => OnOff(config.FloatingLyricsShadow), _ =>
+        {
+            config.FloatingLyricsShadow = !config.FloatingLyricsShadow;
+            RepaintFloatingLyrics();
+        });
+        AddRow("settings.floating_lyrics_italic", () => OnOff(config.FloatingLyricsItalic), _ =>
+        {
+            config.FloatingLyricsItalic = !config.FloatingLyricsItalic;
+            RepaintFloatingLyrics();
+        });
+        AddRow("settings.floating_lyrics_roman", () => OnOff(config.FloatingLyricsRoman), _ =>
+        {
+            config.FloatingLyricsRoman = !config.FloatingLyricsRoman;
+            RepaintFloatingLyrics();
+        });
+        AddRow("settings.floating_lyrics_size", () => $"{(int)config.FloatingLyricsSize} px", d =>
+        {
+            config.FloatingLyricsSize = Math.Clamp(config.FloatingLyricsSize + d * 2, 14, 96);
+            RepaintFloatingLyrics();
+        });
         AddRow("settings.quick_size", () => loc["value.size_" + config.QuickSearchSize], d =>
             config.QuickSearchSize = CycleOption(new[] { "small", "medium", "large" }, config.QuickSearchSize, d));
         AddRow("settings.quick_topmost", () => OnOff(config.QuickSearchTopmost), d => config.QuickSearchTopmost = !config.QuickSearchTopmost);
+        AddRow("settings.quick_romanized", () => OnOff(config.QuickSearchRomanized), d => config.QuickSearchRomanized = !config.QuickSearchRomanized);
         AddRow("settings.quick_corners", () => loc["value.corners_" + config.QuickSearchCorners], d =>
             config.QuickSearchCorners = config.QuickSearchCorners == "round" ? "square" : "round");
         AddRow("settings.quick_blur", () => loc["value.blur_" + config.QuickSearchBlur], d =>
@@ -672,6 +722,11 @@ public partial class MainWindow
             config.AccentFromAlbum = !config.AccentFromAlbum;
             UpdateAccent();
         });
+        AddRow("desktop.set_highlight_complement", () => OnOff(config.DesktopHighlightComplement), d =>
+        {
+            config.DesktopHighlightComplement = !config.DesktopHighlightComplement;
+            UpdateAccent();
+        });
         AddRow("settings.theme", () => T.Name, CycleTheme);
         AddRow("settings.icons",
             () => string.IsNullOrEmpty(config.IconPack) ? loc["value.theme_default"] : config.IconPack,
@@ -738,7 +793,7 @@ public partial class MainWindow
         {
             config.ScreenDim = Math.Round(Math.Clamp(EffectiveScreenDim + d * 0.05, 0, 0.95), 2);
             if (page != ScreenId.NowPlaying)
-                ScreenDim.BeginAnimation(OpacityProperty, new DoubleAnimation(EffectiveScreenDim, TimeSpan.FromMilliseconds(180)));
+                ScreenDim.BeginAnimation(OpacityProperty, new DoubleAnimation(EffectiveScreenDim, Motion.TvMs(180)));
         });
 
         BeginSub("settings.sub.lists");
@@ -786,6 +841,18 @@ public partial class MainWindow
         {
             config.SparkleStyle = CycleChoice(new string?[] { null, "sparkle", "bokeh", "hexagons", "stars", "dust" }, config.SparkleStyle, d);
             ApplyEffects();
+        });
+        // how many particles float about (1 = the theme's own count, up to 4)
+        AddRow("settings.sparkle_amount", () => "×" + config.SparkleAmount.ToString("0.#", CultureInfo.CurrentCulture), d =>
+        {
+            config.SparkleAmount = Math.Round(Math.Clamp(config.SparkleAmount + d * 0.5, 0.5, 4), 1);
+            ApplyEffects();
+        });
+        // the TV mode's animations, all at once
+        AddRow("settings.tv_animations", () => OnOff(config.TvAnimations), d =>
+        {
+            config.TvAnimations = !config.TvAnimations;
+            Motion.Tv = config.TvAnimations;
         });
         AddRow("settings.transition", () => ChoiceLabel("value.transition_", config.Transition), d =>
             config.Transition = CycleChoice(new string?[] { null, "slide", "rise", "fade", "none" }, config.Transition, d));
@@ -1033,6 +1100,12 @@ public partial class MainWindow
             config.LyricsAlign = CycleOption(new[] { "theme", "left", "center", "right" }, config.LyricsAlign, d);
             ConfigureLyrics();
         });
+        // lyrics with no times of their own: they stay where they're scrolled to
+        AddRow("settings.lyrics_no_autoscroll", () => OnOff(config.LyricsNoAutoScroll), d =>
+        {
+            config.LyricsNoAutoScroll = !config.LyricsNoAutoScroll;
+            ConfigureLyrics();
+        });
         AddRow("settings.lyrics_italic", () => OnOff(config.LyricsItalic), d =>
         {
             config.LyricsItalic = !config.LyricsItalic;
@@ -1243,13 +1316,7 @@ public partial class MainWindow
             ApplySoundConfig();
             sound.Play(UiSound.Select);
         });
-        AddRow("settings.sound_pack", () => config.SoundPack ?? loc["value.theme_default"] + " (" + SoundService.Resolve(T.Ui.SoundPack) + ")", d =>
-        {
-            string?[] packs = new string?[] { null }.Concat(SoundService.PackNames()).ToArray();
-            config.SoundPack = CycleChoice(packs, config.SoundPack, d);
-            ApplySoundConfig();
-            sound.Play(UiSound.Select);
-        });
+        AddRow("settings.sound_pack", SoundPackLabel, CycleSoundPack);
         AddRow("settings.sound_move", () => OnOff(config.SoundMove), d =>
         {
             config.SoundMove = !config.SoundMove;
@@ -1279,6 +1346,41 @@ public partial class MainWindow
             config.RatePopupMode = CycleOption(new[] { "track", "album", "both" }, config.RatePopupMode, d));
         AddRow("settings.rate_popup_favorite", () => OnOff(config.RatePopupFavorite), d => config.RatePopupFavorite = !config.RatePopupFavorite);
         AddRow("settings.search_live", () => OnOff(config.SearchLive), d => config.SearchLive = !config.SearchLive);
+        // an artist's albums in groups by release type (Albums, EPs, Singles…), with headings
+        AddRow("settings.group_release_type", () => OnOff(config.GroupByReleaseType), d =>
+        {
+            config.GroupByReleaseType = !config.GroupByReleaseType;
+            libraryScreen.Restyle();
+        });
+        AddRow("settings.version_folders", () => OnOff(config.VersionFolders), _ =>
+        {
+            config.VersionFolders = !config.VersionFolders;
+            HtpcPlayer.Core.Local.TagTools.VersionFolders = config.VersionFolders;
+        });
+        AddRow("settings.bundle_version", () => OnOff(config.BundleByVersion), _ =>
+        {
+            config.BundleByVersion = !config.BundleByVersion;
+            LibraryService.AutoEditions = config.AutoEditions;
+            library.SetBundles(config.BundleByVersion, config.BundleByMedia, config.BundleByFormat);
+        });
+        AddRow("settings.bundle_media", () => OnOff(config.BundleByMedia), _ =>
+        {
+            config.BundleByMedia = !config.BundleByMedia;
+            LibraryService.AutoEditions = config.AutoEditions;
+            library.SetBundles(config.BundleByVersion, config.BundleByMedia, config.BundleByFormat);
+        });
+        AddRow("settings.version_edition_only", () => OnOff(config.VersionButtonsEditionOnly), _ =>
+        {
+            config.VersionButtonsEditionOnly = !config.VersionButtonsEditionOnly;
+            library.SetEditionOnly(config.VersionButtonsEditionOnly);
+        });
+        AddRow("settings.song_version_badge", () => OnOff(config.SongVersionBadge), _ => config.SongVersionBadge = !config.SongVersionBadge);
+        AddRow("settings.bundle_format", () => OnOff(config.BundleByFormat), _ =>
+        {
+            config.BundleByFormat = !config.BundleByFormat;
+            LibraryService.AutoEditions = config.AutoEditions;
+            library.SetBundles(config.BundleByVersion, config.BundleByMedia, config.BundleByFormat);
+        });
         AddRow("settings.album_split", () => loc["value.split_" + config.AlbumSplit], d =>
         {
             config.AlbumSplit = CycleOption(new[] { "none", "media", "release", "edition", "folder" }, config.AlbumSplit, d);
@@ -1375,47 +1477,9 @@ public partial class MainWindow
             }
         }
 
-        BeginCategory("settings.cat.mini");
-        AddRow("settings.mini_open", () => "…", null, () => ShowMini());
-        string? miniGroup = null;
-        foreach (MiniSetting setting in ((IScreenHost)this).MiniSettings)
-        {
-            if (setting.Group != miniGroup)
-            {
-                miniGroup = setting.Group;
-                BeginSub("settings.mini_tab_" + miniGroup);   // Look, Now playing, Window, Behavior: a submenu each
-            }
-            AddRow(setting.LabelKey, setting.Value, setting.Change, setting.Activate);
-        }
-
-        BuildPlayerSettings();
-        BuildTagToolSettings();
-
-        if (!(IsStandalone && config.HideMusicBee)) BuildMusicBeeSettings();
-
-        BeginCategory("settings.cat.addons");
-        AddRow("settings.addons_themes", () => AddonCount(AddonKind.Theme).ToString(), null, () => OpenAddonList(AddonKind.Theme));
-        AddRow("settings.addons_sounds", () => AddonCount(AddonKind.Sound).ToString(), null, () => OpenAddonList(AddonKind.Sound));
-        AddRow("settings.addons_icons", () => AddonCount(AddonKind.Icons).ToString(), null, () => OpenAddonList(AddonKind.Icons));
-        AddRow("settings.addons_plugins", () => AddonCount(AddonKind.Plugin).ToString(), null, () => OpenAddonList(AddonKind.Plugin));
-        AddRow("settings.addons_reload", () => "…", null, () => { PluginService.Reload(); ShowToast(loc.Format("addons.reloaded", PluginService.All.Count)); });
-        // each add-on with settings of its own (Soulseek's folder and account, the server's…), right here
-        List<PluginInfo> withSettings = PluginService.All.Where(p => p.Manifest.Settings.Count > 0).OrderBy(p => p.Manifest.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        if (withSettings.Count > 0)
-        {
-            AddHeader("settings.addons_settings");
-            foreach (PluginInfo plugin in withSettings)
-            {
-                PluginInfo p = plugin;
-                AddRow(p.Manifest.Name, () => OnOff(p.Enabled) + "  ›", null, () => ShowSourceSettingsTv(p, null));
-            }
-        }
-        BeginSub("settings.addons_install");
-        AddRow("settings.addons_install_file", () => "…", null, InstallFromFile);
-        AddRow("settings.addons_install_folder", () => "…", null, InstallFromFolder);
-        AddRow("settings.addons_open_folder", () => "…", null, OpenAddonsFolder);
+        // ---- the video plugin's settings (music videos, YouTube's TV app): a submenu of Videos
         MusicOnly(true);
-        BeginSub("settings.video_header");
+        BeginSub("settings.video_header");   // (a submenu of Videos; Media Center leaves it out)
         AddRow("settings.video_button", () => OnOff(config.NowPlayingVideoButton), d =>
         {
             config.NowPlayingVideoButton = !config.NowPlayingVideoButton;
@@ -1456,6 +1520,39 @@ public partial class MainWindow
             config.YoutubeTvAdBlock = !config.YoutubeTvAdBlock;
             _ = RegisterTvScriptAsync();
         });
+        MusicOnly(false);
+
+        BeginCategory("settings.cat.mini");
+        AddRow("settings.mini_open", () => "…", null, () => ShowMini());
+        string? miniGroup = null;
+        foreach (MiniSetting setting in ((IScreenHost)this).MiniSettings)
+        {
+            if (setting.Group != miniGroup)
+            {
+                miniGroup = setting.Group;
+                BeginSub("settings.mini_tab_" + miniGroup);   // Look, Now playing, Window, Behavior: a submenu each
+            }
+            AddRow(setting.LabelKey, setting.Value, setting.Change, setting.Activate);
+        }
+
+        BuildPlayerSettings();
+        BuildTagToolSettings();
+
+        if (!(IsStandalone && config.HideMusicBee)) BuildMusicBeeSettings();
+
+        // ---- Add-ons: one list (install first, then what is installed in sections); an add-on's own page has its settings
+        BeginCategory("settings.cat.addons");
+        AddRow("settings.addons_install", () => "…", null, InstallFromFile);
+        AddAddonSection("settings.addons_plugins", AddonKind.Plugin);   // (all of them together: streaming, Soulseek, the media server, YouTube...)
+        // themes, sound packs and icon packs: one row each that cycles through them (the same as in Appearance and Sound); a
+        // Manage row opens the list, to delete, hide or restore one
+        AddHeader("addons.section_looks");
+        AddRow("settings.theme", () => T.Name, CycleTheme);
+        AddRow("addons.manage_themes", () => AddonCount(AddonKind.Theme).ToString(), null, () => OpenAddonList(AddonKind.Theme));
+        AddRow("settings.sound_pack", SoundPackLabel, CycleSoundPack);
+        AddRow("addons.manage_sounds", () => AddonCount(AddonKind.Sound).ToString(), null, () => OpenAddonList(AddonKind.Sound));
+        AddRow("settings.icons", () => string.IsNullOrEmpty(config.IconPack) ? loc["value.theme_default"] : config.IconPack, CycleIcons);
+        AddRow("addons.manage_icons", () => AddonCount(AddonKind.Icons).ToString(), null, () => OpenAddonList(AddonKind.Icons));
         MusicOnly(false);
 
         BeginCategory("settings.cat.advanced");

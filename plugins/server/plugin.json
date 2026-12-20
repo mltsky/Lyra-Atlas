@@ -1,6 +1,6 @@
 {
   "id": "media-server",
-  "name": "Media server",
+  "name": "Media Server",
   "version": "1.0.0",
   "author": "Lyra",
   "description": "Stream your music library to your phone and other computers, at home or away: works with Subsonic apps (Symfonium, Feishin, DSub, Substreamer...), and serves Lyra's music videos and Atlas' films and shows to Lyra's own apps.",

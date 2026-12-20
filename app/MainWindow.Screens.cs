@@ -68,7 +68,23 @@ public partial class MainWindow : IScreenHost
     void IScreenHost.QueueWith(QueueMode mode, IReadOnlyList<string> urls) => QueueWithCore(mode, urls);
     void IScreenHost.SetFavorite(string url, bool value) => SetFavoriteCore(url, value);
     void IScreenHost.SetBan(string url, bool value) => SetBanCore(url, value);
+    void IScreenHost.SaveAlbumArt(string url, string suggestedName)
+    {
+        string name = suggestedName;
+        foreach (char bad in System.IO.Path.GetInvalidFileNameChars()) name = name.Replace(bad, ' ');
+        if (name.Trim().Length == 0) name = "cover";
+        PickFolder(loc["tags.cover_save"].TrimEnd('\u2026', '.'),
+            folder => client.Send(new { cmd = "save_cover", url, to = System.IO.Path.Combine(folder, name.Trim() + ".jpg") }));
+    }
+
     void IScreenHost.ChooseArtistPicture(string artist) => _ = ChooseArtistPictureAsync(artist, background: false);
+
+    IReadOnlyList<string> Controls.Desktop.IDesktopHost.TagNames => TagNames;
+
+    void Controls.Desktop.IDesktopHost.AskTagNames() => AskTagNames();
+
+    string Controls.Desktop.IDesktopHost.UseCustomTag(string name) => UseCustomTag(name);
+
     void IScreenHost.ChooseArtistBackground(string artist) => _ = ChooseArtistPictureAsync(artist, background: true);
     void IScreenHost.RequestTrackLengths(IReadOnlyList<string> urls) => client.Send(new { cmd = "get_track_lengths", urls = urls.Take(400).ToList() });
 
@@ -227,6 +243,13 @@ public partial class MainWindow : IScreenHost
         {
             config.SoundtrackCoversRechecked = true;
             covers.Forget(library.AllTracks.Where(t => t.Category == "soundtracks").SelectMany(t => new[] { t.Url, t.CoverUrl }).Where(u => u.Length > 0).Distinct().ToList());
+            config.Save();
+        }
+        // once: the covers of songs on discs with artwork in only some songs (they showed the folder's picture before)
+        if (library.Loaded && client.IsLocal && !config.DiscCoversRechecked)
+        {
+            config.DiscCoversRechecked = true;
+            covers.Forget(library.AllTracks.Where(t => t.DiscNo > 1 || t.DiscTotal > 1).Select(t => t.Url).Distinct().ToList());
             config.Save();
         }
         if (page == ScreenId.Library) libraryScreen.DataChanged();
@@ -462,16 +485,16 @@ public partial class MainWindow : IScreenHost
             fadeOut.Completed += (_, _) => { if (page != from) outgoing.Visibility = Visibility.Collapsed; };
             outgoing.BeginAnimation(OpacityProperty, fadeOut);
             if (slides)
-                outShift.BeginAnimation(axis, new DoubleAnimation(-direction * distance, TimeSpan.FromMilliseconds(ms * 0.73))
+                outShift.BeginAnimation(axis, new DoubleAnimation(-direction * distance, Motion.TvMs(ms * 0.73))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
                 });
 
             incoming.Visibility = Visibility.Visible;
             incoming.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.35) });
+                new DoubleAnimation(0, 1, Motion.TvMs(ms)) { BeginTime = TimeSpan.FromMilliseconds(ms * 0.35) });
             if (slides)
-                inShift.BeginAnimation(axis, new DoubleAnimation(direction * distance, 0, TimeSpan.FromMilliseconds(ms * 1.15))
+                inShift.BeginAnimation(axis, new DoubleAnimation(direction * distance, 0, Motion.TvMs(ms * 1.15))
                 {
                     BeginTime = TimeSpan.FromMilliseconds(ms * 0.35),
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
@@ -480,7 +503,7 @@ public partial class MainWindow : IScreenHost
 
         // Escurecimento atrás das telas cheias (configurável)
         double dim = target == ScreenId.NowPlaying ? 0 : EffectiveScreenDim;
-        ScreenDim.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, TimeSpan.FromMilliseconds(320)));
+        ScreenDim.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, Motion.TvMs(320)));
 
         (from == ScreenId.NowPlaying ? null : PageOf(from))?.OnHide();
         CurrentPage()?.OnShow();
@@ -789,6 +812,7 @@ public partial class MainWindow : IScreenHost
             items.Add(new PopupItem { Label = loc.Format("bio.go_album", t.Album), Activate = JumpToAlbum });
 
         items.Add(ArtistFavItem(TrackArtistName(t)));
+        items.Add(new PopupItem { Label = loc["artistinfo.menu"], Activate = () => ShowArtistInfoTv(TrackArtistName(t)) });
         if (AlbumFavItem(t.Url) is PopupItem albumFav) items.Add(albumFav);
         items.Add(new PopupItem { Label = loc["bio.go_queue"], Activate = () => Navigate(ScreenId.Queue) });
 
@@ -859,9 +883,9 @@ public partial class MainWindow : IScreenHost
         RequestQueue("bio", Math.Max(0, neighborCurrent - 4), neighborCurrent < 0 ? 30 : 12);
 
         CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-        BioShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(620, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-500, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-        NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, TimeSpan.FromMilliseconds(420)));
+        BioShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(620, 0, Motion.TvMs(420)) { EasingFunction = ease });
+        NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-500, Motion.TvMs(420)) { EasingFunction = ease });
+        NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, Motion.TvMs(420)));
         RefreshHints();
     }
 
@@ -880,8 +904,8 @@ public partial class MainWindow : IScreenHost
 
         if (!immediate)
         {
-            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });
-            NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(ms)));
+            NpShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, Motion.TvMs(ms)) { EasingFunction = ease });
+            NowPlayingPage.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.TvMs(ms)));
         }
         RefreshHints();
     }
@@ -1131,7 +1155,7 @@ public partial class MainWindow : IScreenHost
         BgImage.Source = blurred;
         BackgroundDef b = T.Background;
         double dim = Math.Clamp(b.DimMin + (b.DimMax - b.DimMin) * luminance + config.DimBoost, 0, 0.95);
-        DimLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, TimeSpan.FromMilliseconds(900)));
+        DimLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(dim, Motion.TvMs(900)));
     }
 
     private void AdvanceArtistFrame()
@@ -1160,9 +1184,9 @@ public partial class MainWindow : IScreenHost
         SplashTitle.Text = SplashTitleText();
         SplashSub.Text = AppMode.Movies ? loc["splash.m_ready"] : loc["status.connecting"];
 
-        SplashTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)));
-        SplashSub.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(1200)) { BeginTime = TimeSpan.FromMilliseconds(500) });
-        SplashLine.BeginAnimation(WidthProperty, new DoubleAnimation(0, 280, TimeSpan.FromMilliseconds(1100))
+        SplashTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(900)));
+        SplashSub.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(1200)) { BeginTime = TimeSpan.FromMilliseconds(500) });
+        SplashLine.BeginAnimation(WidthProperty, new DoubleAnimation(0, 280, Motion.TvMs(1100))
         {
             BeginTime = TimeSpan.FromMilliseconds(250),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
@@ -1359,7 +1383,7 @@ public partial class MainWindow : IScreenHost
         SplashSub.Text = loc["splash.ready"];
         SplashLayer.BeginAnimation(OpacityProperty, null);
         SplashLayer.Visibility = Visibility.Visible;
-        SplashLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300)));
+        SplashLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(300)));
 
         DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(2400) };
         timer.Tick += (_, _) =>
@@ -1405,8 +1429,8 @@ public partial class MainWindow : IScreenHost
 
         DoubleAnimation layerIn = new(0, 1, TimeSpan.FromMilliseconds(380));
         SplashLayer.BeginAnimation(OpacityProperty, layerIn);
-        SplashTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(520)) { BeginTime = TimeSpan.FromMilliseconds(180) });
-        SplashLine.BeginAnimation(WidthProperty, new DoubleAnimation(0, 280, TimeSpan.FromMilliseconds(700))
+        SplashTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(520)) { BeginTime = TimeSpan.FromMilliseconds(180) });
+        SplashLine.BeginAnimation(WidthProperty, new DoubleAnimation(0, 280, Motion.TvMs(700))
         {
             BeginTime = TimeSpan.FromMilliseconds(220),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
@@ -1420,7 +1444,7 @@ public partial class MainWindow : IScreenHost
             DoubleAnimation textOut = new(0, TimeSpan.FromMilliseconds(380));
             textOut.Completed += (_, _) => Close();
             SplashTitle.BeginAnimation(OpacityProperty, textOut);
-            SplashLine.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(380)));
+            SplashLine.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.TvMs(380)));
         };
         hold.Start();
     }

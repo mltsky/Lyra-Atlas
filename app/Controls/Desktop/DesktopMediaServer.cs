@@ -24,6 +24,7 @@ public sealed class DesktopMediaServer : Grid
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Margin = new Thickness(26, 20, 6, 20) };
     private readonly StackPanel body = new() { Margin = new Thickness(0, 0, 18, 0) };   // (the scroll bar near the card's edge)
     private readonly StackPanel status = new();
+    private DeskFloat? floating;   // dragged by its heading, left where it was put
     private MediaServerLink? link;
     private PluginSettingsForm? form;
 
@@ -69,8 +70,8 @@ public sealed class DesktopMediaServer : Grid
             CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
             TranslateTransform rise = new(0, 18);
             card.RenderTransform = rise;
-            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
         }
         Focus();
     }
@@ -113,6 +114,8 @@ public sealed class DesktopMediaServer : Grid
         head.Children.Add(close);
         head.Children.Add(new TextBlock { Text = link.Plugin.Manifest.Name, FontSize = 19, FontWeight = FontWeights.SemiBold, FontFamily = look.TitleFont, Foreground = look.TextBrush });
         body.Children.Add(head);
+        floating ??= DeskFloat.Make(this, card, host.Config, "server");
+        floating.DragBy(head);
 
         if (!host.SourceAllowed(link.Plugin))
         {

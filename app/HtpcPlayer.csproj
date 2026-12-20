@@ -16,7 +16,7 @@
     <AssemblyName>Lyra</AssemblyName>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>2.38.0</Version>
+    <Version>2.70.0</Version>
     <Product>Music Player</Product>
     <!-- Só o VLC de 64 bits (o app é publicado como win-x64); economiza ~80 MB -->
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
@@ -48,6 +48,7 @@
     <None Update="Plugins\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="Sounds\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
     <None Update="Languages\*.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Update="Tools\**\*"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory><CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory></None>
     <!-- The control API's guide travels with both apps (Music Player and Media Center are published into the same folder) -->
     <None Include="..\docs\control-api.md" Link="Docs\Control API.md"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory><CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory></None>
   </ItemGroup>
@@ -88,6 +89,9 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\movies.ico" />
     <Resource Include="Assets\lyra.png" />
+    <Resource Include="Assets\discord.png" />
+    <Resource Include="Assets\lastfm.png" />
+    <Resource Include="Assets\listenbrainz.png" />
     <Resource Include="Assets\atlas.png" />
   </ItemGroup>
 

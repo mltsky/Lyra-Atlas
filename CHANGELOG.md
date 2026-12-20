@@ -1,7 +1,470 @@
 # Changelog
 
+## 2.70.0
+
+- Floating lyrics: new "Always on top" switch (Settings > Lyrics); on by default, off lets other windows cover them.
+- Wave progress bar, Line style: much smaller (8, 12 or 16 px by the height setting), and both ends stay pinned on the baseline.
+- Wave progress bar: faster. The columns' mapping is worked out once, no allocations per frame, pens and geometry are reused, and it stops redrawing while the sound is silent.
+
+## 2.69.0
+
+- Desktop: the booklet's buttons (width, pages, close) answer clicks again (the window's title bar was taking them).
+- Floating lyrics: they open back on a screen when the saved spot is off every screen, show a faint note between lines (so they can be found and dragged), and log where they opened.
+- Wave progress bar: new "Line" style, a single thin line rising with the sound (Settings > Visualizer).
+- build.ps1: an old Java on the PATH (Java 8) is passed over for Android Studio's JDK, so the Android app builds.
+
+## 2.68.0
+
+- Desktop: an optional wave progress bar (Settings › Visualizer › Wave progress bar): the position bar moves as waves with the live sound, the part played in the accent color and the rest faint. Style (wave or bars) and height (low, medium, high) can be chosen.
+- ListenBrainz icon: now the real mark's hexagon as a plain transparent outline, the size of the Last.fm icon.
+- Fixed the build error in the TV settings' ListenBrainz row.
+
+## 2.67.0
+
+- ListenBrainz: scrobbling and "now playing" like Last.fm, signed in with your user token (listenbrainz.org/settings) through a small glass card, a top-bar button, and Settings › Listening (also in TV settings). Listens wait offline and go later; it uses the same artist choice as Last.fm.
+- Settings › Listening › Top bar icons: switches to hide the Discord, Last.fm and ListenBrainz icons (their settings keep working).
+- The ListenBrainz icon is a placeholder until the real picture is added (Assets/listenbrainz.png).
+
+## 2.66.0
+
+- TV mode: the version pill also shows in compact rows (it was hidden there), a little smaller.
+- TV mode: in compact rows the faint note after a title ((Remix), (A Cappella)...) sits right after the name, before the artist.
+
+## 2.65.0
+
+- The Last.fm sign-in card takes typing: letters typed in it no longer jump to an album in the library behind it.
+
+## 2.64.0
+
+- Turning on Last.fm scrobbling (the top-bar button or Settings › Listening) without a login opens a small frosted-glass card: user name, password with a *Show password* switch, and *Sign in* (with the API key and secret too when the app has none of its own). Scrobbling turns on once you are signed in; the password is never kept.
+
+## 2.63.0
+
+- TV mode: a song's version (remix, live, instrumental…) is a pill with an outline at the far right of its row, before the heart and the length; what the title says after the name — (Remix), (A Cappella), - Live Session — is small and faint after it, as in the desktop mode.
+- Last.fm: the app can bring its own API key (`app/Core/Listening/LastFmApp.cs`: register one at last.fm/api/account/create and put the key and secret there before building). With it, people only sign in with their user name and password and the key and secret rows are hidden; empty, everyone uses their own key, as before.
+
+## 2.62.0
+
+- Add-ons wouldn't install ("needs Lyra 2.61.0"): `build.ps1` built with its own old default version (2.38.0) whatever the project said. It now uses the version in `app/HtpcPlayer.csproj` unless `-Version` is given.
+- `build.ps1` packs the YouTube Music and Spotify plugins too, and keeps logs: `build-plugins.log` (all the plugins) and `build-android.log` (Lyra Remote; also says why it was skipped).
+- The streaming buttons show up in the desktop mode right after the plugin is installed or switched on (no restart).
+- Streaming buttons use a picture of the plugin (`icon.png` in its folder: replace it to change the button); a sign-in pop-up (Google, Facebook, Apple) now opens as a real pop-up, which Spotify's "Continue with" needs; the tab logs its pages to the trace.
+- Last.fm settings: *Artist sent* (song artist, album artist, or both fields — the default, as before) and *Composer as artist (classical)* for songs in a folder set as Classical (no composer: sent as usual). They apply to the scrobbles, "now playing" and loves.
+- Add-ons: every plugin (YouTube Music, Spotify, Soulseek, Media Server, YouTube Music Videos) is in one *Plugins* list, with each name capitalized. The Discord and Last.fm icons are no longer cut off at the edge.
+- The Discord, Last.fm, YouTube Music and Spotify buttons use their logos (outlines, drawn small like the other icons, in the theme's colors; lit when on or open).
+- Add-ons page: Theme, Sound pack and Icon pack are one row each that cycles through the installed ones, with a *Manage…* row for delete, hide and restore.
+
+## 2.61.0
+
+- Streaming plugins: YouTube Music and Spotify are separate installable `.lyraplugin` files (`plugins/ytmusic`, `plugins/spotify`; a manifest with a `stream` section and a page script). Each adds a button beside the settings that opens its web player as a tab of the desktop mode, signed in as you. What plays shows in the bar, Now playing, the mini player, the TV mode, Windows' media controls, the control API, Discord and Last.fm (and the listening stats); the app's play, pause, next, previous, seek, volume and mute work the page.
+- The Add-ons page is one list: *Install an add-on…* first, then Streaming, Plugins, Themes, Sound packs and Icon packs, each with its status; it refreshes by itself after an install. Removed *Reload plugins*, *Install from a folder*, *Open the add-ons folder* and the per-plugin settings list (a plugin's settings are on its own page). The video plugin's settings moved to Videos › Video plugin. A streaming plugin's page has *Sign out of this service*. A skipped install now says which Lyra version it needs.
+- Delete in the library page opens the remove menu for the chosen songs, albums, or the album under the cursor.
+
+## 2.60.0
+
+- Deleting an album now sends its own folder to the Recycle Bin (or just the songs' files when the folder holds other music), so Windows restores it exactly where it was; no more hidden holding folder.
+- "Remove from library" is a side panel on the menu, like the others.
+- A note after a title — (A Cappella), (Remix), - Live Session... — is shown small and faint even with "Detect editions" off.
+
+## 2.59.0
+
+- Deleted albums go to the Recycle Bin at once (restore them from there).
+- Notes after a song's title are recognized more widely — (A Cappella), (Eng. ver.), - Live Session, - 2011 Remaster, Acoustic, Demo, Radio Edit... — and shown small and faint; the ones that name a kind of version fill the Version type.
+- The album title's romanization (and the edition) take the card's own color: no more white on white.
+- Convert audio: the side panel waits longer before closing, so its buttons can be reached.
+- Top bar: Discord and Last.fm switches, and YouTube Music and Spotify buttons (two small plugins that open their web players in the browser).
+- New feature guide in docs/ (features, library, tools, listening, sound); README updated.
+
+## 2.58.0
+
+- Toasts: a frosted glass card at the top right, like the menus.
+- Convert audio: the side panel stays open when you click in it (formats and kbps choices stay in place).
+- Listening stats: top artists show the album artist with its small romanization.
+- Artist info: the songs in the credits play on a click (right-click: play, play next, add to queue).
+- Tag editor: a Language drop-down; language and version changes show at once, and a song with a version type shows its chip.
+- Disc pictures: choosing a disc's picture no longer gets undone when the card's colors change.
+- The changelog at the start scrolls with the wheel; the library page no longer fades at its top and bottom.
+
+## 2.57.0
+
+- Tools menu: a Changelog button, and every item can have its own shortcut (Settings › Keys; blank until you set one).
+- Convert audio: a side panel like the other menus (format, quality, replace or save in a folder), and lossless ALAC (M4A).
+- The song-version chip (Live, Remix...) keeps its own place at the right of the title when the title is long.
+- Listening stats: top albums show the album artist with its small romanization.
+- Artist info: credits no longer show a count.
+- The changelog window scrolls with the mouse wheel.
+- Fixed: the tag editor showed nothing (the language fill ran before the form existed).
+- Disc pictures: the chip now reacts on press, and trace.log notes the chips and the choice.
+
+## 2.56.0
+
+- New: **Convert audio** (album menu, song menu, Tools): MP3, AAC, Ogg Vorbis, Opus, FLAC or WAV, in place of the originals (they go to the Recycle Bin; play counts and playlists follow) or into a folder you pick. Tags, cover and Lyra's own fields are copied.
+- New: a **Balance** bar (left / right) on the equalizer, with the app's own output (double click centers it).
+- New: Discord's line is a pattern (*Settings › Listening › Status line*): `{albumartist} - {title}` by default, with `{artist}`, `{album}`, `{year}`, `{genre}` too.
+- New: a **LANGUAGE** field in the tag editor, filled by detection when empty (script, then common words; plain Latin titles are English). The album panel names English albums too.
+- Library: choosing another version in an open album also changes its tile's cover and edition on the wall; the edition has a space after the title.
+- Edition, remix and version names are capitalized in every word (Deluxe Edition).
+- Disc buttons: a disc's picture counts as different only when it looks different (the same picture saved twice no longer does).
+
+## 2.55.0
+
+- Fix: build error in the album wall (a run of text has no Opacity).
+- New: a heart on the artists tab of the left panel keeps only the **favorite artists** in the list.
+- New: an album's menu has **Play only favorites** (replaces the queue) and **Add only favorites to queue**.
+- Docs: README brought up to date.
+
+## 2.54.0
+
+- New: **Detect editions** (Settings › Library, off by default): an edition named in an album title ("(Deluxe Edition)", "(2011 Remaster)", "Japanese Edition"...) goes to the Edition tag and is shown small in parentheses after the album's title on the album panel and in the library (none for a standard edition); a song's "(Remix)", "(Live)"... goes to its Version type and shows small after the title. Applies when the library is next loaded.
+- New: the album panel names the **album's language** under its artwork (its LANGUAGE tag, else guessed from the titles' script); a switch in Settings.
+- New: **Fill sort tags** (Settings › Library): saving tags fills empty sort tags from their names.
+- Change: the first letter of tag values like Cover, Remix, Live, release types and editions is capitalized in the album panel, the library and the artist info.
+- Change: the edition buttons no longer glow; the chosen one keeps its colored outline.
+- Change: Discord shows one line, "Artist - Track" (the album is no longer repeated).
+
+## 2.53.0
+
+- Fix: AcoustID refused the search with a 400 (the trace's "acoustid: 400"): the lookup is now sent as a form post, and when AcoustID refuses, its own reason (for example an invalid API key) is shown in the picker and written to the trace.
+- New: in the artist info, covers and remixes by others **play with a click**; a right click offers Play and **Remove from this list** (kept in version_exclusions.json).
+- Change: Discord's line under the user's name reads "Artist - Track" (the profile card still says "Listening to Lyra").
+- Fix: the disc pictures appear for every disc when any disc's picture differs, and a click shows that disc's picture at once.
+
+## 2.52.0
+
+- Fix: **searching MusicBrainz by sound** never worked: the bundled fpcalc is an older one that doesn't print JSON, and its answer is now read as plain text (this is why a second search found nothing).
+- New: the **listening stats page**, wide and in cards: four numbers (with the change from the period before), top artists and albums with covers, listening by month, when in the week you listen, top songs. A button (and a setting) turns the covers off.
+- Change: the tag editor's **Category** is a normal field again, with quick-pick buttons under the artwork for Category, Release type, Edition, Media type and Version type (listing what the library already has), and a **filter box** for the fields.
+- Fix: disc pictures under a multi-disc cover appear only when the discs' pictures really differ (compared by their pixels), one for each different picture.
+- Change: Discord's status reads "Listening to <song title>".
+- Change: the artist card over the albums: no play counts, three top songs in a list, "More about this artist" at the right edge, and a line instead of a card.
+- New: the artist panel lists **covers and remixes by other artists** of their songs.
+- Change: the Tools menu (and other long menus) is taller before it scrolls.
+
+## 2.51.0
+
+- Fix: *Search MusicBrainz* in the tag editor did nothing, and the release picker went blank when searching again (by fingerprint or another source).
+- New: the picker shows what is happening: ⟳ searching, ✓ found N releases, ✗ nothing found or why it failed (no AcoustID key, fpcalc missing, offline).
+- Change: **disc buttons** are small outlined pictures of each disc's own cover (no numbers), and work on every multi-disc album.
+- Change: Discord shows the **song's title** after "Listening to" (not the application's name). Covers: your album art is uploaded once to Imgur (your own client ID, Settings › Listening), with Deezer as the fallback.
+- Change: searching the tags of songs **already in the library** no longer adds them to New music. Choose in *Settings › Library › Library tag search*: the release picker, or a separate **Tag lookups** page (Tools menu).
+- Change: the artist panel's covers row is now **Discography** (no hover names).
+- New: **card over the albums** when you pick an artist on the left panel: heart, country and years, biography, most played songs and credits; turn it off in Settings › Listening › *Card over the albums*.
+
+## 2.50.0
+
+- Fix: the build error in Settings (the Last.fm / Discord toggles on the TV).
+- New: **release picker** — when a lookup finds several releases, a transparent card lists them on the left and shows the release under the mouse on the right (cover, date, label, formats, genres, every song); a click picks it. The same picker serves the tag editor and the new-music review. From it you can search again by tags or by sound, on MusicBrainz, VGMdb or Discogs, with other names, or with a link.
+- New: **AcoustID fingerprint search** — find a release by what the first song sounds like (the tag editor's *Search MusicBrainz* menu, the review's search menu, and the TV lists). *Name by sound* is gone from the desktop tag editor, replaced by *Search MusicBrainz ▾ › Search Using Tags / Search With AcoustID Fingerprint*.
+- New: **MusicBrainz cache** — searches (a week) and releases with their covers (two months) are kept on disk: picking between versions again never downloads them again.
+- New: the new-music review shows the folder the music comes from and the folder it will go to (per release too), with two toggles: *delete the originals* (move instead of copy) and *delete refused releases* (to the Recycle Bin instead of `_Refused`).
+
+## 2.49.0
+
+- New: **Listening history.** Every song played past its half is kept in a history on this computer (`listens.jsonl`).
+- New: **Listening stats** (Tools › Listening stats; on the TV in Settings › Listening): songs played, time listened, top artists, songs and albums for 7 days, 30 days, a year or all time, and the last 12 months.
+- New: **Last.fm** (Settings › Listening): scrobbles and "now playing" (kept and sent later while offline), loved songs synced, and your Last.fm history imported into the stats. You type your own API key and secret; the password is used once to sign in and never kept (only the session key, encrypted for your Windows user).
+- New: **Discord Rich Presence**: the song playing (title, artist, cover, time elapsed) on your Discord profile, taken down while paused. You paste your own Discord application ID in Settings › Listening; it can be turned off.
+- New: **Artist panel** (right-click an artist › Artist info; on the TV in the track's menu): a heart, biography, country and years, credits (what they wrote, conducted or are featured on), their most played songs and albums here, and the covers of their songs. Each section can be turned off in Settings › Listening.
+- New: **Disc buttons** under the cover of a multi-disc album: a click shows that disc's own cover and the card takes its colors (Settings › Album: *Disc buttons under the cover*).
+- New: **Uploads** tab in Find Music (Soulseek): who is downloading from you, with progress, cancel, and *Ban* / *Allow again*; finished uploads are kept in a history that can be cleared.
+- New: **Ctrl+Shift+C** puts every open card back in the middle of the window.
+- Change: the song-version chip is no longer shown on the original recording, only on its other versions.
+
+## 2.48.0
+
+- New: a song with other versions shows a small chip with its kind (Live, Remix, Original…) after its title, on the desktop album page and on the TV lists. Turn it off in *Settings › Library* (Version chip on songs).
+- New: TV album versions are rows like on the desktop: edition, then medium, then format (↑ ↓ between the rows, ← → in a row, A to choose); a row with one choice is hidden.
+- New: **Name by sound** in the TV tag editor's options (it was desktop only).
+- Fix: a mostly black cover with a small red detail (King Crimson's *Red*) gets a red highlight: the cover's most vivid color is found even when it is a tiny part of the picture. Black and white covers keep a neutral highlight.
+- Fix: choosing several albums to edit together includes every bundled version of each album (before, only the first version's songs were changed).
+- Build: the Android app's Gradle output is saved to `build-android.log` (the errors are listed when it fails).
+
+## 2.47.4
+
+- Fix: black and white (or faintly tinted) covers no longer get a green or other made-up highlight and card tint: a cover with no real color has a neutral highlight.
+- New: the highlight is the cover's most vivid color even when it is a small part of it (a mostly black cover with one red detail has a red highlight on the album panel and in the interface).
+
+## 2.47.3
+
+- Fix: changing or removing an album's artwork now refreshes the covers of every version in the bundle (the bundle showed the old picture of another version).
+- Fix: Remove artwork works again for albums whose cover was already kept this session, and the disc-artwork lookup is refreshed after any cover change (songs kept borrowing the old picture).
+
+## 2.47.2
+
+- Fix: changing an album's CATEGORY in the tag editor now moves it to that category right away (it stayed in the old one until the library was loaded again).
+
+## 2.47.1
+
+- **Version buttons in levels (desktop):** editions first; under them the media of the chosen edition; under those the file formats of the chosen medium. A level with one choice is not shown, so an album with a single edition and medium shows just its formats.
+- **New Music:** the tracks of a release chosen in an earlier session are fetched again when it is opened, so songs can be moved by hand there too; the song's ⠿ handle and a short how-to make the drag clearer.
+
+## 2.47.0
+
+- **New Music:** drag a song onto another to swap which track of the MusicBrainz release each one is, or click the match under a song to pick any track (or none) — the tags of each follow.
+- **Complementary accent** now applies to the whole interface (every screen and desktop mode).
+- **Version buttons:** with "Buttons show only the edition", a bundle that differs by edition shows just the edition (the plain one "Standard"); a bundle that differs only by medium or format still shows that.
+- README: album bundles and song versions; the installer's version follows the app's.
+
+## 2.46.0
+
+- **Soulseek:** downloads not finished when the app is closed go on when it opens again (the part of each file already there is kept).
+- **Different Versions:** renamed, no count, opens as a sub menu beside the row. Copies of a song in one album's bundle (Deluxe and Standard) are no longer linked automatically; a link made by hand is kept. A song with no kind is shown as "Original".
+- New setting: complementary highlight (the opposite color of the cover's on the wheel).
+- Version buttons: thicker outline, a glow when chosen, a lighter and more colorful chosen background.
+- New Music window: stays wholly inside the app window (a position saved for the smaller card no longer cuts it off).
+
+## 2.45.0
+
+- **New Music window:** bigger; the list's width can be dragged (kept for next time); each release can be folded to its title, with Collapse all / Expand all; the source folder is shown on each release and in its details.
+
+## 2.44.1
+
+- Fixes the build (TV "Join with another" saving the settings).
+
+## 2.44.0
+
+- **New Music:** drag one release onto another to join them (the songs the tagger split from one album become one entry; its MusicBrainz match is made again). A filter box narrows the queue by album or artist.
+- **TV:** "Join with another" in the album's tagging options: type part of a name, pick the album, then say how this one differs (edition or medium).
+- **Versions of a song:** new tags "Version of" and "Version kind" (remix, instrumental, live, cover). Where they are empty the title is read ("Song (Remix)", "Song - Live"); the tags win. A song's menu (desktop and TV) lists its other versions.
+
+## 2.43.2
+
+- Video: the picture shape you choose (e.g. 16:9 for a DVD that says 4:3) is remembered for that video and applied when it opens again.
+- Video: discs are watched for shape changes the whole time they play, not only the first seconds.
+
+## 2.43.1
+
+- "Buttons show only the edition": the plain edition now reads "Standard", not "Standard · CD".
+
+## 2.43.0
+
+- Editions: "Normal" is now "Standard"; the Join-as menu lists the editions already in your library first, and you can still type one.
+- New setting: version buttons can show only the edition ("Deluxe"), not the medium and format ("Deluxe · Digital").
+- Right-clicking a version button opens that version's own menu (edit its tags alone, play, remove).
+- Highlights: Dark and Light desktop looks now follow the album-color accent too.
+- Video: the trace now records what the player says about the picture shape (size, pixel shape), to pin down the aspect glitch.
+
+## 2.42.0
+
+- **Album bundles:** the versions of one album (same name and artist) are listed once, with a button for each version in
+  the open album — in the desktop panel under the artist line, and in TV mode as a row above the songs (← → and A on it,
+  or the previous/next song shortcuts anywhere on the page). A version is told apart by its **release version** tag, its
+  **media type** and its **file format**; each of the three is switched on or off separately (Settings › Library,
+  all off by default: nothing changes until you switch one on).
+- **Release version tag** (`RELEASE VERSION`: Japanese, Deluxe, Normal…): in the tag editor of both modes, also for several
+  albums at once.
+- **Join with another** (an album's right-click menu, desktop): pick the album from a searchable list, then "Join as" a
+  release version (presets or your own words) or a media type; its songs take that album's name and artist and the tag
+  that tells them apart, and the reason is switched on.
+- **Version folders:** organizing an album with a release version other than Normal puts it in its own folder,
+  "Album - Deluxe" (switch in Settings › Library); `%version%` is a pattern field too.
+
+## 2.41.1
+
+- **Works' colors are back as they were:** choosing a recording recolors the panel as before 2.41 (the light/dark clamp was
+  my addition and is gone; it stays only for a disc's cover).
+- **Highlights follow the cover:** the song playing, loved hearts, stars and the line sung use the cover's vivid color (the
+  artist line's), not the look's default blue.
+- **A disc's artwork reaches every song of the disc:** a song with no artwork of its own takes the one of the first song
+  of its disc (same album, same folder) — in the playback bar, Now Playing and the album panel. The covers kept for
+  multi-disc songs are read again once.
+- **Shape of a video:** asked every second for up to a minute, until the disc has said its pixel shape and held it;
+  the picture's room is laid out again whenever the shape changes.
+
+## 2.41.0
+
+- **Videos' shape:** the picture's room is nudged by a pixel and back once the video says its shape (and again after the
+  few seconds of asking) — what a change of mode did by accident. The VLC window settings added in 2.40 are gone.
+- **Esc in the Videos tab works again** (hides the video, goes back a level): my card-closing code swallowed it.
+- **New music:** "Clear the list" takes every album off the queue without refusing anything (the files stay, and a new
+  look finds them again); "Bring back refused" moves the `_Refused` folder's songs back to the new-music folder and looks
+  again. "Refuse them all" is still there, in the clear menu.
+- **Name by sound:** each match also has "Search MusicBrainz for…", which opens the usual MusicBrainz choice with that
+  artist and album.
+- **Soundtrack kind (score / licensed):** it is in the editor for every soundtrack, also when several albums are edited,
+  and it showed late because the library list never carried it: fixed.
+- **Works:** choosing a recording now updates the year, media type, songs, time and format badge, and its colors no longer
+  rebuild the panel (that lost the recording chosen) or replace the album's remembered colors.
+- **Mini mode:** an album page's background came from the previous page's song list; it now comes from the album itself.
+- **Disc titles are romanized** (after the title in the album panel; a "Disc title (romanized)" field in the tag editor).
+- **Disc covers:** an album of several discs shows the cover of the disc whose song you choose or play (fading), with the
+  card's colors following (Settings › An opened album › Disc covers).
+- **Floating lyrics** close with the app, and have their own romanization switch ("Romanized Lyrics in Floating Lyrics").
+- Left panel search stays while its right-click menu is up (held two seconds around a right click as well).
+
+## 2.40.0
+
+- **Naming a song by its sound (AcoustID):** fpcalc now ships with Lyra, so "Name by sound" in the tag editor listens to
+  the song and offers what it matches; the one you pick fills the fields. It needs a free key from acoustid.org, in
+  Settings › Tags.
+- **Refuse every album** in the new-music queue at once, each one left where it is and not offered again. That window
+  is also dragged by its heading now.
+- **A right-click menu no longer closes the left panel's search** (its own window counted as a click away).
+- **A disc's real shape is asked for again for a few seconds after it starts,** instead of once: an anamorphic DVD no
+  longer plays 4:3 until you switch modes.
+- **The desktop videos page** shows each artist's own photo from the music library, and romanizes the name on the first
+  line only (it was trying to romanize the whole caption, count and all, so nothing showed). Mini mode's video library
+  does both too.
+- The album menu now acts on every chosen album even when the one right-clicked is not among them, and the trace says
+  how many albums a menu and an edit were given.
+
+- **A soundtrack says which kind it is:** "Original score" or "Licensed soundtrack" in big letters on the right of its
+  panel, beside the songs and the time — a tag of its own, filled in when tags are downloaded (VGMdb's classification)
+  and editable in both tag editors. Switchable in the settings.
+
+- **The plugins' windows float too** (Find music, the media server), dragged by their heading like the rest.
+- **Esc closes whichever card is open** from anywhere in the window: now that they float, the keyboard is usually down in
+  the library behind them, and their own Esc never heard it.
+- **No more downloading pictures the app already has:** a video artist's tile uses whatever the music library saved for
+  them (their photo, or their background as a last resort) and downloads nothing.
+- **The desktop's videos page shows romanizations** after names, small and faint, and is drawn again when a new
+  romanization arrives (it is its own page, not the TV one, which is why it had none).
+- **The quick search's row menu is a window of its own now,** which is what lets Windows frost it like the search card.
+- **The small floating video keeps the video's shape:** the shape is read from the video itself when the picture is lent
+  to the mini player, and VLC is told to keep the source's shape instead of filling its window.
+- **Mini mode:** an artist's, composer's or franchise's page uses the picture already saved for them, and an album's page
+  its own artwork (the playing song's cover was showing instead).
+
+## 2.39.0
+
+- **The floating cards drag now, for real:** every panel sets its own transform when it opens (the card rises in), which
+  threw the dragging away. The card is moved by a wrapper of its own instead.
+- **The quick search's row menu is glass too,** the same frosted card as the search box, rounded the same way.
+- **The floating lyrics stay out of Alt+Tab** and are named "Floating Lyrics in Italic" in the settings.
+- **A lossless file's badge shows its sample rate only** (FLAC · 96 kHz); the bitrate is there only when the rate is
+  unknown.
+- **The video library gets the music library's photo for every artist,** downloading the missing ones in the background,
+  and shows romanizations beside video titles, shows, sets and collections — small and faint, as the artists' already were.
+- **Mini mode:** the period and release buttons show plainly which one the keys are on, their sides fade like the rest of
+  the app, and a game, film, show or anime in the soundtracks tab opens its own albums (it was playing a song from the
+  modern tab's list instead).
+- **Mini mode's background follows the page:** an opened album's artwork (a work: the recording being shown), or the
+  artist's, composer's, franchise's or title's picture, and the playing song's again on the way out.
+
+- **Fixes from the first round of 2.39.0:** the right-click side menus, the floating cards, the genre manager's
+  Hierarchy and the quick search's menu all behave as they should now (below).
+- **The right arrow in the quick search opens an artist's albums or an album's tracks again,** as it always did; on a
+  song it opens that song's queue options. The menu is the quick search's own card, drawn beside the row, and a right
+  click opens the full one. It could not open at all before, because the list was rebuilt first and threw away the row
+  it was meant to sit beside.
+- **The floating cards really drag now:** a heading with no colour of its own felt no mouse, and anything with a hand
+  cursor counted as a button. The heading also shows the move cursor while the pointer is over it.
+- **Genre manager:** the two tabs are no longer drawn faded and struck through, the Hierarchy's buttons work (the
+  button already had a click of its own, which swallowed ours), and "At the top level" is written out instead of its key.
+  "Rename a genre" in the Joining tab was dead for the same reason, and works again.
+- **The visualizer in the controls shows up:** as a sibling of the strip it was hidden behind the strip's own colour, so
+  it now lives inside it, under the buttons.
+- **Artist pictures are small enough to browse:** several rows at a time, with a scrollbar in the theme's colour.
+- **The gold lossless badge turns dark gold on a pale or yellow cover,** instead of disappearing into it.
+- **A shortcut for the settings** (Ctrl+comma by default), in the Keys tab with the others.
+- **Every floating-lyrics setting is in the desktop settings too** — show, shortcut, shadow, size, width — plus italics.
+- **A work's panel takes the chosen recording's own colours,** and mini mode has the same release buttons over a work's
+  tracks: dragged sideways, walked with ← and →, chosen with Enter (↑ from the list goes up to them, ↓ comes back).
+- **Mini mode's period buttons** are dragged sideways too, and walked with the keys the same way.
+
+- **The side panels of a right-click menu clear the menu's edge,** with a gap between the two.
+- **Artists' pictures and backgrounds come from the same sources:** Discogs and TheAudioDB's photos count for a
+  background too (cropped), as Deezer's already did.
+- **The big desktop cards float now** — the settings, the tag editor, the lyrics editor, the equalizer and the genre
+  manager. The library behind them stays usable, a click away no longer closes them, each is dragged by its heading and
+  opens again where it was left. Esc and its ✕ still close them.
+- **The tag editor's groups fold away:** a click on a heading hides its fields, and each group remembers whether it is
+  open.
+- **Save artwork…** in both tag editors: the album's picture written out as a file, where you say.
+- **Quick search:** → opens the row's queue options (Play next · Add to queue), a right click opens everything that can
+  be done with it, and a name in another script shows its romanization under it (switchable).
+- **Banned pictures can be allowed again:** they stay at the end of the artist's pictures, faded, with "Allow it again".
+  A switch in the settings hides them.
+- **The visualizer** can sit inside the controls strip, run out mirrored from the middle, and grow from a middle line
+  instead of standing on the floor.
+- **A work on more than one release** shows a small card for each at the top of its panel; clicking one shows just that
+  recording's tracks.
+- **Classical in the Now Playing page:** a switch between the composer and who plays it, as soundtracks switch between
+  the artist and the game or film.
+- **The floating lyrics:** the line being sung on its own over every window, dragged anywhere and left there, with its
+  own shortcut. The wheel over the words resizes them; a right click closes them.
+- **The lyrics editor has the song's own bar,** so a click or a drag anywhere on it jumps there while you write the times.
+- **Where tags come from** can be switched per site (MusicBrainz · VGMdb · Discogs): a site that is off is skipped.
+- **Genre manager:** two sides now — Joining (as before) and **Hierarchy**, where every genre shows the genre it is part
+  of, with the children under their parent, and a rule for whether a sub-genre's songs count under the parent too.
+- **Video artist tiles use the music library's photo of the artist** when the videos have none of their own.
+- **Mini mode:** classical keeps Composers · Albums · Works, with the periods as buttons over the composers; soundtracks'
+  third tab is now the games, films and shows, each opening its albums.
+- **Android:** lyrics with no times open straight in tap-to-sync, and the editor's row of tools scrolls instead of
+  squeezing.
+- A video's shape is worked out again for each video, instead of keeping the last one's, and the trace says which shape
+  is being used and where it came from.
+- The trace now names the folders when tags are written.
+
 ## 2.38.0
 
+- **Side panels open beside the row again:** to the menu's right, level with the row they belong to, and on the left
+  only when there is no room on the right.
+- **Choosing an artist's picture or background works in desktop mode:** the pictures found now show in that window.
+  They were opening in the TV window, which is hidden there, so nothing happened.
+- The album art at the panel's edges is back to its usual size: a short release's panel is exactly as tall as the art,
+  so it meets the top and bottom edges; a long one keeps the art that size at the top.
+- "Download lyrics again" is gone, and the "No Lyrics" tag is only in the Lyrics menu now.
+- **Play Album, Shuffled Play, Add to Queue and Play Next** are the names everywhere: works (Play Work), performers,
+  franchises, titles (games, films, shows, animes) and discs (Play Disc) too.
+- "New playlist with this" is now **Create New Playlist**.
+- **Mini player:** an artist with a single video gets a card of their own, which opens their page.
+- **Right-click menus, fixed:** they open where you clicked and stay there (near the foot of a long album panel they
+  used to flip up and to the left); ↑ ↓ and Enter work in them (a see-through menu is a window of its own, so the keys
+  never reached it); a row's side panel is a card of its own now, so it no longer grows the menu, shifts it, and
+  flickers; and the "are you sure" after Delete a playlist opens on the spot.
+- **Renames:** Play Album, Shuffled Play, Add to Queue, Play Next, Play Only This Track; "Quick Search Bar" in the
+  desktop keys; Add "No Lyrics" Tag. Play All, Play All Shuffled and Add all to the queue are gone from the album and
+  track options (a playlist's page keeps them).
+- **A song's lyrics in one place:** a Lyrics panel beside the desktop menu row (download, download again, upload, the
+  tag), and a Lyrics sub-menu in the TV tag tools. "Look up on VGMdb or Discogs" is gone — Download Tags asks them by
+  itself.
+- **TV menus** read with Capital First Letters (English only), and a row's "…" sits at the right instead of in the
+  words. Editing tags shows the album's cover (or the artist's picture) in the corner.
+- **The album panel:** with the cover at the panel's edges it now touches the bottom too, growing with the panel; the
+  blurred cover behind it is cut off at the panel's edge; and the stray group heading after the grouping is switched
+  off is gone.
+- **The tag editor's buttons** use the full width and keep their spacing when they wrap onto another line.
+- **Esc in the desktop settings** backs out a step at a time (a shortcut being chosen, then the search) before closing.
+- **Enter in the lyrics editor** plays the line you picked, not three lines before it.
+- **TV mode:** Find Music and Library Queue are buttons beside the search box; a genre has a Genre Options menu of its
+  own (play it, rename it, the Genre Manager); a right click in the video library opens its options instead of going
+  back; and a disc can open its menu or go straight to the film (Settings › Videos).
+- **Any tag at all:** the "+" beside the left panel's tabs and the sort menus now list every tag your files actually
+  have, not only the ones Lyra knows — picking one reads it from the files and the library can group and sort by it.
+- **Groups by release type:** an artist's albums under headings (Albums, EPs, Singles, Live…), with a button beside
+  the sorting and a switch in Settings › Library; in the TV mode too.
+- **Album panel:** options to let the cover touch the panel's edges (square, bigger) and to fill the panel with the
+  same cover, blurred (how blurred and how dark are yours to set). A lossless file's badge shows its bitrate too.
+- **A "Nothing" row** at the end of each tab, for the albums with nothing in that tag.
+- **Works fold away:** by composer in the desktop's Works view, and by form on a composer's TV page (Enter on a
+  heading folds it).
+- **Artists and performers, from the left panel:** Edit Artist Name (changed in every tag of their songs), Edit
+  Romanization, their picture and background, and Clean up Tags. A tab of conductors, orchestras, soloists or choirs
+  has the same, renaming that tag only. In the TV mode the artist options have the two new entries, and their tag
+  entries are down to Clean up Tags.
+- **Tag editor:** the fields are in groups now (Classical, Soundtrack, Romanization and translation, Sorting names,
+  Other tags), and the category is a button that opens the list. In the TV mode an album's editor can show **All
+  tags**, not only the usual fields.
+- **Lyrics:** **Download lyrics again** and **No lyrics (never look)** on a song (both modes, in Now playing too) —
+  a song marked that way is never looked up. The words can be edited or pasted whenever, lyrics or none. Lyrics with
+  no times of their own can be set to stay put (Settings › Lyrics), scrolled with the wheel, with a thin bar at the
+  right.
+- **Animations** can be turned off for each mode on its own (Settings › Look), and **how many particles** float about
+  is now yours to set (up to four times the theme's count). The mini player can have its own kind of particle.
+- **Add to playlist** opens beside the menu row, with the playlists and a box to name a new one — the menu stays put.
+- **Soulseek:** each file in an open folder has a tick; unticked ones aren't downloaded. (Sharing in the background
+  was already there: Settings › Add-ons › Soulseek › Stay connected.)
+- **The media server's converted videos** can be deleted from Settings › Add-ons (with the space they take), and from
+  the desktop tools menu when that is on.
+- **Removing a video** now asks: forget it for now, hide it for good (a rescan leaves it out), or send its files to
+  the Recycle Bin.
+- **Booklets** can be downloaded from an album's options in the TV mode; an artist's page opens their pictures with R2.
+- **Organizing:** the pattern rows show what they give, so the separate "preview" rows are gone.
+- **Folder and file pickers** open Windows' own dialog in desktop mode — they used to open the TV browser behind the
+  window (the backup folder, the organizing root, the inbox, importing, a cover from a file).
+- **The main menu's card** shows a playing video's own tags (title, artist or show, year, episode).
+- **The video library** shows a romanized artist name small and faint, as the music library does.
 - **Media server crash fixed** (it ended with 0xC0000005 when a phone played a video): a video's length is read without
   VLC, conversions start and stop one at a time, pictures are made one at a time — and if the server ends anyway, Lyra
   starts it again by itself (three times in ten minutes at most).

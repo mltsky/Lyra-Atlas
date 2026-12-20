@@ -185,8 +185,23 @@ public static class SoundtrackLookup
         string category = a.Str("category") ?? string.Join(", ", a.Arr("categories").Select(S));
         if (product.Length > 0) rel.Extra["st_title"] = product;
         if (MediumWord(category) is { Length: > 0 } medium) rel.Extra["st_type"] = medium;
+        // written for it, or gathered from songs: VGMdb's own classification says so
+        if (ScoreKindOf(category) is { Length: > 0 } scoreKind) rel.Extra["score_kind"] = scoreKind;
         rel.CoverUrl = a.Str("picture_full") ?? a.Arr("covers").Select(c => c.Str("full") ?? "").FirstOrDefault(u => u.Length > 0) ?? "";
         return rel;
+    }
+
+    /// <summary>
+    /// VGMdb's classification turned into the soundtrack's kind: "score" for music written for the game or film
+    /// (original soundtrack, score, arrangement), "licensed" where it is songs gathered for it (vocal, insert songs,
+    /// image songs, character songs). Empty when it says neither.
+    /// </summary>
+    private static string ScoreKindOf(string category)
+    {
+        string c = category.ToLowerInvariant();
+        if (c.Contains("original soundtrack") || c.Contains("score") || c.Contains("arrangement") || c.Contains("original work")) return "score";
+        if (c.Contains("vocal") || c.Contains("insert song") || c.Contains("image song") || c.Contains("character song") || c.Contains("compilation")) return "licensed";
+        return "";
     }
 
     private static async Task<MusicBrainzLookup.Release?> Discogs(string id, CancellationToken token)

@@ -116,6 +116,28 @@ public partial class MainWindow
         _ => "settings.addons_plugins",
     };
 
+    /// <summary>The add-on is a streaming plugin (YouTube Music, Spotify...).</summary>
+    private static bool IsStreamingEntry(AddonEntry e) =>
+        e.Kind == AddonKind.Plugin && (e.UserFolder ?? e.BundledFolder) is string folder && PluginService.ReadManifest(folder)?.Stream != null;
+
+    /// <summary>A section of the Add-ons page: a title, then one row per add-on (its status on the right; a click opens its page).</summary>
+    private void AddAddonSection(string titleKey, AddonKind kind, bool? streaming = null)
+    {
+        List<AddonEntry> all = AddonManager.List(kind);
+        List<AddonEntry> list = all.Where(e => !e.Hidden && (streaming == null || IsStreamingEntry(e) == streaming)).ToList();
+        int hidden = streaming == true ? 0 : all.Count(e => e.Hidden);
+        if (list.Count == 0 && hidden == 0) return;
+        AddHeader(titleKey);
+        for (int i = 0; i < list.Count; i++)
+        {
+            AddonEntry entry = list[i];
+            int index = i;
+            AddRow(entry.Name, () => AddonTags(entry), null, () => OpenAddonMenu(entry, index));
+        }
+        if (hidden > 0)
+            AddRow(loc.Format("addons.restore_hidden", hidden), () => "›", null, () => OpenHiddenList(kind));
+    }
+
     private int AddonCount(AddonKind kind) => AddonManager.List(kind).Count(e => !e.Hidden);
 
     private bool IsInUse(AddonEntry e) => e.Kind switch
@@ -157,7 +179,6 @@ public partial class MainWindow
         if (hiddenCount > 0)
             items.Add(new PopupItem { Label = loc.Format("addons.restore_hidden", hiddenCount), Value = () => "›", IsGroup = true, Activate = () => OpenHiddenList(kind) });
         items.Add(new PopupItem { Label = loc["settings.addons_install_file"], Activate = InstallFromFile });
-        items.Add(new PopupItem { Label = loc["settings.addons_install_folder"], Activate = InstallFromFolder });
 
         menuPopup.Show(loc[KindTitleKey(kind)], items, Math.Min(selected, items.Count - 1));
     }
@@ -243,6 +264,8 @@ public partial class MainWindow
                         items.Add(new PopupItem { Label = loc.Format("source.open", p.Manifest.Name), Activate = () => OpenSource(p, "") });
                     if (p.IsServer && p.Enabled)
                         items.Add(new PopupItem { Label = loc.Format("source.open", p.Manifest.Name), Activate = () => OpenServer(p) });
+                    if (p.Manifest.Stream != null && DesktopVisible)
+                        items.Add(new PopupItem { Label = loc["addons.sign_out"], Activate = () => { desktopWindow?.StreamSignOut(p.Manifest.Id); ShowToast(loc.Format("addons.signed_out", p.Manifest.Name)); } });
                     if (p.Manifest.Settings.Count > 0)
                         items.Add(new PopupItem { Label = loc["plugin.settings"], Value = () => "›", IsGroup = true, Activate = () => ShowSourceSettingsTv(p, () => OpenAddonMenu(entry, listIndex)) });
                     if (p.Manifest.Actions.Count > 0)
@@ -398,6 +421,15 @@ public partial class MainWindow
         sound.LoadPack(config.SoundPack ?? T.Ui.SoundPack);
         ApplySoundConfig();
         RefreshAll();
+        desktopWindow?.RestyleFromOutside();   // (the desktop's top bar: a button for each streaming plugin that is on)
+        // (the Add-ons page lists what is installed: built again, on the same row)
+        if (categories.Count > 0)
+        {
+            bool inside = inOptions;
+            RebuildSettingsKeepingPlace();
+            inOptions = inside;
+            RefreshSettings();
+        }
     }
 
     // ================================================================ instalar

@@ -82,7 +82,7 @@ See [Tags and files](tagging.md).
 In the standalone mode only MusicBee's location is used here (to open it for an import). In the MusicBee mode: plugin version (with a warning if it is older than the app needs), start MusicBee automatically, startup mode (minimized / hidden / normal), MusicBee location, keep focus here after launch, close MusicBee when exiting.
 
 ## Add-ons
-Themes, sound packs, icon packs, plugins, reload plugins; sub-menus **Install** (from a .zip, from a folder, open the add-ons folder) and **Video plugin** (Lyra).
+One list: **Install an add-on…** first, then what is installed in sections — Streaming, Plugins (a click opens that add-on's page: on/off, its settings, details, delete), then Theme, Sound pack and Icon pack, each one row that cycles through the installed ones, with a *Manage…* row to delete, hide or restore. The video plugin's settings are in **Videos › Video plugin**.
 
 ## Advanced
 Developer options (their rows are in the **Developer** sub-menu); open the themes folder and the fonts folder; clear the cover and artist cache. With developer options on: version tag, rendering mode (software rendering — needs a restart), open the data folder (settings and `crash.log`), open the plugin log folder.

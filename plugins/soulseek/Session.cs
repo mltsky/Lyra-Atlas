@@ -33,6 +33,9 @@ public sealed class Session
     private readonly ConcurrentDictionary<string, CancellationTokenSource> downloads = new();
     private readonly SemaphoreSlim albumsAtOnce = new(3);
     private int uploadsActive, uploadsDone;
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> uploadTokens = new();
+    private readonly HashSet<string> banned = new(StringComparer.OrdinalIgnoreCase);   // people who may not download from here
+    private readonly object bannedGate = new();
     private int reconnectTry;
     private int reconnecting;   // (one wait for the next try at a time)
 
@@ -57,6 +60,15 @@ public sealed class Session
                 break;
             case "download":
                 StartDownload(c);
+                break;
+            case "upload_cancel":
+                if (uploadTokens.TryGetValue(Json.Str(c, "id"), out CancellationTokenSource? stopUpload)) stopUpload.Cancel();
+                break;
+            case "bans":
+                // (the whole list, from Lyra: sent after starting and when it changes)
+                lock (bannedGate) { banned.Clear(); foreach (string name in Json.Strings(c, "users")) banned.Add(name); }
+                foreach (var pair in uploadTokens.ToList())   // (a person just banned loses what is being sent to them)
+                    if (IsBanned(uploadUsers.GetValueOrDefault(pair.Key, ""))) pair.Value.Cancel();
                 break;
             case "download_cancel":
                 if (downloads.TryRemove(Json.Str(c, "id"), out CancellationTokenSource? stopDownload)) stopDownload.Cancel();
@@ -409,33 +421,72 @@ public sealed class Session
     private Task<BrowseResponse> BrowseResponseResolver(string username, IPEndPoint endpoint) =>
         Task.FromResult(new BrowseResponse(sharing ? shares.Browse() : new List<Directory>()));
 
+    private readonly ConcurrentDictionary<string, string> uploadUsers = new();
+
+    private bool IsBanned(string name) { lock (bannedGate) return banned.Contains(name); }
+
     /// <summary>Someone asks for one of the shared files: it's sent (in turn, as many at once as the setting allows).</summary>
     private Task EnqueueUpload(string username, IPEndPoint endpoint, string filename)
     {
+        if (IsBanned(username)) throw new DownloadEnqueueException("You are not allowed to download from this user.");
         if (!sharing || client == null || shares.Resolve(filename) is not { } file) throw new DownloadEnqueueException("File not shared.");
+        string id = Guid.NewGuid().ToString("N");
+        CancellationTokenSource cancel = new();
+        uploadTokens[id] = cancel;
+        uploadUsers[id] = username;
+        Upload(id, username, filename, file.Size, "queued", 0, 0, "");
         _ = Task.Run(async () =>
         {
             Interlocked.Increment(ref uploadsActive);
             SendUploads();
+            string state = "done", message = "";
+            long sent = 0;
+            DateTime lastSent = DateTime.MinValue;
             try
             {
+                TransferOptions options = new(
+                    stateChanged: e =>
+                    {
+                        if (e.Transfer.State.HasFlag(TransferStates.InProgress)) Upload(id, username, filename, file.Size, "sending", e.Transfer.BytesTransferred, 0, "");
+                    },
+                    progressUpdated: e =>
+                    {
+                        sent = e.Transfer.BytesTransferred;
+                        if (DateTime.UtcNow - lastSent < TimeSpan.FromMilliseconds(700)) return;
+                        lastSent = DateTime.UtcNow;
+                        Upload(id, username, filename, file.Size, "sending", sent, (long)e.Transfer.AverageSpeed, "");
+                    });
                 await client.UploadAsync(username, filename, file.Size,
                     _ => Task.FromResult<Stream>(new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)),
-                    cancellationToken: CancellationToken.None);
+                    options: options, cancellationToken: cancel.Token);
+                sent = file.Size;
+            }
+            catch (OperationCanceledException)
+            {
+                state = "cancelled";
             }
             catch (Exception ex)
             {
+                state = cancel.IsCancellationRequested ? "cancelled" : "failed";
+                message = ex.Message;
                 Log.Write($"upload to {username}: {ex.Message}");
             }
             finally
             {
+                uploadTokens.TryRemove(id, out _);
+                uploadUsers.TryRemove(id, out _);
                 Interlocked.Decrement(ref uploadsActive);
                 Interlocked.Increment(ref uploadsDone);
+                Upload(id, username, filename, file.Size, state, sent, 0, message);
                 SendUploads();
             }
         });
         return Task.CompletedTask;
     }
+
+    /// <summary>One upload's state, for the uploads list.</summary>
+    private static void Upload(string id, string user, string file, long size, string state, long sent, long speed, string message) =>
+        Out.Send(new { type = "upload", id, user, file, size, state, sent, speed, message });
 
     private void SendUploads() => Out.Send(new { type = "uploads", active = uploadsActive, done = uploadsDone });
 

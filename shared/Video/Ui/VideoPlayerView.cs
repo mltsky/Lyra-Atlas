@@ -296,6 +296,7 @@ public sealed class VideoPlayerView : Grid
     public FrameworkElement? LendPicture()
     {
         if (!CanLendPicture) return null;
+        DetectAspect();   // the shape the small window takes comes from the video itself, not from whatever was last set
         // a disc's menu plays in VLC's own window (only there can it take the mouse): that window is lent then
         FrameworkElement picture = PictureIsNative ? nativeHost : surface;
         Detach(picture);
@@ -646,6 +647,9 @@ public sealed class VideoPlayerView : Grid
         item = video;
         pickingFrame = false;
         surface.LockShape = video.Parts.Count > 0 && video.Parts.All(p => p.Source == SourceKind.File);   // discs: as before
+        // the shape chosen last time for this video (a DVD that says 4:3 but is 16:9 stays right once chosen)
+        aspectIndex = RememberedShape(video.Id);
+        surface.SetAspect(ParseAspect(Aspects[aspectIndex]));
         nativeBackdrop.Fill = ImageLoader.Load(video.Fanart ?? video.Poster, 960) is ImageSource backdrop
             ? new ImageBrush(backdrop) { Stretch = Stretch.UniformToFill } : null;   // behind the disc menu's guide
         Visibility = Visibility.Visible;
@@ -713,13 +717,25 @@ public sealed class VideoPlayerView : Grid
             DetectAspect();
         });
         p.ESAdded += (_, _) => On(DetectAspect);
+        p.MediaChanged += (_, _) => On(() =>
+        {
+            // another video in the same player: its own shape again, instead of the last one's
+            surface.ForgetShape();
+            DetectAspect();
+        });
         // a disc's new title (the menu 4:3, the film 16:9...): its own shape again once its picture size is known
         p.Vout += (_, _) => On(DetectAspect);
+        p.Playing += (_, _) => On(WatchForShape);
 
-        if (native) p.Hwnd = nativeHost.Window;
+        if (native)
+        {
+            p.Hwnd = nativeHost.Window;
+            // (VLC fits its own window to the video; the window is nudged once the shape is known: see Nudge)
+        }
         else
         {
             surface.Clear();
+            surface.SetAspect(ParseAspect(Aspects[aspectIndex]));
             surface.Attach(p);
         }
         p.Volume = Math.Clamp(S.Volume, 0, 200);
@@ -812,7 +828,7 @@ public sealed class VideoPlayerView : Grid
         if (!handoffKeepNative && tryNumber == 0)
         {
             CurtainDown();
-            if (!playerNative) surface.Clear();   // so its first picture (of this part) lifts the curtain again
+            if (!playerNative) { surface.Clear(); surface.SetAspect(ParseAspect(Aspects[aspectIndex])); }   // so its first picture (of this part) lifts the curtain again
         }
         Media? old = media;
         media = VideoEngine.CreateMedia(p, discMenuMode, attempt);
@@ -1558,6 +1574,7 @@ public sealed class VideoPlayerView : Grid
             {
                 aspectIndex = (aspectIndex + d + Aspects.Length) % Aspects.Length;
                 surface.SetAspect(ParseAspect(Aspects[aspectIndex]));
+                RememberShape(aspectIndex);
             },
         });
         rows.Add(new MenuEntry
@@ -2261,10 +2278,107 @@ public sealed class VideoPlayerView : Grid
     }
 
     /// <summary>The video's real shape (DVDs store 16:9 pictures in 720×480 pixels, with wide pixels).</summary>
+    private System.Windows.Threading.DispatcherTimer? shapeWatch;
+
+    /// <summary>
+    /// A disc says its real shape (16:9 for an anamorphic 720×576) only once it is running, and not always at the first
+    /// event: it is asked again for a few seconds, until the video itself has answered.
+    /// </summary>
+    private void WatchForShape()
+    {
+        sarSeen = false;
+        DetectAspect();
+        Nudge();
+        shapeWatch ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        int tries = 0;
+        shapeWatch.Stop();
+        shapeWatch.Tick -= ShapeTick;
+        void ShapeTick(object? sender, EventArgs e)
+        {
+            double before = surface.ShownAspect;
+            DetectAspect();
+            // (the picture's shape changed since the last look: the room is laid out again with it)
+            if (Math.Abs(surface.ShownAspect - before) > 0.005) Nudge();
+            // a disc says its pixel shape (SAR) late, and a few looks after it still say the same: done (or a minute)
+            bool disc = !surface.LockShape;   // a disc changes shape with its titles (menu 4:3, film 16:9): watched all along
+            if (++tries < (disc ? 3600 : 60) && (disc || !(sarSeen && tries > 4))) return;
+            shapeWatch!.Stop();
+            shapeWatch.Tick -= ShapeTick;
+        }
+        shapeWatch.Tick += ShapeTick;
+        shapeWatch.Start();
+    }
+
+    private bool sarSeen;
+
+    private static string ShapesFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HtpcShared", "picture-shapes.txt");
+
+    private int RememberedShape(string id)
+    {
+        try
+        {
+            if (id.Length == 0 || !File.Exists(ShapesFile)) return 0;
+            foreach (string line in File.ReadLines(ShapesFile))
+            {
+                int tab = line.LastIndexOf('\t');
+                if (tab > 0 && line[..tab] == id && int.TryParse(line[(tab + 1)..], out int i) && i >= 0 && i < Aspects.Length) return i;
+            }
+        }
+        catch { /* not remembered */ }
+        return 0;
+    }
+
+    private void RememberShape(int index)
+    {
+        try
+        {
+            string id = item?.Id ?? "";
+            if (id.Length == 0) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(ShapesFile)!);
+            List<string> lines = File.Exists(ShapesFile) ? File.ReadAllLines(ShapesFile).Where(l => !l.StartsWith(id + "\t", StringComparison.Ordinal)).ToList() : new();
+            if (index > 0) lines.Add(id + "\t" + index);
+            File.WriteAllLines(ShapesFile, lines);
+        }
+        catch { /* not saved */ }
+    }
+    private readonly Dictionary<string, string> notes = new();
+
+    /// <summary>One line in the trace when what the player says about the shape changes (not on every look).</summary>
+    private void Note(string kind, string what)
+    {
+        if (notes.TryGetValue(kind, out string? last) && last == what) return;
+        notes[kind] = what;
+        VideoEngine.Mark("forma: " + what);
+    }
+
+    /// <summary>
+    /// What a change of mode did by accident, done on purpose: the picture's room changes by a pixel and back, so VLC's own
+    /// window (or the bitmap's frame) is laid out again with the shape the video has now.
+    /// </summary>
+    private void Nudge()
+    {
+        try
+        {
+            surface.InvalidateMeasure();
+            nativeHost.InvalidateMeasure();
+            Thickness was = nativeHost.Margin;
+            nativeHost.Margin = new Thickness(was.Left, was.Top, was.Right + 1, was.Bottom);
+            Dispatcher.BeginInvoke(new Action(() => nativeHost.Margin = was), System.Windows.Threading.DispatcherPriority.Background);
+        }
+        catch { /* the picture is not there */ }
+    }
+
     private void DetectAspect()
     {
         try
         {
+            // the picture's real size from the player itself (a disc mid-play has it when the tracks do not)
+            if (player is { IsPlaying: true })
+            {
+                uint px = 0, py = 0;
+                if (player.Size(0, ref px, ref py) && px > 0 && py > 0) surface.SetVideoSize(px, py);
+                Note("tamanho", $"tamanho do player {px}x{py}");
+            }
             Media? m = player?.Media ?? media;
             if (m == null) return;
             foreach (var t in m.Tracks)
@@ -2272,7 +2386,10 @@ public sealed class VideoPlayerView : Grid
                 if (t.TrackType != TrackType.Video) continue;
                 var v = t.Data.Video;
                 if (v.Width == 0 || v.Height == 0) continue;
-                double sar = v.SarNum > 0 && v.SarDen > 0 ? (double)v.SarNum / v.SarDen : 1;
+                bool hasSar = v.SarNum > 0 && v.SarDen > 0;
+                double sar = hasSar ? (double)v.SarNum / v.SarDen : 1;
+                if (hasSar) sarSeen = true;
+                Note("trilha", $"trilha {v.Width}x{v.Height} sar {v.SarNum}/{v.SarDen}");
                 surface.SetSourceAspect(v.Width * sar / v.Height, known: true);
                 return;
             }

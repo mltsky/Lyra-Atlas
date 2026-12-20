@@ -142,6 +142,52 @@ public sealed partial class LocalBridge
             FinishRemove(r, songs, new List<Dictionary<string, object?>>());
             return true;
         }
+        if (how == "delete")
+        {
+            // deleted: the album's own folder (or, when others share it, the songs' own files) straight to the Recycle Bin, where
+            // Windows restores it to the same place
+            filesBusy = true;
+            Emit(new Dictionary<string, object?> { ["type"] = "files_started", ["kind"] = "remove", ["total"] = songs.Count, ["how"] = how });
+            _ = Task.Run(() =>
+            {
+                List<string> deleted = new();
+                List<Dictionary<string, object?>> problems = new();
+                HashSet<string> chosen = new(songs, StringComparer.OrdinalIgnoreCase);
+                HashSet<string> roots = new(config.MusicFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
+                foreach (IGrouping<string, string> group in songs.GroupBy(s => Path.GetDirectoryName(s) ?? "", StringComparer.OrdinalIgnoreCase))
+                {
+                    string dir = group.Key;
+                    try
+                    {
+                        bool whole = dir.Length > 0 && Directory.Exists(dir) && !roots.Contains(dir.TrimEnd('\\', '/'))
+                            && !Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any(f => TagIO.IsAudio(f) && !chosen.Contains(f));
+                        if (whole)
+                        {
+                            if (!Recycle(dir)) throw new IOException(dir);
+                            deleted.AddRange(group);
+                        }
+                        else
+                            foreach (string file in group)
+                            {
+                                if (File.Exists(file) && !Recycle(file)) { problems.Add(new() { ["url"] = file, ["error"] = "recycle" }); continue; }
+                                deleted.Add(file);
+                            }
+                    }
+                    catch (Exception ex)
+                    {
+                        foreach (string file in group.Except(deleted)) problems.Add(new() { ["url"] = file, ["error"] = ex.Message });
+                        CrashLog.Mark("remover (lixeira " + dir + "): " + ex.Message);
+                    }
+                    Emit(new Dictionary<string, object?> { ["type"] = "files_progress", ["kind"] = "remove", ["done"] = deleted.Count, ["total"] = songs.Count, ["file"] = Path.GetFileName(dir) });
+                }
+                Post(() =>
+                {
+                    filesBusy = false;
+                    FinishRemove(r, deleted, problems);
+                });
+            });
+            return true;
+        }
         filesBusy = true;
         Emit(new Dictionary<string, object?> { ["type"] = "files_started", ["kind"] = "remove", ["total"] = songs.Count, ["how"] = how });
         string movedRoot = how == "move" ? RemovedFolder() : "";
@@ -187,17 +233,17 @@ public sealed partial class LocalBridge
                 }
                 catch (Exception ex) { CrashLog.Mark("remover (pasta " + dir + "): " + ex.Message); }
             }
+            // deleted: straight to the Recycle Bin (the holding folder, with what was in it; Windows restores it from there)
             if (how == "delete")
                 foreach (string hold in holdOf.Values.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    r.Holds.Add(hold);
                     try
                     {
-                        // (the holding folder hidden, so it doesn't sit in plain sight in the music folder)
-                        string top = Path.GetDirectoryName(hold)!;
-                        if (Directory.Exists(top)) File.SetAttributes(top, File.GetAttributes(top) | FileAttributes.Hidden);
+                        if (Directory.Exists(hold) && !Recycle(hold)) CrashLog.Mark("remover: a lixeira não aceitou " + hold);
+                        string? top = Path.GetDirectoryName(hold);
+                        if (top != null && Directory.Exists(top) && !Directory.EnumerateFileSystemEntries(top).Any()) Directory.Delete(top);
                     }
-                    catch { /* fine as it is */ }
+                    catch (Exception ex) { CrashLog.Mark("remover (lixeira): " + ex.Message); }
                 }
             Post(() =>
             {
@@ -215,7 +261,7 @@ public sealed partial class LocalBridge
         r.Songs = gone.Count;
         if (gone.Count > 0)
         {
-            Removals().Add(r);
+            if (r.How != "delete") Removals().Add(r);   // (a deleted album is in the Recycle Bin: nothing here to undo)
             SaveRemovals();
             store.RemoveMany(gone);
             store.Save();
@@ -226,7 +272,7 @@ public sealed partial class LocalBridge
         Emit(new Dictionary<string, object?>
         {
             ["type"] = "files_done", ["kind"] = "remove", ["how"] = r.How, ["ok_count"] = gone.Count, ["failed_count"] = failures.Count,
-            ["failures"] = failures.Take(20).ToList(), ["undo"] = gone.Count > 0 ? r.Id : null, ["title"] = r.Title,
+            ["failures"] = failures.Take(20).ToList(), ["undo"] = gone.Count > 0 && r.How != "delete" ? r.Id : null, ["title"] = r.Title,
         });
     }
 

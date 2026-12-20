@@ -18,7 +18,7 @@ This will:
 2. Download MusicBee's `MusicBeeInterface.cs` into `plugin\` if it is missing (it is MusicBee's own plugin API file, so it is not stored in this repo) and build the plugin (.NET Framework 4.8) to `artifacts\plugin\mb_HtpcBridge.dll`.
 3. Compile the installer to `artifacts\HtpcPlayer-Setup-<version>.exe`.
 
-Options: `-Version 1.0.1`, `-SkipInstaller` (skip step 3).
+Options: `-Version 1.0.1` (without it, the version in `app/HtpcPlayer.csproj` is used), `-SkipInstaller` (skip step 3), `-SkipPlugins`, `-SkipAndroid`. The logs are next to the script: `build-app.log`, `build-movies.log`, `build-plugins.log` (every plugin: Soulseek, media server, YouTube Music, Spotify) and `build-android.log` (Lyra Remote). Send them when something fails.
 
 ## Pieces separately
 

@@ -101,9 +101,29 @@ public sealed class VideoSurface : Grid
 
     private bool sourceKnown;
 
+    /// <summary>
+    /// The picture's real size, straight from the player (a disc mid-play, when no format event is coming). Only the
+    /// pixels' shape: a shape the video itself declares still wins over it.
+    /// </summary>
+    public void SetVideoSize(uint width, uint height)
+    {
+        if (width == 0 || height == 0 || sourceKnown) return;
+        SetSourceAspect((double)width / height);
+    }
+
+    /// <summary>The shape known so far is forgotten (another video in the same player): the next one gives its own.</summary>
+    public void ForgetShape()
+    {
+        sourceKnown = false;
+        ApplyShape();
+    }
+
     /// <summary>A plain video file is playing: its own shape, once known, is kept (no jump when the first frames arrive).
     /// Off for discs.</summary>
     public bool LockShape { get; set; }
+
+    /// <summary>The video itself has said its shape (not just the shape of its pixels).</summary>
+    public bool ShapeKnown => sourceKnown;
 
     /// <summary>The shape the picture is shown in now (the video's own, or the one chosen).</summary>
     public double ShownAspect => forcedAspect ?? sourceAspect;
@@ -123,6 +143,9 @@ public sealed class VideoSurface : Grid
         double aspect = forcedAspect ?? sourceAspect;
         frame.Height = 1000;
         frame.Width = 1000 * aspect;
+        // (in the trace: which shape the picture is being shown in, and where it came from)
+        VideoEngine.Mark($"forma da imagem: {aspect:0.###} ({(forcedAspect != null ? "escolhida" : sourceKnown ? "do vídeo" : "dos pixels")}"
+            + $", {videoWidth}x{videoHeight}, {(Fill ? "preenchendo" : "inteira")})");
         ShapeChanged?.Invoke();
     }
 

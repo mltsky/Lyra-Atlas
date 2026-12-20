@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -41,15 +42,22 @@ public sealed class DesktopTagEditor : Grid
     private DeskGlass? glass;
     private readonly TextBlock heading = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock info = new() { FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly UniformGrid form = new() { Columns = 2 };
+    // the fields in groups, each under its heading (the main tags, classical, the soundtrack, sorting, romanization…)
+    private readonly StackPanel form = new();
+    private readonly WrapPanel quick = new() { Margin = new Thickness(0, 12, 0, 0) };   // under the artwork: pick a category, release type, edition...
+    private readonly TextBox filterBox = new() { FontSize = 13.5, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(10, 6, 10, 6), VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock filterHint = new() { FontSize = 13.5, IsHitTestVisible = false, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private Border? filterFrame;
+    private readonly List<(string Group, UniformGrid Grid, Border? Fold, Action Paint)> groupViews = new();
     private readonly DeskScrollViewer scroll = new();
     private readonly WrapPanel covers = new() { Margin = new Thickness(28, 4, 28, 4), Visibility = Visibility.Collapsed };
     private readonly TextBlock status = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly DeskButton close;
     // (a wrap panel: with the tag tools the buttons take two lines in a narrow window)
-    private readonly WrapPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly WrapPanel buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0) };
     private Border saveButton = null!, coverButton = null!, undoButton = null!, revertButton = null!;
 
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly List<Field> fields = new();
     private List<LibTrack> tracks = new();
     private bool wholeAlbum;
@@ -66,10 +74,7 @@ public sealed class DesktopTagEditor : Grid
         this.scene = scene;
         Visibility = Visibility.Collapsed;
         Background = Brushes.Transparent;
-        MouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource == this) AskClose(card);
-        };
+        // (a click away no longer closes it: it floats, and the window behind it stays usable)
 
         close = new DeskButton("close", 15, look.SecondaryBrush, tooltip: host.Loc["desktop.close"]);
         close.Click += () => AskClose(close);
@@ -84,11 +89,19 @@ public sealed class DesktopTagEditor : Grid
         head.Children.Add(names);
         DockPanel.SetDock(head, Dock.Top);
         page.Children.Add(head);
+        Grid filterRow = new();
+        filterRow.Children.Add(filterHint);
+        filterRow.Children.Add(filterBox);
+        filterFrame = new Border { Child = filterRow, CornerRadius = new CornerRadius(DesktopLook.R(6)), Margin = new Thickness(28, 0, 28, 8) };
+        DockPanel.SetDock(filterFrame, Dock.Top);
+        page.Children.Add(filterFrame);
+        filterBox.TextChanged += (_, _) => ApplyFilter();
+        floating = DeskFloat.Make(this, card, host.Config, "tags");
+        floating.DragBy(head);
 
-        DockPanel foot = new() { Margin = new Thickness(28, 10, 20, 18) };
-        DockPanel.SetDock(buttons, Dock.Right);
-        foot.Children.Add(buttons);
+        StackPanel foot = new() { Margin = new Thickness(28, 10, 20, 10) };
         foot.Children.Add(status);
+        foot.Children.Add(buttons);
         DockPanel.SetDock(foot, Dock.Bottom);
         page.Children.Add(foot);
         DockPanel.SetDock(covers, Dock.Bottom);
@@ -103,6 +116,7 @@ public sealed class DesktopTagEditor : Grid
         useCover.HorizontalAlignment = HorizontalAlignment.Center;
         useCover.Visibility = Visibility.Collapsed;
         coverSide.Children.Add(useCover);
+        coverSide.Children.Add(quick);
         DockPanel.SetDock(coverSide, Dock.Right);
         page.Children.Add(coverSide);
 
@@ -142,6 +156,8 @@ public sealed class DesktopTagEditor : Grid
     /// <summary>Edits a song (all its tags, read from the file) or many (an album: the fields they share).</summary>
     public void Begin(IReadOnlyList<LibTrack> items, bool album, string title, DesktopLook current)
     {
+        CrashLog.Mark($"tags: editing {items.Count} song(s) from "
+            + $"{items.Select(t => t.Album).Distinct(StringComparer.OrdinalIgnoreCase).Count()} album(s): {title}");
         if (items.Count == 0) return;
         look = current;
         tracks = items.ToList();
@@ -153,6 +169,7 @@ public sealed class DesktopTagEditor : Grid
         covers.Children.Clear();
         covers.Visibility = Visibility.Collapsed;
         fields.Clear();
+        filterBox.Text = "";
         heading.Text = L(wholeAlbum ? "tags.title_album" : "tags.title_track") + "  ·  " + title;
         ShowSideCover(tracks[0].Url);
         pickedId = null;
@@ -193,8 +210,8 @@ public sealed class DesktopTagEditor : Grid
         // (it rises in, fading: no zoom)
         TranslateTransform rise = new(0, 18);
         card.RenderTransform = rise;
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
         Dispatcher.BeginInvoke(new Action(() => fields.FirstOrDefault()?.Box.Focus()), System.Windows.Threading.DispatcherPriority.Input);
     }
 
@@ -234,6 +251,7 @@ public sealed class DesktopTagEditor : Grid
         AddRomanFields();
         status.Text = "";
         BuildForm();
+        FillLanguage();
     }
 
     /// <summary>
@@ -247,6 +265,7 @@ public sealed class DesktopTagEditor : Grid
                  {
                      ("roman:artist", "artist", "tags.roman_artist"), ("roman:album_artist", "album_artist", "tags.roman_album_artist"),
                      ("roman:album", "album", "tags.roman_album"), ("roman:title", "title", "tags.roman_title"),
+                     ("roman:disc_name", "disc_name", "tags.roman_disc_name"),
                  })
         {
             string name = Value(source).Trim();
@@ -295,6 +314,7 @@ public sealed class DesktopTagEditor : Grid
         AddRomanFields();
         status.Text = "";
         BuildForm();
+        FillLanguage();
     }
 
     // ================================================================ drawing
@@ -317,13 +337,87 @@ public sealed class DesktopTagEditor : Grid
         info.FontFamily = status.FontFamily = look.Font;
         close.SetLook(look.SecondaryBrush, look.HoverBrush);
         scroll.BarBrush = look.SecondaryBrush;
+        filterBox.Foreground = look.TextBrush;
+        filterBox.CaretBrush = look.TextBrush;
+        filterHint.Foreground = look.DimBrush;
+        filterHint.FontFamily = filterBox.FontFamily = look.Font;
+        filterHint.Text = L("tags.filter");
+        if (filterFrame != null) filterFrame.Background = look.HoverBrush;
         BuildButtons();
         BuildForm();
     }
 
+    /// <summary>Which group a field belongs to (its heading in the editor).</summary>
+    private static string GroupOf(string key) => key switch
+    {
+        "roman:artist" or "roman:album_artist" or "roman:album" or "roman:title" or "roman:disc_name" or "romanized" or "translated" => "roman",
+        "composer" or "work" or "opus" or "work_key" or "composed" or "section" or "movement_name" or "movement" or "movement_total"
+            or "conductor" or "orchestra" or "soloists" or "choir" or "arranger" or "lyricist" => "classical",
+        "franchise" or "st_type" or "st_title" or "score_kind" => "soundtrack",
+        "artist_sort" or "album_artist_sort" or "title_sort" or "album_sort" or "composer_sort" => "sort",
+        "title" or "artist" or "album" or "album_artist" or "year" or "track_no" or "track_count" or "disc_no" or "disc_count"
+            or "genre" or "release_type" or "media_type" or "release_version" or "version_of" or "version_kind" or "disc_name" or "category" => "main",
+        _ => "other",
+    };
+
+    private static readonly string[] GroupOrder = { "main", "classical", "soundtrack", "roman", "sort", "other" };
+
     private void BuildForm()
     {
         form.Children.Clear();
+        // each group under its heading, its fields in two columns
+        Dictionary<string, UniformGrid> grids = new();
+        groupViews.Clear();
+        foreach (string group in GroupOrder)
+        {
+            if (!fields.Any(f => GroupOf(f.Key) == group)) continue;
+            UniformGrid grid = new() { Columns = 2 };
+            grids[group] = grid;
+            Border? foldBar = null;
+            Action repaint = () => { };
+            // a heading that folds its fields away (the main tags are always there); each group remembers its state
+            if (group != "main")
+            {
+                string name = group;
+                TextBlock arrow = new()
+                {
+                    FontSize = 10, FontFamily = look.Font, Foreground = look.DimBrush,
+                    Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+                };
+                TextBlock text = new()
+                {
+                    Text = L("tags.group_" + group), FontSize = 12.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font,
+                    Foreground = look.SecondaryBrush, VerticalAlignment = VerticalAlignment.Center,
+                };
+                StackPanel line = new() { Orientation = Orientation.Horizontal };
+                line.Children.Add(arrow);
+                line.Children.Add(text);
+                Border fold = new()
+                {
+                    Child = line, Cursor = Cursors.Hand, Background = Brushes.Transparent, Padding = new Thickness(8, 5, 8, 3),
+                    CornerRadius = new CornerRadius(DesktopLook.R(6)), Margin = new Thickness(0, 12, 0, 0),
+                };
+                void Paint()
+                {
+                    bool shut = host.Config.TagGroupsFolded.Contains(name);
+                    arrow.Text = shut ? "\u25B8" : "\u25BE";
+                    grid.Visibility = shut ? Visibility.Collapsed : Visibility.Visible;
+                }
+                fold.MouseEnter += (_, _) => fold.Background = look.HoverBrush;
+                fold.MouseLeave += (_, _) => fold.Background = Brushes.Transparent;
+                fold.MouseLeftButtonUp += (_, _) =>
+                {
+                    if (!host.Config.TagGroupsFolded.Remove(name)) host.Config.TagGroupsFolded.Add(name);
+                    Paint();
+                };
+                Paint();
+                foldBar = fold;
+                repaint = Paint;
+                form.Children.Add(fold);
+            }
+            groupViews.Add((group, grid, foldBar, repaint));
+            form.Children.Add(grid);
+        }
         foreach (Field f in fields)
         {
             StackPanel cell = new() { Margin = new Thickness(6, 6, 6, 8) };
@@ -367,9 +461,92 @@ public sealed class DesktopTagEditor : Grid
             f.Box.LostKeyboardFocus += (_, _) => PaintField(field);
             PaintField(f);
             cell.Children.Add(f.Frame);
-            form.Children.Add(cell);
+            grids[GroupOf(f.Key)].Children.Add(cell);
         }
+        BuildQuick();
+        ApplyFilter();
         PaintButtons();
+    }
+
+    /// <summary>The LANGUAGE field, when empty, takes the language the titles are written in (saved with the next save).</summary>
+    private void FillLanguage()
+    {
+        Field? f = fields.FirstOrDefault(x => x.Key == "x_language");
+        if (f == null || f.Mixed || f.Box.Text.Trim().Length > 0) return;
+        string guess = AlbumLanguage.Detected(tracks.Select(t => t.Title).Concat(tracks.Select(t => t.Album)));
+        if (guess.Length > 0) f.Box.Text = guess;
+    }
+
+    private static string Current(LibTrack t, string key) => key switch
+    {
+        "release_version" => t.ReleaseVersion,
+        "version_kind" => t.VersionKind,
+        "version_of" => t.VersionOf,
+        "category" => t.Category,
+        "x_language" => t.Custom != null && t.Custom.TryGetValue("x_language", out string? language) ? language : "",
+        _ => TagEditorScreen.ValueOf(t, key),
+    };
+
+    /// <summary>Under the artwork: a button each for the tags picked from what the library already has (category, release type, edition,
+    /// media type, version type). The fields stay as they are, typeable: this is a shortcut.</summary>
+    private void BuildQuick()
+    {
+        quick.Children.Clear();
+        void Add(string labelKey, string key, string[] fixedValues)
+        {
+            Field? field = fields.FirstOrDefault(f => f.Key == key);
+            if (field == null) return;
+            Border b = new()
+            {
+                CornerRadius = new CornerRadius(DesktopLook.R(7)), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 6),
+                Cursor = Cursors.Hand, Background = look.HoverBrush,
+                Child = new TextBlock { Text = L(labelKey) + "  \u25BE", FontSize = 12.5, FontFamily = look.Font, Foreground = look.TextBrush },
+            };
+            b.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                List<string> values = fixedValues.Concat(host.Library.AllTracks.Select(t => Current(t, key)))
+                    .Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(v => v, StringComparer.CurrentCultureIgnoreCase).ToList();
+                List<DeskMenu.Item> items = new();
+                foreach (string v in values) { string chosen = v; items.Add(new DeskMenu.Item(key == "category" ? CategoryName(v) : v, () => field.Box.Text = chosen)); }
+                if (items.Count == 0) items.Add(new DeskMenu.Item(L("tags.pick_none"), null));
+                else { items.Add(DeskMenu.Item.Line); items.Add(new DeskMenu.Item(L("tags.pick_clear"), () => field.Box.Text = "", "clear")); }
+                DeskMenu.Show(b, look, items);
+            };
+            quick.Children.Add(b);
+        }
+        Add("tags.pick_category", "category", new[] { "modern", "classical", "soundtracks" });
+        Add("tags.pick_release_type", "release_type", Array.Empty<string>());
+        Add("tags.pick_edition", "release_version", Array.Empty<string>());
+        Add("tags.pick_media", "media_type", Array.Empty<string>());
+        Add("tags.pick_version", "version_kind", new[] { "remix", "instrumental", "live", "cover" });
+        Add("tags.pick_language", "x_language", new[] { "English", "Japanese", "Portuguese", "Spanish", "Korean", "Chinese", "French", "German", "Italian", "Russian", "Instrumental" });
+    }
+
+    private string CategoryName(string v) => v switch
+    {
+        "modern" => L("category.modern"), "classical" => L("category.classical"), "soundtracks" => L("category.soundtracks"), _ => v,
+    };
+
+    /// <summary>The filter box: only the fields whose name, tag or text has what is typed stay; a group with none gives way.</summary>
+    private void ApplyFilter()
+    {
+        string q = filterBox.Text.Trim();
+        filterHint.Visibility = filterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (Field f in fields)
+        {
+            if (f.Frame?.Parent is not FrameworkElement cell) continue;
+            bool hit = q.Length == 0 || f.Label.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                || f.Key.Contains(q, StringComparison.OrdinalIgnoreCase) || f.Box.Text.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+            cell.Visibility = hit ? Visibility.Visible : Visibility.Collapsed;
+        }
+        foreach ((string group, UniformGrid grid, Border? fold, Action paint) in groupViews)
+        {
+            if (q.Length == 0) { if (fold != null) fold.Visibility = Visibility.Visible; paint(); continue; }
+            bool any = fields.Any(f => GroupOf(f.Key) == group && f.Frame?.Parent is FrameworkElement c && c.Visibility == Visibility.Visible);
+            grid.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+            if (fold != null) fold.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void PaintField(Field f)
@@ -384,7 +561,7 @@ public sealed class DesktopTagEditor : Grid
         {
             CornerRadius = new CornerRadius(DesktopLook.R(7)),
             Padding = new Thickness(14, 7, 14, 7),
-            Margin = new Thickness(8, 0, 0, 0),
+            Margin = new Thickness(0, 0, 8, 8),
             Cursor = Cursors.Hand,
             Background = main ? look.AccentBrush : look.HoverBrush,
             Child = new TextBlock
@@ -435,13 +612,61 @@ public sealed class DesktopTagEditor : Grid
         });
         saveButton = Button("tags.save", Save, main: true);
         // the tag tools for these songs: their tags downloaded again (MusicBrainz, then VGMdb / Discogs), and cleaned up
-        Border download = Button("review.retag", () => host.RetagAlbums(tracks.Select(t => t.Url).ToList()));
+        Border download = Button("review.retag", () => host.RetagAlbums(tracks.Select(t => t.Url).ToList()));   // (a release picker or a "Tag lookups" page: Settings › Library)
         Border clean = Button("tools.clean", () =>
         {
             host.Send(new { cmd = "clean_tags", urls = tracks.Select(t => t.Url).ToList() });
             host.ShowToast(host.Loc.Format("tools.clean_started", tracks.Count));
         });
-        foreach (Border b in new[] { download, clean, coverButton, fileCover, noCover, undoButton, revertButton, saveButton }) buttons.Children.Add(b);
+        Border saveCover = Button("tags.cover_save", SaveCoverToFile);
+        // the songs looked up on MusicBrainz: by their tags, or by what they sound like (AcoustID); the releases found are picked from a list
+        Border? find = null;
+        find = Button("tags.find_release", () =>
+        {
+            List<string> urlsOf = tracks.Select(t => t.Url).ToList();
+            DeskMenu.Show(find!, look, new List<DeskMenu.Item>
+            {
+                new(L("picker.method_tags"), () => { host.ShowReleaseSearching(L("review.mb_searching")); host.Send(new { cmd = "mb_lookup", urls = urlsOf, method = "tags", auto = false }); }, "search"),
+                new(L("picker.method_sound"), () => { host.ShowReleaseSearching(L("tags.by_sound_listening")); host.Send(new { cmd = "mb_lookup", urls = urlsOf, method = "fingerprint", auto = false }); }, "search"),
+            });
+        });
+        foreach (Border b in new[] { download, find, clean, coverButton, fileCover, saveCover, noCover, undoButton, revertButton, saveButton }) buttons.Children.Add(b);
+    }
+
+    /// <summary>A field filled in from elsewhere (the sound lookup): as if it had been typed.</summary>
+    private void Put(string key, string value)
+    {
+        Field? field = fields.FirstOrDefault(f => f.Key == key);
+        if (field == null) return;
+        field.Box.Text = value;
+    }
+
+    /// <summary>The album's artwork written out as a picture file, where the user says (Windows' save box).</summary>
+    private void SaveCoverToFile()
+    {
+        if (tracks.Count == 0) return;
+        LibTrack first = tracks[0];
+        string artist = string.IsNullOrWhiteSpace(first.AlbumArtist) ? first.Artist : first.AlbumArtist;
+        string name = $"{artist} - {first.Album}".Trim(' ', '-');
+        foreach (char bad in Path.GetInvalidFileNameChars()) name = name.Replace(bad, ' ');
+        Microsoft.Win32.SaveFileDialog box = new()
+        {
+            Title = L("tags.cover_save").TrimEnd('\u2026', '.'),
+            FileName = (name.Length > 0 ? name : "cover") + ".jpg",
+            Filter = "JPEG (*.jpg)|*.jpg|PNG (*.png)|*.png",
+            AddExtension = true,
+        };
+        if (box.ShowDialog() != true) return;
+        status.Text = L("tags.cover_saving");
+        host.Send(new { cmd = "save_cover", url = first.Url, to = box.FileName });
+    }
+
+    /// <summary>The engine's answer: the artwork is on disk (or it could not be written).</summary>
+    public void OnCoverSaved(JsonElement message)
+    {
+        string path = message.Str("path") ?? "";
+        status.Text = "";
+        host.ShowToast(host.Loc.Format("tags.cover_saved", Path.GetFileName(path)));
     }
 
     /// <summary>A picture from the computer (Windows' file picker) put in the songs as their cover.</summary>
@@ -517,6 +742,15 @@ public sealed class DesktopTagEditor : Grid
             f.Original = f.Box.Text;
             romanSaved = true;
         }
+        if (host.Config.AutoSortTags)
+        {
+            // the empty sort tags take their names (artist sort = artist...)
+            foreach ((string sort, string name) in new[] { ("artist_sort", "artist"), ("album_artist_sort", "album_artist"), ("title_sort", "title"), ("album_sort", "album"), ("composer_sort", "composer") })
+            {
+                Field? s = fields.FirstOrDefault(f => f.Key == sort), n = fields.FirstOrDefault(f => f.Key == name);
+                if (s != null && n != null && s.Box.Text.Trim().Length == 0 && n.Box.Text.Trim().Length > 0 && !n.Mixed) s.Box.Text = n.Box.Text.Trim();
+            }
+        }
         Dictionary<string, string> changes = fields.Where(f => f.Dirty && !f.Key.StartsWith("roman:", StringComparison.Ordinal)).ToDictionary(f => f.Key, f => f.Box.Text.Trim());
         if (changes.Count == 0 && romanSaved)
         {
@@ -575,7 +809,7 @@ public sealed class DesktopTagEditor : Grid
                 status.Text = L("tags.saved");
                 break;
             case "set_cover":
-                host.Covers.Forget(tracks.Select(t => t.Url));
+                host.Covers.Forget(host.Library.WithBundleMates(tracks.Select(t => t.Url)));
                 host.Library.NotifyChanged();
                 status.Text = L("tags.cover_applied");
                 covers.Visibility = Visibility.Collapsed;
@@ -797,6 +1031,7 @@ public sealed class DesktopTagEditor : Grid
             case "cover_candidates": OnCoverCandidates(m); return true;
             case "cover_search_done": OnCoverSearchDone(); return true;
             case "cover_apply_failed": OnCoverFailed(m); return true;
+            case "cover_saved": OnCoverSaved(m); return true;
             case "backups": OnBackups(m); return true;
         }
         return false;

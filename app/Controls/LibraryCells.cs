@@ -655,6 +655,8 @@ public sealed class TrackRow : Border
     private readonly TextBlock mark = CellHelper.Text(16, Brushes.White);
     private readonly TextBlock length = CellHelper.Text(14, Brushes.White);
     private readonly Border bar = new() { Width = 4, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBlock versionText = CellHelper.Text(11, Brushes.White);
+    private readonly Border versionPill = new() { BorderThickness = new Thickness(1.5), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly Border coverHost = new() { Margin = new Thickness(6, 0, 14, 0) };
     private readonly Border numberHost = new() { MinWidth = 46, Padding = new Thickness(14, 0, 4, 8) };   // o número sobe um pouco
     private readonly StackPanel texts = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -702,6 +704,8 @@ public sealed class TrackRow : Border
         mark.Margin = new Thickness(0, 0, 14, 0);
         length.MinWidth = 44;
         length.TextAlignment = TextAlignment.Right;
+        versionPill.Child = versionText;
+        right.Children.Add(versionPill);   // (the song's version, a pill at the far right: remix, live...)
         right.Children.Add(playing);
         right.Children.Add(mark);
         right.Children.Add(length);
@@ -722,6 +726,13 @@ public sealed class TrackRow : Border
         ScreenTheme style = host.Style;
         CornerRadius = new CornerRadius(style.Def.RowRadius);
         bool compact = rowHeight < 48;
+        // (what the title says after the name — (Remix), (A Cappella), - Live Session — small and faint after it, as in the desktop mode)
+        string note = titleText == null && track.TitleNote.Length > 0 && LibraryService.AutoEditions ? track.TitleNote : "";
+        if (note.Length == 0)
+        {
+            string plain = EditionTags.SplitSong(shownTitle, out string found, out _);
+            if (found.Length > 0) { shownTitle = plain; note = found; }
+        }
 
         double fs = Math.Clamp(rowHeight * 0.30, 13, 24);
         title.FontSize = fs;
@@ -742,6 +753,8 @@ public sealed class TrackRow : Border
         {
             title.Inlines.Clear();
             title.Inlines.Add(new System.Windows.Documents.Run(shownTitle));
+            if (note.Length > 0)   // (the note sits right after the name, before the artist)
+                title.Inlines.Add(new System.Windows.Documents.Run("  (" + note + ")") { FontSize = fs * 0.82, FontWeight = FontWeights.Normal, Foreground = style.DimBrush });
             if (artist.Length > 0)
                 title.Inlines.Add(new System.Windows.Documents.Run("   " + artist) { Foreground = style.DimBrush, FontSize = fs * 0.85, FontWeight = FontWeights.Light });
             subtitle.Visibility = Visibility.Collapsed;
@@ -756,6 +769,21 @@ public sealed class TrackRow : Border
             NameText.SetParts(subtitle, subtitleParts, " · ", place, host, 0.8);
             subtitle.Foreground = style.SecondaryBrush;
             subtitle.Visibility = Visibility.Visible;
+        }
+        if (note.Length > 0 && !compact)
+            title.Inlines.Add(new System.Windows.Documents.Run("  (" + note + ")") { FontSize = fs * 0.82, FontWeight = FontWeights.Normal, Foreground = style.DimBrush });
+        // a song with other versions (remix, live...): its kind in a pill at the far right (the desktop mode's chip)
+        bool version = host.Config.SongVersionBadge && host.Library.Tracks is IReadOnlyList<LibTrack> everything
+            && (track.VersionKind.Length > 0 || SongVersions.HasOthers(track, everything)) && !SongVersions.IsOriginal(track);
+        versionPill.Visibility = version ? Visibility.Visible : Visibility.Collapsed;   // (compact rows too, a little smaller)
+        if (version)
+        {
+            versionText.Text = SongVersions.KindLabel(track, k => host.Loc[k]);
+            versionText.FontSize = Math.Max(10, fs * (compact ? 0.7 : 0.62));
+            versionPill.Padding = compact ? new Thickness(7, 0, 7, 1) : new Thickness(8, 1, 8, 2);
+            versionText.Foreground = style.AccentBrush;
+            versionPill.BorderBrush = style.AccentBrush;
+            versionPill.CornerRadius = new CornerRadius(Math.Max(8, fs * 0.55));
         }
 
         playing.Text = grabbed ? "⇅" : isPlaying ? "♪" : "";

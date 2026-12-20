@@ -14,6 +14,8 @@ A music player for Windows with three faces — a full-screen **TV mode** for th
 
 ## Reference
 
+- [Feature guide](features.md) — every feature by what you want to do · [The library](library.md) · [Tools](tools.md) · [Listening](listening.md) · [Sound](sound.md)
+
 - [The standalone player and the MusicBee mode](standalone.md) — the player's own library, music folders, importing and syncing MusicBee
 - [Tags and files](tagging.md) — remove unwanted tags, tidy-ups, MusicBrainz, renaming and moving files from a pattern (Mp3tag style), the new music folder
 - [Soundtrack files](soundtrack-files.md) — the `soundtrack.json` kept in each soundtrack album's folder (game, movie or show, franchise, art), and how other programs can read or import it

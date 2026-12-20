@@ -105,7 +105,7 @@ public sealed partial class LocalBridge
             }
             if (own)
             {
-                pipeline = new Core.Audio.AudioPipeline(Core.Audio.AudioSettings.From(config));
+                pipeline = new Core.Audio.AudioPipeline(Core.Audio.AudioSettings.From(config)) { Balance = (float)Math.Clamp(config.AudioBalance, -1, 1) };
                 pipeline.FadedOut += p => Post(() =>
                 {
                     if (ReferenceEquals(p, mp)) return;
@@ -233,12 +233,7 @@ public sealed partial class LocalBridge
             && int.TryParse(a.Tag("track_no").Split('/')[0], out int ta) && int.TryParse(b.Tag("track_no").Split('/')[0], out int tb) && tb == ta + 1)
             return;
         // the song ends here: counted as played
-        if (Info(nowUrl) is StoredTrack t)
-        {
-            t.PlayCount++;
-            t.LastPlayed = DateTime.UtcNow;
-            store.MarkDirty();
-        }
+        if (Info(nowUrl) is StoredTrack t) CountPlayed(t);
         listenStart = null;
         PlayFaded(next, fadeMs);
     }
@@ -520,12 +515,7 @@ public sealed partial class LocalBridge
     private void OnEnded()
     {
         if (mp == null || mp.State != VLCState.Ended) return;   // an old song's end, arriving after a new one started
-        if (Info(nowUrl) is StoredTrack t)
-        {
-            t.PlayCount++;
-            t.LastPlayed = DateTime.UtcNow;
-            store.MarkDirty();
-        }
+        if (Info(nowUrl) is StoredTrack t) CountPlayed(t);
         listenStart = null;   // already counted
         if (repeat == "one" && nowUrl != null)
         {
@@ -568,6 +558,28 @@ public sealed partial class LocalBridge
 
     private DateTime? listenStart;
 
+    /// <summary>A song counted as played: its count, its date and a line in the listening history.</summary>
+    private void CountPlayed(StoredTrack t)
+    {
+        t.PlayCount++;
+        t.LastPlayed = DateTime.UtcNow;
+        store.MarkDirty();
+        try
+        {
+            long seconds = Math.Max(0, (t.DurationMs > 0 ? t.DurationMs : Duration) / 1000);
+            HtpcPlayer.Core.Listening.ListenLog.Add(new HtpcPlayer.Core.Listening.Listen
+            {
+                At = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds / 2,   // (it counts from its half: about when it started)
+                Title = t.Tag("title"), Artist = t.Tag("artist"), Album = t.Tag("album"), AlbumArtist = t.Tag("album_artist"),
+                Url = t.Path, Seconds = (int)seconds,
+            });
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("listening history: count", ex);
+        }
+    }
+
     /// <summary>Leaving a song: past half of it counts as played, before that as skipped.</summary>
     private void CountListen()
     {
@@ -576,12 +588,7 @@ public sealed partial class LocalBridge
         if (Info(nowUrl) is not StoredTrack t) return;
         long pos = Position;
         long dur = Duration;
-        if (dur > 0 && pos >= dur / 2)
-        {
-            t.PlayCount++;
-            t.LastPlayed = DateTime.UtcNow;
-            store.MarkDirty();
-        }
+        if (dur > 0 && pos >= dur / 2) CountPlayed(t);
         else if (pos >= 1000)
         {
             t.SkipCount++;
@@ -867,6 +874,33 @@ public sealed partial class LocalBridge
         };
     }
 
+    /// <summary>The files' custom tags read (the library had none of them), in the background.</summary>
+    private void ReadCustomTagsInBackground()
+    {
+        string[] keys = TagIO.CustomKeys;
+        if (keys.Length == 0) return;
+        List<string> paths = store.Tracks.Select(t => t.Path).ToList();
+        CrashLog.Mark("custom tags: reading " + string.Join(", ", keys) + " from " + paths.Count + " files");
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            Dictionary<string, Dictionary<string, string>> found = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in paths)
+            {
+                Dictionary<string, string> values = TagIO.ReadCustom(path);
+                if (values.Values.Any(v => v.Length > 0)) found[path] = values;
+            }
+            Post(() =>
+            {
+                foreach (StoredTrack t in store.Tracks)
+                    if (found.TryGetValue(t.Path, out Dictionary<string, string>? values))
+                        foreach ((string key, string value) in values) t.SetTag(key, value);
+                store.MarkDirty();
+                CrashLog.Mark("custom tags: " + found.Count + " songs have them");
+                EmitEvent("library_changed");
+            });
+        });
+    }
+
     private bool RunPlayer(string cmd, JsonElement m, ref string? error, out bool ok)
     {
         ok = true;
@@ -918,6 +952,8 @@ public sealed partial class LocalBridge
                 // the equalizer: on or off, its preamp and bands (dB)
                 equaliser = m.Bool("enabled");
                 eqPreamp = Math.Clamp(m.Num("preamp"), -20, 20);
+                config.AudioBalance = Math.Clamp(m.Num("balance"), -1, 1);
+                if (pipeline != null) pipeline.Balance = (float)config.AudioBalance;
                 {
                     double[] bands = m.Arr("bands").Select(b => b.ValueKind == System.Text.Json.JsonValueKind.Number ? b.GetDouble() : 0).ToArray();
                     for (int i = 0; i < eqBands.Length; i++) eqBands[i] = i < bands.Length ? Math.Clamp(bands[i], -20, 20) : 0;
@@ -931,34 +967,29 @@ public sealed partial class LocalBridge
             case "audio_reconfigure":
                 ReconfigureAudio();
                 return true;
-            case "custom_tags":
+            // every tag name the files have (a sample of them): the library's "+" offers them all
+            case "tag_names":
                 {
-                    // the list changed: the files' custom tags read (the library had none of them), in the background
-                    TagIO.SetCustomTags(config.CustomTags);
-                    string[] keys = TagIO.CustomKeys;
-                    if (keys.Length == 0) return true;
-                    List<string> paths = store.Tracks.Select(t => t.Path).ToList();
-                    CrashLog.Mark("custom tags: reading " + string.Join(", ", keys) + " from " + paths.Count + " files");
+                    List<string> paths = store.Tracks.Select(t => t.Path).Where(File.Exists).ToList();
+                    // a spread sample, not the first few (one album's files all have the same tags)
+                    int step = Math.Max(1, paths.Count / 400);
+                    List<string> sample = paths.Where((_, i) => i % step == 0).Take(400).ToList();
                     _ = System.Threading.Tasks.Task.Run(() =>
                     {
-                        Dictionary<string, Dictionary<string, string>> found = new(StringComparer.OrdinalIgnoreCase);
-                        foreach (string path in paths)
-                        {
-                            Dictionary<string, string> values = TagIO.ReadCustom(path);
-                            if (values.Values.Any(v => v.Length > 0)) found[path] = values;
-                        }
-                        Post(() =>
-                        {
-                            foreach (StoredTrack t in store.Tracks)
-                                if (found.TryGetValue(t.Path, out Dictionary<string, string>? values))
-                                    foreach ((string key, string value) in values) t.SetTag(key, value);
-                            store.MarkDirty();
-                            CrashLog.Mark("custom tags: " + found.Count + " songs have them");
-                            EmitEvent("library_changed");
-                        });
+                        Dictionary<string, int> found = new(StringComparer.OrdinalIgnoreCase);
+                        foreach (string path in sample)
+                            foreach (string name in TagIO.NamesIn(path))
+                                found[name] = found.TryGetValue(name, out int n) ? n + 1 : 1;
+                        List<string> names = found.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.CurrentCultureIgnoreCase)
+                            .Select(kv => kv.Key).Take(300).ToList();
+                        Post(() => Emit(new Dictionary<string, object?> { ["type"] = "tag_names", ["names"] = names }));
                     });
                     return true;
                 }
+            case "custom_tags":
+                TagIO.SetCustomTags(config.CustomTags);
+                ReadCustomTagsInBackground();
+                return true;
             case "audio_panel":
                 // the ASIO driver's own settings window (through the output playing, or on its own)
                 if (pipeline?.ShowDriverPanel() != true && config.AudioDriver == "asio") Core.Audio.StaAsio.ShowPanelAlone(config.AudioDevice ?? "");

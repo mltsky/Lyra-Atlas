@@ -42,6 +42,7 @@ public sealed class NowPlayingView : Grid
     private readonly TextBlock galleryHead = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 8), Visibility = Visibility.Collapsed };
     private readonly WrapPanel gallery = new() { Margin = new Thickness(0, 0, 18, 28) };
     private List<ArtistService.PictureCandidate> pictures = new();
+    private int firstBanned = -1;   // where the banned ones start in that list (-1: none shown)
     private readonly Grid viewer = new() { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromArgb(0xE0, 0, 0, 0)) };
     private readonly Border viewerPicture = new() { Margin = new Thickness(60, 40, 60, 90), CornerRadius = new CornerRadius(12) };
     private readonly StackPanel viewerButtons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 30) };
@@ -122,7 +123,9 @@ public sealed class NowPlayingView : Grid
         };
         titleSwitch.MouseLeftButtonUp += (_, e) =>
         {
-            host.Config.DesktopBioTitle = !host.Config.DesktopBioTitle;
+            // classical: the composer and who plays it; otherwise the artist and the title it's from
+            if (ClassicalPair().Composer.Length > 0) host.Config.DesktopBioPerformer = !host.Config.DesktopBioPerformer;
+            else host.Config.DesktopBioTitle = !host.Config.DesktopBioTitle;
             host.SaveConfig();
             string again = bioArtist ?? "";
             bioArtist = null;
@@ -184,7 +187,7 @@ public sealed class NowPlayingView : Grid
         Brush next = shown != null ? new ImageBrush(shown) { Stretch = Stretch.UniformToFill } : look.HoverBrush;
         SizeCover();   // (its own shape)
         cover.Background = next;
-        cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(260)));
+        cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, Motion.DeskMs(260)));
     }
 
     public void Restyle(DesktopLook newLook)
@@ -228,6 +231,7 @@ public sealed class NowPlayingView : Grid
         }
         else lyrics.HighlightEffect = null;
         lyrics.LineSize = Math.Clamp(host.Config.DesktopLyricsSize, 12, 40);
+        lyrics.NoAutoScroll = host.Config.LyricsNoAutoScroll;   // lyrics with no times stay put (the wheel moves them)
         lyrics.Restyle(lyricsTheme);
         PaintTabs();
         shownTrack = null;
@@ -279,21 +283,21 @@ public sealed class NowPlayingView : Grid
         if (host.CurrentTrack is null || shownVideo != null) return;
         HtpcPlayer.Lyrics.LyricsDoc? doc = host.CurrentLyrics;
         List<DeskMenu.Item> items = new();
+        // the words themselves can always be edited or pasted — with lyrics, without, timed or not
+        items.Add(new(host.Loc[doc is { Lines.Count: > 0 } ? "sync.menu_edit" : "lyrics_ed.paste_menu"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Edit)));
         if (doc is { IsSynced: true } && doc.Lines.Count > 0)
-        {
-            items.Add(new(host.Loc["sync.menu_edit"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Edit)));
             items.Add(new(host.Loc["sync.menu_resync"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Resync)));
-        }
         else if (doc is { Lines.Count: > 0 })
             items.Add(new(host.Loc["sync.menu_item"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Sync)));
-        else
-            items.Add(new(host.Loc["lyrics_ed.paste_menu"], () => EditLyrics?.Invoke(DesktopLyricsEditor.Mode.Sync)));
         // its lyrics shared on LRCLIB (asked first: it's public)
         if (doc is { Lines.Count: > 0 })
         {
             string shareUrl = host.CurrentTrack!.Url;
             items.Add(new(host.Loc["lyr.share"], () => host.ShareLyrics(shareUrl), "lyrics"));
         }
+        if (host.CurrentTrack?.Url is { Length: > 0 } nowUrl)
+            items.Add(new(host.Loc["lyr.none_mark"] + (NoLyricsMarks.Has(nowUrl) ? "\t✓" : ""),
+                () => host.SetNoLyrics(nowUrl, !NoLyricsMarks.Has(nowUrl)), "ban"));
         // romanized lyrics: how they show (off → under each line → only them), and keeping them
         if (doc is { Lines.Count: > 0 } && doc.Lines.Any(l => Romanizer.NeedsRomanization(l.Text)))
         {
@@ -376,7 +380,7 @@ public sealed class NowPlayingView : Grid
             shownCover = frame;
             PaintCover();
         }
-        string name = ArtistService.BioName(v.Artist ?? "");
+        string name = BioNameNow(v.Artist ?? "");
         if (name != bioArtist || ((host.CurrentTrack?.Album ?? "") != bioAlbum && PlayingTitle() != null)) { bioAlbum = host.CurrentTrack?.Album ?? ""; LoadBio(name); }
     }
 
@@ -420,7 +424,7 @@ public sealed class NowPlayingView : Grid
 
         if (host.Config.DesktopNowTab == "bio")
         {
-            string name = ArtistService.BioName(t?.Artist ?? "");
+            string name = BioNameNow(t?.Artist ?? "");
             if (name != bioArtist || ((host.CurrentTrack?.Album ?? "") != bioAlbum && PlayingTitle() != null)) { bioAlbum = host.CurrentTrack?.Album ?? ""; LoadBio(name); }
             return;
         }
@@ -441,6 +445,30 @@ public sealed class NowPlayingView : Grid
         return host.Library.TitleInfoOf(t.Album);
     }
 
+    /// <summary>
+    /// Classical: the other side of the switch — who plays it (the orchestra, else the conductor, else the performer),
+    /// when that is not the composer whose page is shown. Empty: nothing to switch to.
+    /// </summary>
+    private (string Composer, string Performer) ClassicalPair()
+    {
+        TrackInfo? t = host.CurrentTrack;
+        if (t == null || host.Library.Find(t.Url) is not LibTrack song || song.Category != "classical") return ("", "");
+        string composer = song.Composer.Trim().Length > 0 ? song.Composer.Trim() : t.Artist.Trim();
+        string performer = new[] { song.Orchestra, song.Conductor, song.Artist }
+            .Select(x => (x ?? "").Trim())
+            .FirstOrDefault(x => x.Length > 0 && !string.Equals(x, composer, StringComparison.OrdinalIgnoreCase)) ?? "";
+        return composer.Length > 0 && performer.Length > 0 ? (composer, performer) : ("", "");
+    }
+
+    /// <summary>Whose page the biography shows now: the artist, or — classical — the composer or who plays it.</summary>
+    private string BioNameNow(string artist)
+    {
+        (string composer, string performer) = ClassicalPair();
+        return composer.Length > 0
+            ? ArtistService.BioName(host.Config.DesktopBioPerformer ? performer : composer)
+            : ArtistService.BioName(artist);
+    }
+
     private static ImageBrush? PictureOf(string? file, int size)
     {
         try
@@ -455,13 +483,13 @@ public sealed class NowPlayingView : Grid
     }
 
     /// <summary>The artist's photo on the switch (while the title's page shows).</summary>
-    private async System.Threading.Tasks.Task ArtistOnSwitchAsync(string name)
+    private async System.Threading.Tasks.Task ArtistOnSwitchAsync(string name, bool forPair = false)
     {
         try
         {
             string language = host.Config.Language == "auto" ? host.Loc.Language : host.Config.Language;
             System.Windows.Media.Imaging.BitmapSource? photo = await host.Artists.GetThumbAsync(name, language, host.Config.AudioDbKey);
-            if (photo != null && host.Config.DesktopBioTitle && bioArtist == name)
+            if (photo != null && (forPair || (host.Config.DesktopBioTitle && bioArtist == name)))
                 titleSwitch.Background = new ImageBrush(photo) { Stretch = Stretch.UniformToFill };
         }
         catch (Exception ex)
@@ -472,9 +500,24 @@ public sealed class NowPlayingView : Grid
 
     private async void LoadBio(string name)
     {
+        // classical: the switch between the composer and who plays it (the orchestra, the conductor), as soundtracks switch
+        // between the artist and the game or film
+        (string composer, string performer) = ClassicalPair();
+        if (composer.Length > 0)
+        {
+            bool showPerformer = host.Config.DesktopBioPerformer;
+            name = ArtistService.BioName(showPerformer ? performer : composer);
+            titleSwitch.Visibility = Visibility.Visible;
+            titleSwitch.BorderBrush = look.AccentBrush;
+            titleSwitch.CornerRadius = new CornerRadius(22);
+            titleSwitch.Background = look.HoverBrush;
+            titleSwitch.ToolTip = showPerformer ? composer : performer;
+            _ = ArtistOnSwitchAsync(ArtistService.BioName(showPerformer ? composer : performer), forPair: true);
+        }
         // a soundtrack: the switch between the artist and the title it's from; showing the title: its name, year, kind, studio, story
         SoundtrackTitle? title = PlayingTitle();
-        titleSwitch.Visibility = title != null ? Visibility.Visible : Visibility.Collapsed;
+        if (composer.Length == 0) titleSwitch.Visibility = title != null ? Visibility.Visible : Visibility.Collapsed;
+        if (composer.Length > 0) title = null;
         if (title != null)
         {
             bool showTitle = host.Config.DesktopBioTitle;
@@ -540,7 +583,13 @@ public sealed class NowPlayingView : Grid
         {
             List<ArtistService.PictureCandidate> found = await host.Artists.GetGalleryAsync(name, language, host.Config.AudioDbKey, refresh: refresh);
             if (version != bioVersion) return;
-            pictures = found.Where(p => !ArtistService.IsBanned(name, p.Label, p.Bytes)).ToList();
+            // the kept ones first, then the banned ones at the end (faded, with "Allow it again"), unless they are hidden
+            List<ArtistService.PictureCandidate> keep = found.Where(p => !ArtistService.IsBanned(name, p.Label, p.Bytes)).ToList();
+            List<ArtistService.PictureCandidate> banned = host.Config.ShowBannedPictures
+                ? found.Where(p => ArtistService.IsBanned(name, p.Label, p.Bytes)).ToList()
+                : new List<ArtistService.PictureCandidate>();
+            firstBanned = banned.Count > 0 ? keep.Count : -1;
+            pictures = keep.Concat(banned).ToList();
             FillGallery();
         }
         catch (Exception ex)
@@ -557,6 +606,7 @@ public sealed class NowPlayingView : Grid
         {
             int index = i;
             ArtistService.PictureCandidate pic = pictures[i];
+            bool banned = firstBanned >= 0 && i >= firstBanned;
             Border tile = new()
             {
                 Width = 78, Height = 78, CornerRadius = new CornerRadius(DesktopLook.R(10)), Margin = new Thickness(0, 0, 8, 8),
@@ -575,6 +625,7 @@ public sealed class NowPlayingView : Grid
                     // (a picture that doesn't read: its frame stays empty)
                 }
             });
+            if (banned) tile.Opacity = 0.4;   // banned: still there, faded, until it is allowed again
             tile.MouseEnter += (_, _) => tile.BorderBrush = look.AccentBrush;
             tile.MouseLeave += (_, _) => tile.BorderBrush = look.DividerBrush;
             tile.MouseLeftButtonUp += (_, e) => { ShowPicture(index); e.Handled = true; };
@@ -583,13 +634,15 @@ public sealed class NowPlayingView : Grid
         }
     }
 
-    /// <summary>What can be done with a picture: the artist's photo, the artist's background, banned.</summary>
+    /// <summary>What can be done with a picture: the artist's photo, the artist's background, banned (or allowed again).</summary>
     private List<DeskMenu.Item> PictureMenu(int index) => new()
     {
         new(host.Loc["desktop.picture_as_photo"], () => UsePicture(index, background: false), "star"),
         new(host.Loc["desktop.picture_as_background"], () => UsePicture(index, background: true), "theme"),
         DeskMenu.Item.Line,
-        new(host.Loc["desktop.picture_ban"], () => BanPicture(index), "clear"),
+        firstBanned >= 0 && index >= firstBanned
+            ? new(host.Loc["desktop.picture_unban"], () => BanPicture(index, false), "star")
+            : new(host.Loc["desktop.picture_ban"], () => BanPicture(index, true), "clear"),
         new(host.Loc["desktop.gallery_refresh"], RefreshGallery, "repeat"),
         new(host.Loc[host.Config.GallerySource ? "desktop.gallery_hide_source" : "desktop.gallery_show_source"], () =>
         {
@@ -617,14 +670,35 @@ public sealed class NowPlayingView : Grid
         if (ok && !background) bioPhoto.Background = new ImageBrush(ImageTools.Decode(bytes, 200)) { Stretch = Stretch.UniformToFill };
     }
 
-    private void BanPicture(int index)
+    /// <summary>A picture banned (never shown anywhere again) or allowed again. The ban is the same in every mode.</summary>
+    private void BanPicture(int index, bool ban)
     {
         if (index < 0 || index >= pictures.Count || bioArtist is not { Length: > 0 } name) return;
         ArtistService.PictureCandidate pic = pictures[index];
-        host.Artists.SetBanned(name, pic.Label, pic.Bytes, true);
-        pictures.RemoveAt(index);
+        host.Artists.SetBanned(name, pic.Label, pic.Bytes, ban);
+        if (ban && host.Config.ShowBannedPictures)
+        {
+            // it stays in the list, at the end, faded
+            pictures.RemoveAt(index);
+            pictures.Add(pic);
+            if (firstBanned < 0) firstBanned = pictures.Count - 1;
+            else if (index < firstBanned) firstBanned--;
+        }
+        else if (ban)
+        {
+            pictures.RemoveAt(index);
+            if (firstBanned > index) firstBanned--;
+        }
+        else
+        {
+            // allowed again: back among the kept ones
+            pictures.RemoveAt(index);
+            int to = firstBanned < 0 ? pictures.Count : Math.Min(firstBanned, pictures.Count);
+            pictures.Insert(to, pic);
+            firstBanned = to + 1 <= pictures.Count - 1 ? to + 1 : -1;
+        }
         FillGallery();
-        host.ShowToast(host.Loc["desktop.picture_banned"]);
+        host.ShowToast(host.Loc[ban ? "desktop.picture_banned" : "desktop.picture_unbanned"]);
         if (viewer.Visibility == Visibility.Visible)
         {
             if (pictures.Count == 0) CloseViewer();
@@ -653,7 +727,9 @@ public sealed class NowPlayingView : Grid
                      ("back", "", () => ShowPicture(i - 1)),
                      ("star", "desktop.picture_as_photo", () => UsePicture(i, false)),
                      ("theme", "desktop.picture_as_background", () => UsePicture(i, true)),
-                     ("clear", "desktop.picture_ban", () => BanPicture(i)),
+                     firstBanned >= 0 && i >= firstBanned
+                         ? ("star", "desktop.picture_unban", () => BanPicture(i, false))
+                         : ("clear", "desktop.picture_ban", () => BanPicture(i, true)),
                      ("right", "", () => ShowPicture(i + 1)),
                  })
         {
@@ -677,7 +753,7 @@ public sealed class NowPlayingView : Grid
                 whole.Children.Add(viewer);
             }
             viewer.Visibility = Visibility.Visible;
-            viewer.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
+            viewer.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.DeskMs(200)));
         }
         viewer.Focus();
         Keyboard.Focus(viewer);

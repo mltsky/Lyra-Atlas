@@ -600,8 +600,8 @@ public sealed class MiniNowPlayingPage : MiniPage
             if (Host.IsPlaying && duration > 0 && Shell.Ms(1) > 0)
             {
                 double ahead = width * Math.Clamp((position + 250) / duration, 0, 1);
-                progressFill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(now, ahead, TimeSpan.FromMilliseconds(250)));
-                dotShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(now, ahead, TimeSpan.FromMilliseconds(250)));
+                progressFill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(now, ahead, Motion.MiniMs(250)));
+                dotShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(now, ahead, Motion.MiniMs(250)));
             }
         }
         timeText.Text = Format(position) + " / " + Format(duration);
@@ -725,6 +725,23 @@ internal sealed class MiniLyricsView : Grid
 
     /// <summary>How strong the other lines are (1: as drawn; less: fainter, the line sung stands out more).</summary>
     public double DimScale { get; set; } = 1;
+
+    /// <summary>Lyrics with no times of their own stay where they're scrolled to (Settings › Lyrics).</summary>
+    public bool NoAutoScroll
+    {
+        get => noAutoScroll;
+        set
+        {
+            noAutoScroll = value;
+            IsHitTestVisible = value;   // (so the wheel reaches them; otherwise clicks go through, as before)
+        }
+    }
+
+    private bool noAutoScroll;
+    private readonly Border bar = new();
+
+    /// <summary>…and which line that is (the wheel moves it).</summary>
+    private int scrolledTo;
 
     /// <summary>An effect on the line sung (a glow); null: none.</summary>
     public System.Windows.Media.Effects.Effect? HighlightEffect { get; set; }
@@ -851,12 +868,36 @@ internal sealed class MiniLyricsView : Grid
     {
         IsHitTestVisible = false;
         ClipToBounds = true;
+        // lyrics that stay put: the wheel moves them, a line at a time
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (!noAutoScroll || lines.Count == 0) return;
+            scrolledTo = Math.Clamp(scrolledTo + (e.Delta > 0 ? -1 : 1), 0, lines.Count - 1);
+            e.Handled = true;
+        };
         list.RenderTransform = shift;
         // the list on a Canvas, as wide as the view and as tall as its lines: laid out straight in the view, a list taller
         // than the view was cut at the view's height before it moved, so the lines further down came up blank
         Canvas board = new();
         board.Children.Add(list);
         Children.Add(board);
+        // a thin rounded bar at the right, while they're scrolled by hand: how far down they are, and draggable
+        bar.HorizontalAlignment = HorizontalAlignment.Right;
+        bar.VerticalAlignment = VerticalAlignment.Top;
+        bar.Width = 4;
+        bar.CornerRadius = new CornerRadius(2);
+        bar.Margin = new Thickness(0, 0, 2, 0);
+        bar.Visibility = Visibility.Collapsed;
+        bar.Cursor = System.Windows.Input.Cursors.Hand;
+        Children.Add(bar);
+        bar.MouseLeftButtonDown += (_, e) => { bar.CaptureMouse(); e.Handled = true; };
+        bar.MouseLeftButtonUp += (_, _) => bar.ReleaseMouseCapture();
+        bar.MouseMove += (_, e) =>
+        {
+            if (!bar.IsMouseCaptured || lines.Count == 0 || ActualHeight < 20) return;
+            double at = e.GetPosition(this).Y / ActualHeight;
+            scrolledTo = Math.Clamp((int)Math.Round(at * (lines.Count - 1)), 0, lines.Count - 1);
+        };
         SizeChanged += (_, _) =>
         {
             list.Width = Math.Max(0, ActualWidth);
@@ -950,6 +991,9 @@ internal sealed class MiniLyricsView : Grid
         int center;
         if (doc == null || doc.Lines.Count == 0) center = 0;
         else if (doc.IsSynced) center = doc.IndexAt(positionMs);
+        // lyrics with no times: guessed from how far the song is — unless they're to stay put (Settings › Lyrics), where
+        // they're scrolled by hand
+        else if (noAutoScroll) center = Math.Clamp(scrolledTo, 0, doc.Lines.Count - 1);
         else center = durationMs > 0 ? Math.Clamp((int)(positionMs / durationMs * doc.Lines.Count), 0, doc.Lines.Count - 1) : 0;
 
         // (only new romanizations for the same lyrics: redrawn in place, without fading the lines in again; it flashed)
@@ -984,6 +1028,7 @@ internal sealed class MiniLyricsView : Grid
 
         bool first = shownIndex == int.MinValue;
         shownIndex = center;
+        ShowBar(center);
         // first the new look (the line sung in semibold can wrap onto another line), then where the lines really are:
         // measuring before painting left the positions of the old look, and the list jumped or stopped off-center
         Paint(center);
@@ -1013,7 +1058,7 @@ internal sealed class MiniLyricsView : Grid
         }
         else
         {
-            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(420))
+            shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, target, Motion.MiniMs(420))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             });
@@ -1021,6 +1066,22 @@ internal sealed class MiniLyricsView : Grid
     }
 
     /// <summary>A linha atual forte e destacada; as vizinhas vão esmaecendo com a distância.</summary>
+    /// <summary>The thin bar at the right: where in the lyrics we are (only while they're scrolled by hand).</summary>
+    private void ShowBar(int center)
+    {
+        if (!noAutoScroll || lines.Count < 2 || ActualHeight < 40)
+        {
+            bar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        double height = Math.Max(26, ActualHeight * 0.18);
+        bar.Height = height;
+        bar.Margin = new Thickness(0, (ActualHeight - height) * Math.Clamp(center / (double)(lines.Count - 1), 0, 1), 2, 0);
+        bar.Background = style?.DimBrush ?? Brushes.Gray;
+        bar.Opacity = 0.5;
+        bar.Visibility = Visibility.Visible;
+    }
+
     private void Paint(int center)
     {
         for (int i = 0; i < lines.Count; i++)

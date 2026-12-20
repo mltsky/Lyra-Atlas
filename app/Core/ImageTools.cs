@@ -182,16 +182,46 @@ public static class ImageTools
         List<Color> palette = clusters.Select(c => Color.FromRgb((byte)c.r, (byte)c.g, (byte)c.b)).ToList();
         while (palette.Count < 3) palette.Add(palette.Count > 0 ? palette[^1] : Color.FromRgb(90, 90, 90));
 
-        // Destaque = cor mais "viva" entre as dominantes (saturação ponderada pelo brilho).
-        Color best = palette[0];
-        double bestScore = -1;
-        foreach (Color c in palette)
+        // The highlight: the most vivid hue the picture really has, counted by pixels (not the 3 average colors, which blur a
+        // small red detail on a black cover into dark brown, and tint a grey picture with its noise). A picture with no real
+        // color (black and white, even slightly tinted) gets a neutral light highlight.
+        double[] hueWeight = new double[24], hueCount = new double[24], hr = new double[24], hg = new double[24], hb = new double[24];
+        // (counted on a bigger copy than the 32 pixels above: a thin red title on a black cover is lost when shrunk that far)
+        double bigScale = 96.0 / Math.Max(source.PixelWidth, source.PixelHeight);
+        BitmapSource big = bigScale < 1 ? new TransformedBitmap(source, new ScaleTransform(bigScale, bigScale)) : source;
+        FormatConvertedBitmap bigPx = new(big, PixelFormats.Bgra32, null, 0);
+        int bw = bigPx.PixelWidth, bh = bigPx.PixelHeight, bstride = bw * 4;
+        byte[] bpx = new byte[bh * bstride];
+        bigPx.CopyPixels(bpx, bstride, 0);
+        List<(double r, double g, double b)> colorSamples = new(bw * bh);
+        for (int i = 0; i + 3 < bpx.Length; i += 4) colorSamples.Add((bpx[i + 2], bpx[i + 1], bpx[i]));
+        foreach ((double r, double g, double b) in colorSamples)
         {
-            (double s, double v) = SaturationValue(c);
-            double score = s * (0.35 + v);
-            if (score > bestScore) { bestScore = score; best = c; }
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            double chroma = max - min;
+            if (chroma < 40 || max < 50 || chroma / max < 0.28) continue;   // (grey, near black, washed out: not a color)
+            double hue;
+            if (max == r) hue = ((g - b) / chroma + 6) % 6;
+            else if (max == g) hue = (b - r) / chroma + 2;
+            else hue = (r - g) / chroma + 4;
+            int bucket = Math.Clamp((int)(hue / 6 * 24), 0, 23);
+            double weight = chroma / 255.0 * (0.4 + chroma / max);
+            hueWeight[bucket] += weight; hueCount[bucket]++;
+            hr[bucket] += r * weight; hg[bucket] += g * weight; hb[bucket] += b * weight;
         }
-        Color accent = bestScore < 0.08 ? Color.FromRgb(235, 235, 235) : EnsureLight(best);
+        int bestBucket = -1;
+        double bestScore = 0;
+        for (int i = 0; i < 24; i++)
+        {
+            // (a bucket and its neighbours are one color; it needs a quarter of a percent of the picture: a speck of noise isn't a color)
+            double near = hueCount[i] + hueCount[(i + 1) % 24] + hueCount[(i + 23) % 24];
+            if (near < Math.Max(6, colorSamples.Count * 0.0025)) continue;
+            double score = hueWeight[i] + 0.5 * (hueWeight[(i + 1) % 24] + hueWeight[(i + 23) % 24]);
+            if (score > bestScore) { bestScore = score; bestBucket = i; }
+        }
+        Color accent = bestBucket < 0
+            ? Color.FromRgb(235, 235, 235)
+            : EnsureLight(Color.FromRgb((byte)(hr[bestBucket] / hueWeight[bestBucket]), (byte)(hg[bestBucket] / hueWeight[bestBucket]), (byte)(hb[bestBucket] / hueWeight[bestBucket])));
 
         return new ImageStats(lum, accent, palette.ToArray());
     }

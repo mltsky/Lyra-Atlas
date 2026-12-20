@@ -112,7 +112,8 @@ public static class CoverSearch
                 case "jpopwiki": searches.Add(WikiImages("https://jpop.fandom.com/api.php", "J-Pop Wiki", artist, 8, cancel)); break;
                 case "generasia": searches.Add(WikiImages("https://www.generasia.com/w/api.php", "generasia", artist, 8, cancel)); break;
                 case "fanart" when fanartKey.Trim().Length > 0: searches.Add(FanartMusic(fanartKey.Trim(), artist, wide, cancel, artistOnly: true)); break;
-                case "discogs" when !wide && discogsToken.Trim().Length > 0: searches.Add(DiscogsArtist(discogsToken.Trim(), artist, cancel)); break;
+                // square photos as well, cropped when they are used as a background: the same sources either way
+                case "discogs" when discogsToken.Trim().Length > 0: searches.Add(DiscogsArtist(discogsToken.Trim(), artist, cancel)); break;
                 case "wikipedia":
                     searches.Add(Wikipedia(artist, cancel));
                     // the pictures on the artist's page, in the artist's own language too (ja / ko / zh)
@@ -136,7 +137,9 @@ public static class CoverSearch
         List<CoverResult> list = new();
         using JsonDocument? doc = await MetadataService.GetJsonAsync($"https://www.theaudiodb.com/api/v1/json/{Uri.EscapeDataString(key)}/search.php?s={Uri.EscapeDataString(artist)}", cancel);
         if (doc == null || !doc.RootElement.TryGetProperty("artists", out JsonElement artists) || artists.ValueKind != JsonValueKind.Array) return list;
-        string[] fields = wide ? new[] { "strArtistFanart", "strArtistFanart2", "strArtistFanart3", "strArtistFanart4", "strArtistWideThumb" }
+        // the wide ones first for a background, then the photos (cropped), so the source has something either way
+        string[] fields = wide
+            ? new[] { "strArtistFanart", "strArtistFanart2", "strArtistFanart3", "strArtistFanart4", "strArtistWideThumb", "strArtistThumb", "strArtistCutout" }
             : new[] { "strArtistThumb", "strArtistCutout", "strArtistClearart" };
         foreach (JsonElement a in artists.EnumerateArray().Take(1))
             foreach (string field in fields)

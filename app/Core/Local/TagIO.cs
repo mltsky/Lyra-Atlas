@@ -27,7 +27,7 @@ public static class TagIO
         "title", "artist", "album", "album_artist", "year", "genre", "track_no", "track_count", "disc_no", "disc_count",
         "composer", "conductor", "grouping", "publisher", "mood", "bpm", "comment", "disc_name", "release_type", "media_type", "label",
         "artist_sort", "album_artist_sort", "title_sort", "album_sort", "romanized", "translated",
-        "category", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title",
+        "category", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title", "score_kind", "release_version", "version_of", "version_kind",
         // classical: the work's own details and who plays it
         "movement_total", "opus", "work_key", "composed", "orchestra", "soloists", "choir", "arranger", "lyricist", "subtitle", "composer_sort",
     };
@@ -117,6 +117,13 @@ public static class TagIO
         ["franchise"] = new(Array.Empty<string>(), new[] { "FRANCHISE", "SERIES" }, new[] { "FRANCHISE", "SERIES" }, new[] { "FRANCHISE" }, new[] { "FRANCHISE" }, new[] { "FRANCHISE" }),
         ["st_type"] = new(Array.Empty<string>(), new[] { "SOUNDTRACK TYPE" }, new[] { "SOUNDTRACKTYPE" }, new[] { "SOUNDTRACK TYPE" }, new[] { "SOUNDTRACK TYPE" }, new[] { "SOUNDTRACK TYPE" }),
         ["st_title"] = new(Array.Empty<string>(), new[] { "SOUNDTRACK FOR" }, new[] { "SOUNDTRACKFOR" }, new[] { "SOUNDTRACK FOR" }, new[] { "SOUNDTRACK FOR" }, new[] { "SOUNDTRACK FOR" }),
+        // a soundtrack written for the work (score) or gathered from songs (licensed)
+        ["score_kind"] = new(Array.Empty<string>(), new[] { "SCORE KIND" }, new[] { "SCOREKIND" }, new[] { "SCORE KIND" }, new[] { "SCORE KIND" }, new[] { "SCORE KIND" }),
+        // which release of the album it is (Japanese, Deluxe, Normal...)
+        ["release_version"] = new(Array.Empty<string>(), new[] { "RELEASE VERSION" }, new[] { "RELEASEVERSION" }, new[] { "RELEASE VERSION" }, new[] { "RELEASE VERSION" }, new[] { "RELEASE VERSION" }),
+        // the song is a remix, an instrumental, a live take or a cover of another one (and which)
+        ["version_of"] = new(Array.Empty<string>(), new[] { "VERSION OF" }, new[] { "VERSIONOF" }, new[] { "VERSION OF" }, new[] { "VERSION OF" }, new[] { "VERSION OF" }),
+        ["version_kind"] = new(Array.Empty<string>(), new[] { "VERSION KIND" }, new[] { "VERSIONKIND" }, new[] { "VERSION KIND" }, new[] { "VERSION KIND" }, new[] { "VERSION KIND" }),
         // classical (Picard's and Mp3tag's names where they have one)
         ["movement_total"] = new(Array.Empty<string>(), new[] { "MOVEMENTTOTAL", "MOVEMENT TOTAL" }, new[] { "MOVEMENTTOTAL" }, new[] { "MOVEMENTTOTAL" }, new[] { "MOVEMENTTOTAL" }, new[] { "MOVEMENTTOTAL" }),
         ["opus"] = new(Array.Empty<string>(), new[] { "OPUS", "CATALOG", "WORK CATALOG" }, new[] { "OPUS", "CATALOG" }, new[] { "OPUS" }, new[] { "OPUS" }, new[] { "OPUS" }),
@@ -286,6 +293,37 @@ public static class TagIO
     {
         if (NameOverrides.TryGetValue(key, out string? own) && !string.IsNullOrWhiteSpace(own)) yield return own.Trim();
         foreach (string d in defaults) yield return d;
+    }
+
+    /// <summary>
+    /// Every tag name a file actually has, as written in it (TXXX names in MP3s, the field names in FLACs and MP4s…) —
+    /// so the library can offer them all, not only the fields Lyra knows.
+    /// </summary>
+    public static IEnumerable<string> NamesIn(string path)
+    {
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using TL.File f = TL.File.Create(path);
+            if (f.GetTag(TL.TagTypes.Id3v2, false) is TL.Id3v2.Tag id3)
+                foreach (TL.Id3v2.Frame frame in id3.GetFrames())
+                {
+                    if (frame is TL.Id3v2.UserTextInformationFrame user && !string.IsNullOrWhiteSpace(user.Description)) names.Add(user.Description.Trim());
+                    else if (frame is TL.Id3v2.TextInformationFrame text) names.Add(text.FrameId.ToString());
+                }
+            if (f.GetTag(TL.TagTypes.Xiph, false) is TL.Ogg.XiphComment xiph)
+                foreach (string field in xiph) names.Add(field);
+            if (f.GetTag(TL.TagTypes.Apple, false) is TL.Mpeg4.AppleTag apple)
+                foreach (TL.Mpeg4.Box box in apple)
+                    if (box.BoxType.ToString() is { Length: > 0 } type) names.Add(type.Trim('\u00A9', ' '));
+            if (f.GetTag(TL.TagTypes.Ape, false) is TL.Ape.Tag ape)
+                foreach (string field in ape) names.Add(field);
+        }
+        catch
+        {
+            // (unreadable: none)
+        }
+        return names.Where(n => n.Length >= 3 && n.Length <= 40);
     }
 
     private static string ReadExtra(TL.File f, string key)

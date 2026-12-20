@@ -1,4 +1,5 @@
 using HtpcPlayer.Core;
+using HtpcPlayer.Core.Listening;
 using HtpcPlayer.Screens;
 
 namespace HtpcPlayer.Controls.Desktop;
@@ -23,6 +24,23 @@ public interface IDesktopHost : IScreenHost
     /// <summary>The last tag change put back (redo: the last undo done again).</summary>
     void UndoLastTagChange(bool redo);
 
+    /// <summary>The releases a lookup found, in the picker (a tag lookup's group, or a review release's id).</summary>
+    void ShowReleasePicker(System.Text.Json.JsonElement found, bool review, string id);
+
+    /// <summary>The picker opens at once, saying a lookup is under way.</summary>
+    void ShowReleaseSearching(string text);
+
+    /// <summary>The artist's panel (heart, biography, credits, top songs, covers) opens.</summary>
+    void ShowArtistInfo(string artist);
+
+    /// <summary>The listening stats open.</summary>
+    void ShowListeningStats();
+
+    /// <summary>Last.fm (the settings sign in with it) and Discord's presence.</summary>
+    LastFm LastFmClient { get; }
+    ListenBrainz ListenBrainzClient { get; }
+    DiscordPresence DiscordClient { get; }
+
     /// <summary>An artist's biography (as Now Playing shows it; null: none found).</summary>
     Task<string?> ArtistBioAsync(string artist);
 
@@ -41,8 +59,33 @@ public interface IDesktopHost : IScreenHost
 
     /// <summary>The desktop window's settings changed (look, sorting, filter, size): saved.</summary>
     void SaveConfig();
+
+    /// <summary>What a streaming service's tab is playing (once a second): the rest of the app follows it.</summary>
+    void StreamReport(StreamNow now);
+
+    /// <summary>The small card to sign in to Last.fm.</summary>
+    void OpenLastFmLogin();
+    void OpenListenBrainzLogin();
+    /// <summary>The interface color is worked out again (a setting about it changed).</summary>
+    void RefreshAccent();
     /// <summary>A name's romanization now (typed by the person, or found), and setting it ("" = automatic again).</summary>
     string? RomanizationOf(string name);
+
+    /// <summary>Every tag name the files have (asked for with AskTagNames; empty until the answer arrives).</summary>
+    IReadOnlyList<string> TagNames { get; }
+
+    /// <summary>Asks for that list (a sample of the files is read, in the background).</summary>
+    void AskTagNames();
+
+    /// <summary>How much space the media server's converted videos take (0: none, or no server).</summary>
+    long ConvertedVideosSize();
+
+    /// <summary>Deletes them; how many went.</summary>
+    int DeleteConvertedVideos();
+
+    /// <summary>A tag found in the files, read from now on; its key (x_mood).</summary>
+    string UseCustomTag(string name);
+
     void SetRomanization(string name, string value);
     /// <summary>The playlists, as last asked for (for "Add to playlist").</summary>
     IReadOnlyList<PlaylistInfo> Playlists { get; }
@@ -108,6 +151,7 @@ public interface IDesktopHost : IScreenHost
 
     /// <summary>"Download Lyrics" for these songs: how to save them, only the ones without or all, then go.</summary>
     void DownloadLyrics(IReadOnlyList<string> urls);
+
     /// <summary>The app's own library (organizing needs it).</summary>
     bool CanOrganize { get; }
     bool CanUndoAlbumVideos { get; }

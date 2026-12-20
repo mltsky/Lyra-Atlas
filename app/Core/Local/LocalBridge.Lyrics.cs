@@ -27,6 +27,15 @@ public sealed partial class LocalBridge
             case "suggest_lyrics":
                 SuggestLyrics(m);
                 return true;
+            // songs marked "no lyrics": never looked up (an instrumental, a skit…)
+            case "set_no_lyrics":
+                {
+                    string[] urls = Strings(m, "urls");
+                    if (urls.Length == 0) { ok = false; error = "missing_urls"; return true; }
+                    bool value = m.Bool("value");
+                    foreach (string url in urls) NoLyricsMarks.Set(url, value);
+                    return true;
+                }
             case "lyrics_find":
                 {
                     List<string> urls = Strings(m, "urls").ToList();
@@ -305,6 +314,7 @@ public sealed partial class LocalBridge
             {
                 await Task.Delay(1500, token).ConfigureAwait(false);   // a song skipped at once is not looked up
                 if (!string.Equals(Volatile.Read(ref nowUrl), url, StringComparison.OrdinalIgnoreCase) || HasLyrics(url)) return;
+                if (NoLyricsMarks.Has(url)) return;   // marked "no lyrics"
                 LyricsFinder.Found? found = await LyricsFinder.Best(q, sources, preferSynced, token).ConfigureAwait(false);
                 if (found == null || found.Instrumental)
                 {
@@ -358,6 +368,8 @@ public sealed partial class LocalBridge
                 (string url, LyricsFinder.Query q) = items[i];
                 try
                 {
+                    // marked "no lyrics": skipped even when they're asked for again
+                    if (NoLyricsMarks.Has(url)) { had++; continue; }
                     if (!replace && HasLyrics(url)) { had++; continue; }
                     LyricsFinder.Found? best = await LyricsFinder.Best(q, sources, preferSynced, token).ConfigureAwait(false);
                     if (best == null || best.Instrumental)

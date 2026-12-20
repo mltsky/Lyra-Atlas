@@ -20,6 +20,7 @@ public sealed class DesktopSettings : Grid
     private readonly Visual scene;
     private DesktopLook look;
     private readonly Border card = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly Grid cardBody = new();
     private DeskGlass? glass;
     private readonly StackPanel tabs = new() { Margin = new Thickness(12, 0, 12, 16) };
@@ -46,6 +47,22 @@ public sealed class DesktopSettings : Grid
         return true;
     }
 
+    /// <summary>
+    /// Esc, a step at a time: a shortcut being chosen is dropped, then the search is cleared, then an open tab goes back
+    /// to the list of tabs. False when there is nothing left to go back to — then the settings close.
+    /// </summary>
+    public bool GoBack()
+    {
+        if (capturing != null)
+        {
+            capturing = null;
+            BuildTab();
+            return true;
+        }
+        if (ClearSearch()) return true;
+        return false;
+    }
+
     // the tabs: their key and the icon beside their name
     private static readonly (string Tab, string Key, string Icon)[] Tabs =
     {
@@ -58,6 +75,7 @@ public sealed class DesktopSettings : Grid
         ("visualizer", "desktop.set_group_visualizer", "more"),
         ("side", "desktop.set_group_side", "queue"),
         ("window", "desktop.set_group_window", "maximize"),
+        ("listen", "desktop.set_group_listen", "heart"),
         ("keys", "desktop.set_group_keys", "settings"),
         ("more", "desktop.set_group_more", "group"),
     };
@@ -69,11 +87,7 @@ public sealed class DesktopSettings : Grid
         this.changed = changed;
         this.scene = scene;
         Visibility = Visibility.Collapsed;
-        Background = Brushes.Transparent;   // (the window around the card stays as it is; a click there closes)
-        MouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource == this) Hide();
-        };
+        // (it floats: a click away no longer closes it, and the window behind it stays usable)
 
         close = new DeskButton("close", 15, look.SecondaryBrush, tooltip: host.Loc["desktop.close"]);
         close.Click += Hide;
@@ -115,6 +129,8 @@ public sealed class DesktopSettings : Grid
         head.Children.Add(tabTitle);
         DockPanel.SetDock(head, Dock.Top);
         page.Children.Add(head);
+        floating = DeskFloat.Make(this, card, host.Config, "settings");
+        floating.DragBy(head);
         scroll.Content = rows;
         page.Children.Add(scroll);
         Grid.SetColumn(page, 1);
@@ -150,8 +166,8 @@ public sealed class DesktopSettings : Grid
         // (it rises in, fading: no zoom)
         TranslateTransform rise = new(0, 18);
         card.RenderTransform = rise;
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
     }
 
     /// <summary>The look changed while open (a setting of the look itself): drawn again in it.</summary>
@@ -295,8 +311,8 @@ public sealed class DesktopSettings : Grid
         TranslateTransform move = new(0, 8);
         rows.RenderTransform = move;
         CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-        rows.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        rows.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, Motion.DeskMs(220)) { EasingFunction = ease });
     }
 
     private void BuildTab()
@@ -318,6 +334,10 @@ public sealed class DesktopSettings : Grid
                     () => C.DesktopBackdropSource, v => C.DesktopBackdropSource = v);
                 Slider("desktop.set_behind_blur", "desktop.set_behind_blur_help", 0, 100, 1, () => C.DesktopBlurAmount, v => C.DesktopBlurAmount = v,
                     v => $"{Math.Round(v)}%", () => changed());
+                // the window's animations, and how many particles float in it
+                Switch("settings.desktop_animations", "settings.desktop_animations.help", () => C.DesktopAnimations, v => { C.DesktopAnimations = v; Core.Motion.Desktop = v; });
+                Slider("settings.sparkle_amount", "settings.sparkle_amount.help", 0.5, 4, 0.5, () => C.SparkleAmount, v => { C.SparkleAmount = v; Controls.SparkleView.Amount = v; },
+                    v => $"×{v:0.#}", () => changed());
                 Switch("desktop.set_tint", "desktop.set_tint_help", () => C.DesktopTint, v => C.DesktopTint = v);
                 Switch("desktop.set_glass_blur", "desktop.set_glass_blur_help", () => C.DesktopGlassBlur, v =>
                 {
@@ -352,8 +372,24 @@ public sealed class DesktopSettings : Grid
                 Choice("settings.album_split", "settings.album_split.help",
                     new[] { ("none", "value.split_none"), ("media", "value.split_media"), ("release", "value.split_release"), ("edition", "value.split_edition"), ("folder", "value.split_folder") },
                     () => C.AlbumSplit, v => { C.AlbumSplit = v; host.Library.SetAlbumSplit(v); }, wide: true);
+                Switch("settings.version_folders", "settings.version_folders.help", () => C.VersionFolders,
+                    v => { C.VersionFolders = v; HtpcPlayer.Core.Local.TagTools.VersionFolders = v; });
+                Switch("settings.bundle_version", "settings.bundle_version.help", () => C.BundleByVersion,
+                    v => { C.BundleByVersion = v; host.Library.SetBundles(C.BundleByVersion, C.BundleByMedia, C.BundleByFormat); });
+                Switch("settings.bundle_media", "settings.bundle_media.help", () => C.BundleByMedia,
+                    v => { C.BundleByMedia = v; host.Library.SetBundles(C.BundleByVersion, C.BundleByMedia, C.BundleByFormat); });
+                Switch("settings.version_edition_only", "settings.version_edition_only.help", () => C.VersionButtonsEditionOnly,
+                    v => { C.VersionButtonsEditionOnly = v; host.Library.SetEditionOnly(v); });
+                Switch("settings.song_version_badge", "settings.song_version_badge.help", () => C.SongVersionBadge, v => C.SongVersionBadge = v);
+                Switch("settings.auto_editions", "settings.auto_editions.help", () => C.AutoEditions, v => { C.AutoEditions = v; HtpcPlayer.Core.LibraryService.AutoEditions = v; });
+                Switch("settings.auto_sort_tags", "settings.auto_sort_tags.help", () => C.AutoSortTags, v => C.AutoSortTags = v);
+                Switch("settings.bundle_format", "settings.bundle_format.help", () => C.BundleByFormat,
+                    v => { C.BundleByFormat = v; host.Library.SetBundles(C.BundleByVersion, C.BundleByMedia, C.BundleByFormat); });
                 Choice("desktop.set_type_jump", "desktop.set_type_jump_help", new[] { ("artist_album", "desktop.jump_artist_album"), ("artist", "desktop.jump_artist"), ("album", "desktop.jump_album") },
                     () => C.DesktopTypeJump, v => C.DesktopTypeJump = v);
+                // the left panel's tabs, and the albums in groups by release type
+                Switch("settings.tag_nothing", "settings.tag_nothing.help", () => C.DesktopTagNothing, v => C.DesktopTagNothing = v);
+                Switch("settings.group_release_type", "settings.group_release_type.help", () => C.GroupByReleaseType, v => C.GroupByReleaseType = v);
                 Switch("desktop.set_genre_tree", "desktop.set_genre_tree_help", () => C.DesktopGenreTree, v => C.DesktopGenreTree = v);
                 Switch("desktop.set_genre_first", "desktop.set_genre_first_help", () => C.DesktopGenreFirstOnly, v => C.DesktopGenreFirstOnly = v);
                 Switch("desktop.set_genre_info", "desktop.set_genre_info_help", () => C.DesktopGenreInfo, v => C.DesktopGenreInfo = v);
@@ -372,6 +408,8 @@ public sealed class DesktopSettings : Grid
                 Group("desktop.set_group_files");
                 Choice("desktop.set_organize_move", "desktop.set_organize_move_help", new[] { ("move", "tools.move"), ("copy", "tools.copy") },
                     () => C.OrganizeMove ? "move" : "copy", v => C.OrganizeMove = v == "move");
+                Choice("desktop.set_library_retag", "desktop.set_library_retag_help", new[] { ("picker", "desktop.retag_picker"), ("page", "desktop.retag_page") },
+                    () => C.LibraryRetag, v => C.LibraryRetag = v);
                 TextRow("remove.folder", "remove.folder_help", () => C.RemovedFolder, v => C.RemovedFolder = v.Trim());
                 ActionRow("remove.list", "remove.list_help", "remove.list_button", host.RemovedListAsk);
                 if (host.LyricsCanEmbed)
@@ -399,13 +437,26 @@ public sealed class DesktopSettings : Grid
                     () => C.DesktopFormatBadge, v => C.DesktopFormatBadge = v);
                 Switch("desktop.set_classical_composer", "desktop.set_classical_composer_help", () => C.DesktopClassicalComposer, v => C.DesktopClassicalComposer = v);
                 Switch("desktop.set_classical_hide_artist", "desktop.set_classical_hide_artist_help", () => C.DesktopClassicalHideArtist, v => C.DesktopClassicalHideArtist = v);
+                Switch("settings.desktop_format_bitrate", "settings.desktop_format_bitrate.help", () => C.DesktopFormatBitrate, v => C.DesktopFormatBitrate = v);
+                Switch("settings.desktop_score_kind", "settings.desktop_score_kind.help", () => C.DesktopScoreKind, v => C.DesktopScoreKind = v);
                 Switch("desktop.set_album_cover", "desktop.set_album_cover_help", () => C.DesktopAlbumCover, v => C.DesktopAlbumCover = v);
+                // the open album's cover: to the panel's edges, and the same cover blurred behind it
+                Switch("settings.desktop_cover_edge", "settings.desktop_cover_edge.help", () => C.DesktopAlbumCoverEdge, v => C.DesktopAlbumCoverEdge = v);
+                Switch("settings.desktop_cover_behind", "settings.desktop_cover_behind.help", () => C.DesktopAlbumCoverBehind, v => C.DesktopAlbumCoverBehind = v);
+                Slider("settings.desktop_behind_blur", "settings.desktop_behind_blur.help", 6, 90, 2, () => C.DesktopAlbumBehindBlur, v => C.DesktopAlbumBehindBlur = v,
+                    v => $"{Math.Round(v)}", () => changed());
+                Slider("settings.desktop_behind_dim", "settings.desktop_behind_dim.help", 0, 0.9, 0.05, () => C.DesktopAlbumBehindDim, v => C.DesktopAlbumBehindDim = v,
+                    v => $"{Math.Round(v * 100)}%", () => changed());
+                Switch("desktop.set_album_language", "desktop.set_album_language_help", () => C.DesktopAlbumLanguage, v => C.DesktopAlbumLanguage = v);
                 Switch("desktop.set_album_genre", "desktop.set_album_genre_help", () => C.DesktopAlbumGenre, v => C.DesktopAlbumGenre = v);
                 Switch("desktop.set_secondary_genres", "desktop.set_secondary_genres_help", () => C.DesktopSecondaryGenres, v => C.DesktopSecondaryGenres = v);
                 Switch("desktop.set_track_dot", "desktop.set_track_dot_help", () => C.DesktopTrackDot, v => C.DesktopTrackDot = v);
                 Switch("desktop.set_show_loved", "desktop.set_show_loved_help", () => C.DesktopShowLoved, v => C.DesktopShowLoved = v);
                 Switch("desktop.set_strong_numbers", "desktop.set_strong_numbers_help", () => C.DesktopStrongNumbers, v => C.DesktopStrongNumbers = v);
+                Switch("desktop.set_disc_chips", "desktop.set_disc_chips_help", () => C.DesktopDiscChips, v => C.DesktopDiscChips = v);
                 Switch("desktop.set_alt_covers", "desktop.set_alt_covers_help", () => C.DesktopAltCovers, v => C.DesktopAltCovers = v);
+                Switch("desktop.set_highlight_complement", "desktop.set_highlight_complement_help", () => C.DesktopHighlightComplement, v => { C.DesktopHighlightComplement = v; host.RefreshAccent(); });
+                Switch("desktop.set_disc_covers", "desktop.set_disc_covers_help", () => C.DesktopDiscCovers, v => C.DesktopDiscCovers = v);
                 Switch("desktop.set_reflection", "desktop.set_reflection_help", () => C.DesktopReflection, v => C.DesktopReflection = v);
                 Switch("desktop.set_album_lyrics", "desktop.set_album_lyrics_help", () => C.DesktopAlbumLyrics, v => C.DesktopAlbumLyrics = v);
                 Choice("desktop.set_roman", "desktop.set_roman_help", new[] { ("below", "desktop.roman_below"), ("after", "desktop.roman_after"), ("off", "desktop.roman_off") },
@@ -424,11 +475,35 @@ public sealed class DesktopSettings : Grid
             case "now":
                 Choice("desktop.set_lyrics_size", "desktop.set_lyrics_size_help", new[] { ("16", "16"), ("18", "18"), ("20", "20"), ("24", "24"), ("28", "28") },
                     () => ((int)C.DesktopLyricsSize).ToString(), v => C.DesktopLyricsSize = double.Parse(v));
+                Switch("settings.lyrics_no_autoscroll", "settings.lyrics_no_autoscroll.help", () => C.LyricsNoAutoScroll, v => C.LyricsNoAutoScroll = v);
                 Switch("desktop.set_lyrics_three", "desktop.set_lyrics_three_help", () => C.DesktopLyricsThree, v => C.DesktopLyricsThree = v);
                 Switch("desktop.set_lyrics_italic", "desktop.set_lyrics_italic_help", () => C.DesktopLyricsItalic, v => C.DesktopLyricsItalic = v);
                 Switch("desktop.set_bar_lyrics", "desktop.set_bar_lyrics_help", () => C.DesktopBarLyrics, v => C.DesktopBarLyrics = v);
                 Switch("desktop.set_lyrics_white", "desktop.set_lyrics_white_help", () => C.DesktopLyricsWhite, v => C.DesktopLyricsWhite = v);
                 Switch("desktop.set_lyrics_glow", "desktop.set_lyrics_glow_help", () => C.DesktopLyricsGlow, v => C.DesktopLyricsGlow = v);
+                // the floating lyrics: the line being sung on its own over every window
+                ActionRow("settings.floating_lyrics", "settings.floating_lyrics.help", "", host.ToggleFloatingLyrics,
+                    () => L("settings.floating_lyrics_show"));
+                ActionRow("settings.floating_lyrics_hotkey", "settings.floating_lyrics_hotkey.help", "", () =>
+                    ShortcutCapture.Ask(L("settings.floating_lyrics_hotkey"), C.FloatingLyricsHotkey, L("shortcut.press_hint"), keys =>
+                    {
+                        C.FloatingLyricsHotkey = keys;
+                        host.ApplyFloatingLyrics();
+                        host.SaveConfig();
+                        BuildTab();
+                    }), () => string.IsNullOrEmpty(C.FloatingLyricsHotkey) ? L("value.off") : C.FloatingLyricsHotkey);
+                Switch("settings.floating_lyrics_ontop", "settings.floating_lyrics_ontop.help", () => C.FloatingLyricsOnTop,
+                    v => { C.FloatingLyricsOnTop = v; host.ApplyFloatingLyrics(); });
+                Switch("settings.floating_lyrics_shadow", "settings.floating_lyrics_shadow.help", () => C.FloatingLyricsShadow,
+                    v => { C.FloatingLyricsShadow = v; host.ApplyFloatingLyrics(); });
+                Switch("settings.floating_lyrics_italic", "settings.floating_lyrics_italic.help", () => C.FloatingLyricsItalic,
+                    v => { C.FloatingLyricsItalic = v; host.ApplyFloatingLyrics(); });
+                Switch("settings.floating_lyrics_roman", "settings.floating_lyrics_roman.help", () => C.FloatingLyricsRoman,
+                    v => { C.FloatingLyricsRoman = v; host.ApplyFloatingLyrics(); });
+                Slider("settings.floating_lyrics_size", "settings.floating_lyrics_size.help", 14, 96, 2,
+                    () => C.FloatingLyricsSize, v => { C.FloatingLyricsSize = v; host.ApplyFloatingLyrics(); }, v => $"{(int)v} px");
+                Slider("settings.floating_lyrics_width", "settings.floating_lyrics_width.help", 320, 2400, 20,
+                    () => C.FloatingLyricsWidth, v => { C.FloatingLyricsWidth = v; host.ApplyFloatingLyrics(); }, v => $"{(int)v} px");
                 Choice("settings.romanize_lyrics", "settings.romanize_lyrics.help", new[] { ("off", "value.off"), ("under", "value.roman_under"), ("only", "value.roman_only") },
                     () => !C.RomanizeLyrics ? "off" : C.RomanizeLyricsOnly ? "only" : "under",
                     v => { C.RomanizeLyrics = v != "off"; C.RomanizeLyricsOnly = v == "only"; host.ApplyLyricsRoman(); });
@@ -437,11 +512,20 @@ public sealed class DesktopSettings : Grid
                 Group("desktop.set_group_artist");
                 Switch("settings.show_bio_source", "desktop.set_bio_source_help", () => C.ShowBioSource, v => C.ShowBioSource = v);
                 Switch("settings.gallery_source", "settings.gallery_source.help", () => C.GallerySource, v => C.GallerySource = v);
+                Switch("settings.show_banned_pictures", "settings.show_banned_pictures.help", () => C.ShowBannedPictures, v => C.ShowBannedPictures = v);
                 break;
 
             case "visualizer":
-                Choice("desktop.set_spectrum", "desktop.set_spectrum_help", new[] { ("off", "desktop.spectrum_off"), ("bottom", "desktop.spectrum_bottom"), ("full", "desktop.spectrum_full") },
-                    () => C.DesktopSpectrum, v => C.DesktopSpectrum = v);
+                Choice("desktop.set_spectrum", "desktop.set_spectrum_help", new[] { ("off", "desktop.spectrum_off"), ("bottom", "desktop.spectrum_bottom"), ("controls", "desktop.spectrum_controls"), ("full", "desktop.spectrum_full") },
+                    () => C.DesktopSpectrum, v => C.DesktopSpectrum = v, wide: true);
+                Group("desktop.group_wave");
+                Switch("desktop.set_wave", "desktop.set_wave_help", () => C.DesktopWaveBar, v => C.DesktopWaveBar = v);
+                Choice("desktop.set_wave_style", "desktop.set_wave_style_help", new[] { ("wave", "desktop.wave_style_wave"), ("bars", "desktop.wave_style_bars"), ("line", "desktop.wave_style_line") },
+                    () => C.DesktopWaveStyle, v => C.DesktopWaveStyle = v);
+                Choice("desktop.set_wave_height", "desktop.set_wave_height_help", new[] { ("low", "desktop.wave_low"), ("medium", "desktop.wave_medium"), ("high", "desktop.wave_high") },
+                    () => C.DesktopWaveHeight, v => C.DesktopWaveHeight = v);
+                Switch("desktop.set_spectrum_mirrored", "desktop.set_spectrum_mirrored_help", () => C.SpectrumMirrored, v => C.SpectrumMirrored = v);
+                Switch("desktop.set_spectrum_centred", "desktop.set_spectrum_centred_help", () => C.SpectrumCentred, v => C.SpectrumCentred = v);
                 Choice("desktop.set_spectrum_style", "desktop.set_spectrum_style_help", new[] { ("bars", "desktop.spectrum_bars"), ("mirror", "desktop.spectrum_mirror"), ("line", "desktop.spectrum_line"), ("dots", "desktop.spectrum_dots"), ("blocks", "desktop.spectrum_blocks"), ("circle", "desktop.spectrum_circle") },
                     () => C.DesktopSpectrumStyle, v => C.DesktopSpectrumStyle = v, wide: true);
                 Choice("desktop.set_spectrum_colors", "desktop.set_spectrum_colors_help", new[] { ("accent", "desktop.spectrum_accent"), ("gradient", "desktop.spectrum_gradient"), ("white", "desktop.spectrum_white"), ("rainbow", "desktop.spectrum_rainbow") },
@@ -459,6 +543,9 @@ public sealed class DesktopSettings : Grid
                 Switch("desktop.set_spectrum_peaks", "desktop.set_spectrum_peaks_help", () => C.SpectrumPeaks, v => C.SpectrumPeaks = v);
                 break;
 
+            case "listen":
+                ListenRows();
+                break;
             case "more":
                 MoreRows();
                 break;
@@ -491,6 +578,11 @@ public sealed class DesktopSettings : Grid
                 KeyRow(InputAction.DeskRepeat, "desktop.key_repeat_help");
                 KeyRow(InputAction.DeskUndo, "desktop.key_undo_help");
                 KeyRow(InputAction.DeskRedo, "desktop.key_redo_help");
+                KeyRow(InputAction.DeskSettings, "desktop.key_settings_help");
+                // the Tools menu's items (blank until you give one a shortcut)
+                foreach (InputAction tool in new[] { InputAction.ToolMusicVideo, InputAction.ToolYoutube, InputAction.ToolEditPlaying, InputAction.ToolGenres, InputAction.ToolStats,
+                    InputAction.ToolInbox, InputAction.ToolConvert, InputAction.ToolReviewPage, InputAction.ToolOrganize, InputAction.ToolMoveBack, InputAction.ToolRemovedList, InputAction.ToolChangelog })
+                    KeyRow(tool, "desktop.key_tool_help");
                 // the quick search's shortcut (anywhere in Windows): pressed, not typed
                 ActionRow("settings.quick_hotkey", "settings.quick_hotkey.help", "", () =>
                     ShortcutCapture.Ask(L("settings.quick_hotkey"), C.QuickSearchHotkey, L("shortcut.press_hint"), keys =>
@@ -525,6 +617,124 @@ public sealed class DesktopSettings : Grid
                 ActionRow("settings.whats_new", "settings.whats_new.help", "desktop.whats_new_open", host.ShowWhatsNew);
                 break;
         }
+    }
+
+    /// <summary>Listening: the stats, Last.fm, Discord and the artist panel's sections.</summary>
+    private void ListenRows()
+    {
+        ActionRow("listen.stats", "listen.stats.help", "stats.open", host.ShowListeningStats);
+
+        Group("listen.group_lastfm");
+        Switch("listen.lastfm_scrobble", "listen.lastfm_scrobble.help", () => C.LastFmScrobble, v =>
+        {
+            C.LastFmScrobble = v;
+            if (v && !host.LastFmClient.Connected) { C.LastFmScrobble = false; host.OpenLastFmLogin(); }   // (no login yet: a small card asks for it)
+            else if (v) _ = host.LastFmClient.FlushAsync();
+        });
+        Choice("listen.lastfm_artist", "listen.lastfm_artist.help", new[] { ("track", "listen.lastfm_artist_track"), ("album", "listen.lastfm_artist_album"), ("both", "listen.lastfm_artist_both") },
+            () => C.LastFmArtist, v => C.LastFmArtist = v);
+        Switch("listen.lastfm_composer", "listen.lastfm_composer.help", () => C.LastFmComposerClassical, v => C.LastFmComposerClassical = v);
+        Switch("listen.lastfm_love", "listen.lastfm_love.help", () => C.LastFmLove, v => C.LastFmLove = v);
+        if (!Core.Listening.LastFmApp.Present)   // (with the app's own key, only the user name and password are asked)
+        {
+            TextRow("listen.lastfm_key", "listen.lastfm_key.help", () => C.LastFmKey, v => C.LastFmKey = v.Trim());
+            TextRow("listen.lastfm_secret", "listen.lastfm_secret.help", () => C.LastFmSecret, v => C.LastFmSecret = v.Trim());
+        }
+        if (host.LastFmClient.Connected)
+            ActionRow("listen.lastfm_account", "listen.lastfm_account.help", "listen.lastfm_signout", () =>
+            {
+                host.LastFmClient.SignOut();
+                BuildTab();
+            }, () => L("listen.lastfm_signout") + "  (" + C.LastFmUser + ")");
+        else
+        {
+            TextRow("listen.lastfm_user", "listen.lastfm_user.help", () => C.LastFmUser, v => C.LastFmUser = v.Trim());
+            PasswordRow("listen.lastfm_password", "listen.lastfm_password.help", "listen.lastfm_signin", async password =>
+            {
+                string problem = await host.LastFmClient.SignInAsync(C.LastFmUser, password);
+                host.ShowToast(problem.Length == 0 ? host.Loc.Format("listen.lastfm_signed", C.LastFmUser) : host.Loc.Format("listen.lastfm_failed", problem));
+                if (problem.Length == 0) BuildTab();
+            });
+        }
+
+        Group("listen.group_listenbrainz");
+        Switch("listenbrainz.scrobble", "listenbrainz.scrobble.help", () => C.ListenBrainzScrobble, v =>
+        {
+            C.ListenBrainzScrobble = v;
+            if (v && !host.ListenBrainzClient.Connected) { C.ListenBrainzScrobble = false; host.OpenListenBrainzLogin(); }   // (no token yet: a small card asks for it)
+            else if (v) _ = host.ListenBrainzClient.FlushAsync();
+        });
+        if (host.ListenBrainzClient.Connected)
+            ActionRow("listenbrainz.account", "listenbrainz.account.help", "listenbrainz.signout", () =>
+            {
+                host.ListenBrainzClient.SignOut();
+                BuildTab();
+            }, () => L("listenbrainz.signout") + (C.ListenBrainzUser.Length > 0 ? "  (" + C.ListenBrainzUser + ")" : ""));
+        else
+            PasswordRow("listenbrainz.token", "listenbrainz.token.help", "listenbrainz.signin", async token =>
+            {
+                string problem = await host.ListenBrainzClient.SignInAsync(token);
+                host.ShowToast(problem.Length == 0 ? host.Loc.Format("listenbrainz.signed", C.ListenBrainzUser) : host.Loc.Format("listenbrainz.failed", problem));
+                if (problem.Length == 0) BuildTab();
+            });
+
+        Group("listen.group_discord");
+        Switch("listen.discord", "listen.discord.help", () => C.DiscordPresence, v =>
+        {
+            C.DiscordPresence = v;
+            if (!v) _ = host.DiscordClient.UpdateAsync("", "", "", false, 0);
+        });
+        TextRow("listen.discord_id", "listen.discord_id.help", () => C.DiscordAppId, v => C.DiscordAppId = v.Trim());
+        TextRow("listen.discord_format", "listen.discord_format.help", () => C.DiscordFormat, v => C.DiscordFormat = v.Trim().Length > 0 ? v.Trim() : "{albumartist} - {title}");
+        TextRow("listen.imgur_id", "listen.imgur_id.help", () => C.ImgurClientId, v => C.ImgurClientId = v.Trim());
+
+        Group("listen.group_icons");
+        Switch("listen.hide_discord", "listen.hide_discord.help", () => C.HideDiscordIcon, v => C.HideDiscordIcon = v);
+        Switch("listen.hide_lastfm", "listen.hide_lastfm.help", () => C.HideLastFmIcon, v => C.HideLastFmIcon = v);
+        Switch("listen.hide_listenbrainz", "listen.hide_listenbrainz.help", () => C.HideListenBrainzIcon, v => C.HideListenBrainzIcon = v);
+
+        Group("listen.group_artist");
+        Switch("listen.stats_artwork", "listen.stats_artwork.help", () => C.StatsArtwork, v => C.StatsArtwork = v);
+        Switch("listen.artist_header", "listen.artist_header.help", () => C.DesktopArtistHeader, v => C.DesktopArtistHeader = v);
+        Switch("listen.artist_heart", "listen.artist_heart.help", () => C.ArtistPanelHeart, v => C.ArtistPanelHeart = v);
+        Switch("listen.artist_bio", "listen.artist_bio.help", () => C.ArtistPanelBio, v => C.ArtistPanelBio = v);
+        Switch("listen.artist_facts", "listen.artist_facts.help", () => C.ArtistPanelFacts, v => C.ArtistPanelFacts = v);
+        Switch("listen.artist_credits", "listen.artist_credits.help", () => C.ArtistPanelCredits, v => C.ArtistPanelCredits = v);
+        Switch("listen.artist_top", "listen.artist_top.help", () => C.ArtistPanelTop, v => C.ArtistPanelTop = v);
+        Switch("listen.artist_covers", "listen.artist_covers.help", () => C.ArtistPanelCovers, v => C.ArtistPanelCovers = v);
+    }
+
+    /// <summary>A hidden line (a password) and a button; what is typed is not kept anywhere.</summary>
+    private void PasswordRow(string nameKey, string helpKey, string buttonKey, Func<string, Task> submit)
+    {
+        DockPanel row = new() { Margin = new Thickness(0, 12, 0, 0) };
+        DockPanel edit = new() { Margin = new Thickness(0, 8, 0, 0) };
+        PasswordBox box = new()
+        {
+            FontSize = 13.5, FontFamily = look.Font, Foreground = look.TextBrush, CaretBrush = look.TextBrush,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 6),
+        };
+        Border go = new()
+        {
+            CornerRadius = new CornerRadius(13), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), Cursor = Cursors.Hand,
+            Background = look.AccentBrush, VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = L(buttonKey), FontSize = 12.5, FontFamily = look.Font, Foreground = look.Light ? Brushes.White : look.BackgroundBrush },
+        };
+        async void Send()
+        {
+            string typed = box.Password;
+            box.Clear();
+            if (typed.Length > 0) await submit(typed);
+        }
+        go.MouseLeftButtonUp += (_, _) => Send();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Send(); e.Handled = true; } };
+        DockPanel.SetDock(go, Dock.Right);
+        edit.Children.Add(go);
+        edit.Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = look.HoverBrush, Child = box });
+        DockPanel.SetDock(edit, Dock.Bottom);
+        row.Children.Add(edit);
+        row.Children.Add(Label(nameKey, helpKey));
+        rows.Children.Add(row);
     }
 
     /// <summary>A line of text and a Save button.</summary>
@@ -851,8 +1061,8 @@ public sealed class DesktopSettings : Grid
         TranslateTransform move = new(forward ? 24 : -24, 0);
         rows.RenderTransform = move;
         CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-        rows.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(forward ? 24 : -24, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+        rows.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(forward ? 24 : -24, 0, Motion.DeskMs(230)) { EasingFunction = ease });
     }
 
     private void Group(string key)
@@ -1040,7 +1250,7 @@ public sealed class DesktopSettings : Grid
             track.Background = on ? look.AccentBrush : look.DividerBrush;
             knob.Background = on ? (look.Light ? Brushes.White : look.BackgroundBrush) : look.SecondaryBrush;
             double x = on ? 18 : 0;
-            if (animate) slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(x, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            if (animate) slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(x, Motion.DeskMs(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             else
             {
                 slide.BeginAnimation(TranslateTransform.XProperty, null);

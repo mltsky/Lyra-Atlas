@@ -34,10 +34,15 @@ public sealed class DesktopLyricsEditor : Grid
     private DeskGlass? glass;
     private readonly Grid content = new() { Margin = new Thickness(26, 20, 24, 20) };
     private readonly StackPanel top = new();
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     private readonly StackPanel list = new();
     private readonly StackPanel bottom = new() { Margin = new Thickness(0, 12, 0, 0) };
     private readonly TextBlock clock = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    // the song's own bar inside the editor: where it is now, and a click (or a drag) anywhere on it jumps there
+    private readonly Border seekFill = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Border seekTrack = new() { Height = 6, Margin = new Thickness(0, 10, 0, 2), Cursor = Cursors.Hand };
+    private bool seeking;
     private readonly TextBlock note = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10) };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly List<(Border Row, TextBlock Time, TextBlock Text)> rows = new();
@@ -65,12 +70,8 @@ public sealed class DesktopLyricsEditor : Grid
         this.scene = scene;
         saveAs = host.Config.LyricsSaveAs;
         Visibility = Visibility.Collapsed;
-        Background = Brushes.Transparent;
         Focusable = true;
-        MouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource == this) TryClose();
-        };
+        // (it floats: a click away no longer closes it, and the window behind it stays usable)
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -90,8 +91,33 @@ public sealed class DesktopLyricsEditor : Grid
             if (e.OriginalSource is DependencyObject d && FindTextBox(d) == null && lineBox == null) RefocusSoon();
         };
         Children.Add(card);
+        floating = DeskFloat.Make(this, card, host.Config, "lyrics");
+        floating.DragBy(top);
         SizeChanged += (_, _) => card.Height = Math.Max(360, ActualHeight * 0.86);
         PreviewKeyDown += OnKey;
+        // the bar: a click or a drag on it moves the song
+        seekTrack.Child = seekFill;
+        void SeekHere(Point at)
+        {
+            if (host.DurationMs <= 0 || seekTrack.ActualWidth <= 1) return;
+            host.SeekTo(Math.Clamp(at.X / seekTrack.ActualWidth, 0, 1) * host.DurationMs);
+        }
+        seekTrack.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            seeking = seekTrack.CaptureMouse();
+            SeekHere(e.GetPosition(seekTrack));
+        };
+        seekTrack.MouseMove += (_, e) =>
+        {
+            if (seeking) SeekHere(e.GetPosition(seekTrack));
+        };
+        seekTrack.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!seeking) return;
+            seeking = false;
+            seekTrack.ReleaseMouseCapture();
+        };
         timer.Tick += (_, _) => Tick();
     }
 
@@ -130,15 +156,16 @@ public sealed class DesktopLyricsEditor : Grid
                 lines = doc.Lines.Select(l => l.Text.Trim()).ToList();
                 times = Enumerable.Repeat(-1.0, lines.Count).ToList();
                 break;
+            // the words themselves: lyrics with times keep them; lyrics without are edited as they are; none at all opens
+            // the box to paste into
             case Mode.Edit:
-                if (doc is not { IsSynced: true } || doc.Lines.Count == 0) { host.ShowToast(L("sync.need_synced")); return false; }
-                lines = doc.Lines.Select(l => l.Text.Trim()).ToList();
-                times = doc.Lines.Select(l => Math.Max(0, l.TimeMs)).ToList();
-                hadWords = doc.Lines.Any(l => l.Words is { Count: > 0 });
+                lines = doc?.Lines.Select(l => l.Text.Trim()).ToList() ?? new List<string>();
+                times = doc is { IsSynced: true } ? doc.Lines.Select(l => Math.Max(0, l.TimeMs)).ToList() : Enumerable.Repeat(-1.0, lines.Count).ToList();
+                hadWords = doc?.Lines.Any(l => l.Words is { Count: > 0 }) ?? false;
                 break;
         }
         originalLines = lines.ToList();
-        if (how == Mode.Sync && lines.Count == 0)
+        if (how is Mode.Sync or Mode.Edit && lines.Count == 0)
             pasteBox = new TextBox
             {
                 AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -150,8 +177,8 @@ public sealed class DesktopLyricsEditor : Grid
         // (it rises in, fading: no zoom)
         TranslateTransform rise = new(0, 18);
         card.RenderTransform = rise;
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
         timer.Start();
         if (pasteBox != null) Dispatcher.BeginInvoke(new Action(() => pasteBox?.Focus()), DispatcherPriority.Input);
         else Focus();
@@ -268,6 +295,12 @@ public sealed class DesktopLyricsEditor : Grid
             }
         }
         top.Children.Add(tools);
+        seekTrack.CornerRadius = new CornerRadius(3);
+        seekTrack.Background = look.DividerBrush;
+        seekFill.CornerRadius = new CornerRadius(3);
+        seekFill.Background = look.AccentBrush;
+        (seekTrack.Parent as Panel)?.Children.Remove(seekTrack);
+        top.Children.Add(seekTrack);
         if (shiftBox != null) top.Children.Add(ShiftRow());
 
         // ---- the lines (or the box to paste them in)
@@ -387,6 +420,9 @@ public sealed class DesktopLyricsEditor : Grid
             row.Background = chosen ? look.HoverBrush : Brushes.Transparent;
         }
         clock.Text = Clock(now) + (host.DurationMs > 0 ? " / " + Clock(host.DurationMs) : "");
+        seekFill.Width = host.DurationMs > 0 && seekTrack.ActualWidth > 0
+            ? Math.Clamp(now / host.DurationMs, 0, 1) * seekTrack.ActualWidth
+            : 0;
         note.Foreground = trackGone ? look.AccentBrush : look.DimBrush;
         note.Text = trackGone ? L("lyrics_ed.track_changed")
             : pasteBox != null ? L("lyrics_ed.paste_intro")
@@ -671,7 +707,11 @@ public sealed class DesktopLyricsEditor : Grid
     private void Audition()
     {
         if (sel >= times.Count) return;
-        host.SeekTo(Math.Max(0, times[sel] - 1500));
+        // the line itself, with a short run-up — never back into the line before it (a second and a half of run-up landed
+        // three lines earlier where the lines come quickly)
+        double before = sel > 0 && times[sel - 1] >= 0 ? times[sel - 1] : 0;
+        double lead = Math.Clamp(times[sel] - before - 250, 0, 1200);
+        host.SeekTo(Math.Max(0, times[sel] - lead));
         if (!host.IsPlaying) host.TogglePlayPause();
     }
 

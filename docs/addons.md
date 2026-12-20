@@ -14,13 +14,13 @@ Everything you can add to Lyra lives in **Settings → Add-ons**.
 
 The app comes with one sound pack, **modern**: soft tactile ticks for moving, small wooden-glass notes for choosing, airy swishes for opening and closing, a warm chord at startup. Its files are in the `Sounds\modern` folder next to the program, and `tools/make_sounds.py` in the source makes them. (The older synthesized packs, *crystal*, *soft*, *click*, *retro* and *subtle*, are gone; a setting or theme that names one uses *modern*.)
 
-The YouTube music-video plugin comes with Lyra only; Atlas does not load it.
+The streaming plugins (YouTube Music, Spotify) are separate `.lyraplugin` files, installed like Soulseek ([Listening](listening.md)). The YouTube music-video plugin comes with Lyra only; Atlas does not load it.
 
 ## Installing
 
 - **Double-click a `.lyraplugin` file** (a plugin package, such as Soulseek), or drag it onto the player window.
 - **Drag a `.zip` file or a folder onto the player window.** The kind is detected, and one zip may contain several add-ons (a theme plus its sounds, for example).
-- Or **Settings → Add-ons → Install from a .zip file… / Install from a folder…**.
+- Or **Settings → Add-ons → Install an add-on…** (a folder can be dragged onto the window).
 - Installing something that already exists **updates** it.
 - You get a short report of what was installed or skipped. A plugin that asks to run programs is installed *switched off for that permission* — see below.
 
@@ -28,7 +28,7 @@ Safety: zip files are unpacked into a temporary folder with path checks (no `..`
 
 ## Managing
 
-**Settings → Add-ons → Themes / Sound packs / Icon packs / Plugins** lists everything with a status (in use, built-in, on/off). Pick one to:
+**Settings → Add-ons** lists everything in sections (Streaming, Plugins, Themes, Sound packs, Icon packs) with a status (in use, built-in, on/off). Pick one to:
 
 - **Use** it (themes, sound packs, icon packs) or **switch it on/off** (plugins);
 - switch individual **menu items** of a plugin on or off (Plugins → the plugin → *Menu items*);
@@ -38,7 +38,7 @@ Safety: zip files are unpacked into a temporary folder with path checks (no `..`
 
 You cannot remove the last theme, or the base `material` icon pack. If the item in use is removed, the player falls back to another one.
 
-The state (hidden items, disabled plugins, permissions) is kept in `%AppData%\HtpcPlayer\addons.json`. **Open the add-ons folder** takes you to `%AppData%\HtpcPlayer`.
+The state (hidden items, disabled plugins, permissions) is kept in `%AppData%\HtpcPlayer\addons.json`. It lives in `%AppData%\HtpcPlayer`.
 
 ## Plugins in the menus
 

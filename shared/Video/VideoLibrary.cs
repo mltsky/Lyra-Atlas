@@ -600,11 +600,61 @@ public sealed class VideoLibrary
         RaiseChanged();
     }
 
-    public void Remove(VideoItem item)
+    /// <param name="forGood">true: it stays out after a rescan too (its paths are remembered).</param>
+    public void Remove(VideoItem item, bool forGood = false)
     {
-        lock (sync) items.Remove(item);
+        lock (sync)
+        {
+            items.Remove(item);
+            if (forGood)
+                foreach (VideoPart p in item.Parts)
+                    if (!Settings.Hidden.Contains(p.Path, StringComparer.OrdinalIgnoreCase)) Settings.Hidden.Add(p.Path);
+        }
         Save();
         RaiseChanged();
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct ShFileOp
+    {
+        public IntPtr Hwnd;
+        public uint Func;
+        public string From;
+        public string? To;
+        public ushort Flags;
+        public int Aborted;
+        public IntPtr Mappings;
+        public string? Title;
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SHFileOperation(ref ShFileOp op);
+
+    /// <summary>A file to the Recycle Bin (no questions asked).</summary>
+    private static bool Recycle(string path)
+    {
+        ShFileOp op = new() { Func = 3, From = path + "\0\0", Flags = 0x0040 | 0x0010 | 0x0004 | 0x0400 };
+        return SHFileOperation(ref op) == 0 && op.Aborted == 0;
+    }
+
+    /// <summary>Deletes a video's files (to the Recycle Bin) and takes it out of the library. How many files went.</summary>
+    public int DeleteFiles(VideoItem item)
+    {
+        int gone = 0;
+        foreach (VideoPart p in item.Parts)
+        {
+            try
+            {
+                if (!File.Exists(p.Path)) continue;
+                if (Recycle(p.Path)) gone++;
+            }
+            catch
+            {
+                // (in use, or no permission: it stays)
+            }
+        }
+        Remove(item);
+        return gone;
     }
 
     // ================================================================ folders
@@ -822,6 +872,7 @@ public sealed class VideoLibrary
         {
             List<string> folders = Settings.Folders.Select(f => f.Path).ToList();
             HashSet<string> noJoin = new(Settings.NoJoinFolders, StringComparer.OrdinalIgnoreCase);
+            HashSet<string> hiddenPaths = new(Settings.Hidden, StringComparer.OrdinalIgnoreCase);   // hidden by hand
             HashSet<string> skipScan = new(Settings.SkipScanKinds, StringComparer.OrdinalIgnoreCase);
             Dictionary<string, FolderKind> kinds = Settings.Folders.GroupBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Kind, StringComparer.OrdinalIgnoreCase);
             List<(string Root, List<Candidate> Found, bool Reachable)> results = await Task.Run(() =>
@@ -833,7 +884,7 @@ public sealed class VideoLibrary
                     RaiseProgress("Scanning " + root);
                     List<Candidate> found = new();
                     bool ok = Directory.Exists(root);
-                    if (ok) Walk(root, 0, found, extra: false, cancel);
+                    if (ok) Walk(root, 0, found, extra: false, cancel, hiddenPaths);
                     all.Add((root, found, ok));
                 }
                 return all;
@@ -928,7 +979,8 @@ public sealed class VideoLibrary
         }
     }
 
-    private static void Walk(string dir, int depth, List<Candidate> found, bool extra, CancellationToken cancel)
+    /// <param name="hidden">The files hidden from the library by hand: left out of every scan.</param>
+    private static void Walk(string dir, int depth, List<Candidate> found, bool extra, CancellationToken cancel, IReadOnlyCollection<string>? hidden = null)
     {
         if (depth > 14) return;
         cancel.ThrowIfCancellationRequested();
@@ -966,6 +1018,8 @@ public sealed class VideoLibrary
                 bool image = ImageExtensions.Contains(ext);
                 if (!image && !VideoExtensions.Contains(ext)) continue;
                 string fileName = Path.GetFileName(file);
+                // hidden from the library by hand: left out of every scan
+                if (hidden != null && hidden.Contains(file)) continue;
                 if (fileName.Contains("sample", StringComparison.OrdinalIgnoreCase) && SafeLength(file) < 300L * 1024 * 1024) continue;
                 if (ext == ".vob" && fileName.StartsWith("VTS_", StringComparison.OrdinalIgnoreCase)) continue;
                 if (looseDisc && ext is ".vob" or ".ifo" or ".bup") continue;   // the DVD's own files
@@ -978,7 +1032,7 @@ public sealed class VideoLibrary
                 if (SkipFolders.Any(s => s.Equals(subName, StringComparison.OrdinalIgnoreCase))) continue;
                 if (subName.Equals("sample", StringComparison.OrdinalIgnoreCase) || subName.Equals("samples", StringComparison.OrdinalIgnoreCase)) continue;
                 bool isExtra = extra || ExtrasFolders.Any(s => s.Equals(subName, StringComparison.OrdinalIgnoreCase));
-                Walk(sub, depth + 1, found, isExtra, cancel);
+                Walk(sub, depth + 1, found, isExtra, cancel, hidden);
             }
         }
         catch (UnauthorizedAccessException) { }

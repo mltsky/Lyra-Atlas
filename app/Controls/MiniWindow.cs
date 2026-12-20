@@ -6,6 +6,8 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using HtpcPlayer.Screens;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls;
 
 /// <summary>
@@ -130,7 +132,7 @@ public sealed class MiniWindow : Window
             // (the new shape fades in: no zoom)
             outer.RenderTransform = Transform.Identity;
             System.Windows.Media.Animation.CubicEase ease = new() { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-            outer.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease });
+            outer.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.MiniMs(300)) { EasingFunction = ease });
         };
         outer.BeginAnimation(OpacityProperty, away);
     }
@@ -291,8 +293,8 @@ public sealed class MiniWindow : Window
 
         Opacity = 0;
         lift.Y = 18;
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)));
-        lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(ms * 1.2))
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.MiniMs(ms)));
+        lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.MiniMs(ms * 1.2))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         });
@@ -311,7 +313,7 @@ public sealed class MiniWindow : Window
         DoubleAnimation fade = new(0, TimeSpan.FromMilliseconds(ms));
         fade.Completed += (_, _) => done();
         BeginAnimation(OpacityProperty, fade);
-        lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 14, TimeSpan.FromMilliseconds(ms))
+        lift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 14, Motion.MiniMs(ms))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
         });

@@ -545,7 +545,7 @@ public sealed class MiniPanel : Grid
         holdScale.ScaleX = 0;
         holdBar.BeginAnimation(OpacityProperty, null);
         holdBar.Opacity = 1;
-        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)));
+        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.MiniMs(ms)));
     }
 
     public void EndHoldVisual()
@@ -565,12 +565,37 @@ public sealed class MiniPanel : Grid
         UpdateBackdropIfNeeded();
     }
 
+    // a page's own backdrop while it is open (an album's artwork, an artist's or a game's picture); cleared on the way out
+    private ImageSource? pageCover;
+    private string pageArtist = "";
+
+    /// <summary>
+    /// The page asks for its own background: an album's artwork, or an artist's, composer's, franchise's or title's
+    /// picture. Both empty puts the playing song's back.
+    /// </summary>
+    public void SetPageBackdrop(ImageSource? cover, string? artist)
+    {
+        string who = artist ?? "";
+        if (ReferenceEquals(cover, pageCover) && who == pageArtist) return;
+        pageCover = cover;
+        pageArtist = who;
+        UpdateBackdropIfNeeded();
+    }
+
     private void UpdateBackdropIfNeeded()
     {
         if (AppMode.Movies) return;   // Media Center: the "Now watching" card sets the film's backdrop itself
         string mode = host.Config.MiniBackground;
-        string artist = host.ThemeArtist ?? "";   // a video open: its artist and cover
-        ImageSource? cover = host.ThemeCover;
+        // the page's own picture first (an opened album, an artist's page), then the playing song's
+        string artist = pageArtist.Length > 0 ? pageArtist : host.ThemeArtist ?? "";
+        ImageSource? cover = pageCover ?? host.ThemeCover;
+        // a page asking for a picture decides how it is shown: the artist's photo on their page, the artwork on an album's
+        // (the plain colours stay as they are, and "none" stays off)
+        if (mode is not ("none" or "colors"))
+        {
+            if (pageArtist.Length > 0) mode = "artist";
+            else if (pageCover != null) mode = "cover";
+        }
 
         bool changed = mode != backdropMode || !ReferenceEquals(cover, backdropCover) || (mode == "artist" && artist != backdropArtist)
                        || Math.Abs(host.Config.MiniBlur - backdropBlur) > 0.001;
@@ -610,10 +635,13 @@ public sealed class MiniPanel : Grid
             if (mode == "artist" && artist.Length > 0)
             {
                 string language = host.Config.Language == "auto" ? host.Loc.Language : host.Config.Language;
-                ArtistData? data = await host.Artists.GetAsync(artist, language, host.Config.AudioDbKey);
-                if (version != backdropVersion) return;
-
-                BitmapSource? photo = data?.Background ?? data?.Fanart.FirstOrDefault() ?? data?.Thumb;
+                BitmapSource? photo = ArtistService.Saved(artist, wide: true);   // what the other modes already downloaded
+                if (photo == null)
+                {
+                    ArtistData? data = await host.Artists.GetAsync(artist, language, host.Config.AudioDbKey);
+                    if (version != backdropVersion) return;
+                    photo = data?.Background ?? data?.Fanart.FirstOrDefault() ?? data?.Thumb;
+                }
                 if (photo != null)
                 {
                     (BitmapSource blurred, _) = await PageBackdrop.BlurAsync(photo, Math.Max(1, (int)Math.Round(14 * host.Config.MiniBlur)));

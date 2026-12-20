@@ -78,14 +78,19 @@ public sealed partial class LocalBridge
                     return true;
                 }
 
+            // ---- the song named by its sound (fpcalc + AcoustID)
+            case "fingerprint":
+                Fingerprint(Strings(m, "urls").ToArray());
+                return true;
             // ---- MusicBrainz
             case "mb_lookup":
                 {
                     List<string> urls = Strings(m, "urls").ToList();
                     string source = m.Str("source") ?? "musicbrainz";
                     // the other sources (VGMdb, Discogs) always ask: they have no sureness to go by
-                    bool auto = source == "musicbrainz" && (m.TryGetProperty("auto", out _) ? m.Bool("auto") : !config.MbConfirm);
-                    ok = StartMusicBrainz(urls, auto, askWhenUnsure: true, quiet: false, then: null, ref error, source);
+                    mbMethodNext = m.Str("method") == "fingerprint" ? "fingerprint" : "tags";
+                    bool auto = source == "musicbrainz" && mbMethodNext == "tags" && (m.TryGetProperty("auto", out _) ? m.Bool("auto") : !config.MbConfirm);
+                    ok = StartMusicBrainz(urls, auto, askWhenUnsure: true, quiet: false, then: null, ref error, source, m.Str("artist"), m.Str("album"));
                     return true;
                 }
             case "mb_choose":
@@ -110,9 +115,13 @@ public sealed partial class LocalBridge
                     g.Artist = (m.Str("artist") ?? g.Artist).Trim();
                     g.Album = (m.Str("album") ?? g.Album).Trim();
                     g.Source = m.Str("source") ?? g.Source;
+                    g.Method = m.Str("method") == "fingerprint" ? "fingerprint" : "tags";
                     MbSearch(g, auto: false);
                     return true;
                 }
+            case "mb_peek":
+                MbPeek(m.Str("release_id") ?? "");
+                return true;
             case "mb_skip":
                 {
                     MbGroup? g = mbCurrent;
@@ -510,7 +519,10 @@ public sealed partial class LocalBridge
         public Dictionary<string, Dictionary<string, string>> Changes = new(StringComparer.OrdinalIgnoreCase);
         public bool WantsCover;
         public string Source = "musicbrainz";   // musicbrainz | vgmdb | discogs
+        public string Method = "tags";           // how the search is made: tags (artist and album) | fingerprint (what the first song sounds like)
     }
+
+    private string mbMethodNext = "tags";
 
     private readonly List<MbGroup> mbQueue = new();
     private MbGroup? mbCurrent;
@@ -526,7 +538,7 @@ public sealed partial class LocalBridge
     /// Looks up the songs' albums one after another. <paramref name="auto"/>: the best release is applied by itself when the
     /// songs fit it well; otherwise (or when not sure and <paramref name="askWhenUnsure"/>) the choices are sent to the app.
     /// </summary>
-    private bool StartMusicBrainz(List<string> urls, bool auto, bool askWhenUnsure, bool quiet, Action? then, ref string? error, string source = "musicbrainz")
+    private bool StartMusicBrainz(List<string> urls, bool auto, bool askWhenUnsure, bool quiet, Action? then, ref string? error, string source = "musicbrainz", string? artistAsked = null, string? albumAsked = null)
     {
         if (MbRunning) { error = "busy"; return false; }
         List<StoredTrack> songs = urls.Distinct(StringComparer.OrdinalIgnoreCase).Select(u => store.Get(u)).OfType<StoredTrack>().ToList();
@@ -544,13 +556,17 @@ public sealed partial class LocalBridge
             string album = first.Tag("album");
             if (album.Length == 0) album = Path.GetFileName(Path.GetDirectoryName(first.Path) ?? "") ?? "";
             string artist = first.Tag("album_artist").Length > 0 ? first.Tag("album_artist") : MusicBrainzLookup.MainArtist(first.Tag("artist"));
+            // (asked for by name — what the sound lookup found: the lookup searches that instead of what the tags say)
+            if (!string.IsNullOrWhiteSpace(artistAsked)) artist = artistAsked.Trim();
+            if (!string.IsNullOrWhiteSpace(albumAsked)) album = albumAsked.Trim();
             mbQueue.Add(new MbGroup
             {
                 Id = "mb" + Interlocked.Increment(ref mbCounter),
                 Urls = group.OrderBy(t => t.Tag("disc_no")).ThenBy(t => int.TryParse(t.Tag("track_no"), out int n) ? n : 999).Select(t => t.Path).ToList(),
                 Artist = artist,
                 Album = album,
-                Source = source,
+                Source = SourceOn(source),
+                Method = mbMethodNext,
             });
         }
         mbAuto = auto;
@@ -595,6 +611,103 @@ public sealed partial class LocalBridge
     private List<StoredTrack> Snapshot(IEnumerable<string> urls) => urls.Select(u => store.Get(u)).OfType<StoredTrack>()
         .Select(t => new StoredTrack { Path = t.Path, Tags = new Dictionary<string, string>(t.Tags), DurationMs = t.DurationMs }).ToList();
 
+    /// <summary>
+    /// The site the tags come from, honouring the ones switched off (Settings › Tags › Where tags come from): the one asked
+    /// for, or the first that is still on. All of them off: MusicBrainz, so the lookup still has somewhere to go.
+    /// </summary>
+    private string SourceOn(string source)
+    {
+        bool On(string id) => !config.TagSourcesOff.Contains(id, StringComparer.OrdinalIgnoreCase);
+        if (On(source)) return source;
+        foreach (string id in new[] { "musicbrainz", "vgmdb", "discogs" })
+            if (On(id)) return id;
+        return "musicbrainz";
+    }
+
+    /// <summary>
+    /// The songs named by their sound (AcoustID): the first one is fingerprinted with fpcalc, and what comes back
+    /// becomes the artist and album the usual tag lookup searches for.
+    /// </summary>
+    private void Fingerprint(string[] urls)
+    {
+        if (urls.Length == 0) return;
+        string path = Snapshot(new[] { urls[0] }).FirstOrDefault()?.Path ?? "";
+        string key = (config.AcoustIdKey ?? "").Trim();
+        CancellationToken token = mbCancel.Token;
+        _ = Task.Run(async () =>
+        {
+            List<AcoustIdLookup.Match> found = await AcoustIdLookup.IdentifyAsync(path, key, token).ConfigureAwait(false);
+            Post(() => Emit(new Dictionary<string, object?>
+            {
+                ["type"] = "fingerprint_result",
+                ["ready"] = AcoustIdLookup.Available && key.Length > 0,
+                ["has_key"] = key.Length > 0,
+                ["urls"] = urls,
+                ["matches"] = found.Select(m => new Dictionary<string, object?>
+                {
+                    ["title"] = m.Title, ["artist"] = m.Artist, ["album"] = m.Album,
+                    ["recording_id"] = m.RecordingId, ["release_group_id"] = m.ReleaseGroupId, ["score"] = Math.Round(m.Score, 3),
+                }).ToList(),
+            }));
+        }, token);
+    }
+
+    /// <summary>
+    /// The releases the first song is on, found by its sound: fpcalc's fingerprint to AcoustID, then the releases of the
+    /// recordings it names on MusicBrainz. The second is why: "acoustid_key" (no key typed), "fpcalc" (the tool is missing),
+    /// "acoustid_none" (it knows nothing of the sound); null when there is a list.
+    /// </summary>
+    private async Task<(List<MusicBrainzLookup.Candidate> List, string? Why)> FingerprintCandidates(List<StoredTrack> songs, CancellationToken token)
+    {
+        string key = (config.AcoustIdKey ?? "").Trim();
+        if (key.Length == 0) return (new(), "acoustid_key");
+        if (!AcoustIdLookup.Available) return (new(), "fpcalc");
+        AcoustIdLookup.ResetError();
+        foreach (StoredTrack song in songs.Take(3))   // (the first that has a sound AcoustID knows)
+        {
+            List<AcoustIdLookup.Match> matches = await AcoustIdLookup.IdentifyAsync(song.Path, key, token).ConfigureAwait(false);
+            List<string> recordings = matches.Where(x => x.RecordingId.Length > 0).OrderByDescending(x => x.Score).Select(x => x.RecordingId).ToList();
+            if (recordings.Count == 0) continue;
+            List<MusicBrainzLookup.Candidate> list = await MusicBrainzLookup.SearchByRecordings(recordings, songs.Count, token).ConfigureAwait(false);
+            if (list.Count > 0) return (list, null);
+        }
+        return (new(), AcoustIdLookup.LastError.Length > 0 ? "AcoustID: " + AcoustIdLookup.LastError : "acoustid_none");
+    }
+
+    /// <summary>A release's details for the picker's side (its songs, label, genres, cover): from the disk when it was seen before.</summary>
+    private void MbPeek(string releaseId)
+    {
+        if (releaseId.Length == 0) return;
+        CancellationToken token = mbCancel.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                string? other = SoundtrackLookup.IdFromLink(releaseId);
+                MusicBrainzLookup.Release? rel = other != null ? await SoundtrackLookup.Get(other, token).ConfigureAwait(false)
+                                                              : await MusicBrainzLookup.Get(MbIdFrom(releaseId), token).ConfigureAwait(false);
+                if (rel == null) { Post(() => Emit(new Dictionary<string, object?> { ["type"] = "mb_peek_result", ["release_id"] = releaseId, ["missing"] = true })); return; }
+                byte[]? cover = null;
+                if (other == null && rel.HasFront) cover = await MusicBrainzLookup.CoverPreview(rel.Id, token).ConfigureAwait(false);
+                else if (rel.CoverUrl.Length > 0) cover = await SoundtrackLookup.Cover(rel.CoverUrl, token).ConfigureAwait(false);
+                Post(() => Emit(new Dictionary<string, object?>
+                {
+                    ["type"] = "mb_peek_result", ["release_id"] = releaseId, ["title"] = rel.Title, ["artist"] = rel.Artist, ["date"] = rel.Date, ["original_date"] = rel.OriginalDate,
+                    ["label"] = rel.Label, ["country"] = rel.Country, ["kind"] = rel.Type, ["discs"] = rel.DiscCount, ["genres"] = rel.Genres,
+                    ["media"] = rel.Media.OrderBy(k => k.Key).Select(k => k.Value.Format + (k.Value.Title.Length > 0 ? " · " + k.Value.Title : "")).ToList(),
+                    ["tracks"] = rel.Tracks.Select(t => new Dictionary<string, object?> { ["disc"] = t.Disc, ["number"] = t.Number, ["title"] = t.Title, ["artist"] = t.Artist, ["seconds"] = t.LengthMs / 1000 }).ToList(),
+                    ["cover"] = cover != null ? Convert.ToBase64String(cover) : null,
+                }));
+            }
+            catch (OperationCanceledException) { /* closing */ }
+            catch (Exception ex)
+            {
+                CrashLog.Mark("musicbrainz (peek): " + ex.Message);
+                Post(() => Emit(new Dictionary<string, object?> { ["type"] = "mb_peek_result", ["release_id"] = releaseId, ["missing"] = true }));
+            }
+        });
+    }
+
     private void MbSearch(MbGroup g, bool auto)
     {
         List<StoredTrack> songs = Snapshot(g.Urls);
@@ -603,7 +716,23 @@ public sealed partial class LocalBridge
         {
             try
             {
-                List<MusicBrainzLookup.Candidate> found = g.Source == "musicbrainz"
+                List<MusicBrainzLookup.Candidate> found;
+                if (g.Method == "fingerprint")
+                {
+                    (found, string? why) = await FingerprintCandidates(songs, token).ConfigureAwait(false);
+                    if (why != null)
+                    {
+                        Post(() =>
+                        {
+                            if (mbCurrent != g) return;
+                            Emit(new Dictionary<string, object?> { ["type"] = "mb_error", ["group_id"] = g.Id, ["error"] = why });
+                            mbSkipped++;
+                            MbNext();
+                        });
+                        return;
+                    }
+                }
+                else found = g.Source == "musicbrainz"
                     ? await MusicBrainzLookup.Search(g.Artist, g.Album, songs.Count, token).ConfigureAwait(false)
                     : await SoundtrackLookup.Search(g.Source, g.Artist, g.Album, config.DiscogsToken ?? "", token).ConfigureAwait(false);
                 if (auto && g.Source == "musicbrainz")
@@ -652,7 +781,7 @@ public sealed partial class LocalBridge
     {
         Emit(new Dictionary<string, object?>
         {
-            ["type"] = "mb_candidates", ["group_id"] = g.Id, ["artist"] = g.Artist, ["album"] = g.Album, ["count"] = g.Urls.Count, ["source"] = g.Source,
+            ["type"] = "mb_candidates", ["group_id"] = g.Id, ["artist"] = g.Artist, ["album"] = g.Album, ["count"] = g.Urls.Count, ["source"] = g.Source, ["method"] = g.Method,
             ["remaining"] = mbQueue.Count, ["unsure"] = unsure,
             ["candidates"] = g.Candidates.Take(12).Select(c => new Dictionary<string, object?>
             {

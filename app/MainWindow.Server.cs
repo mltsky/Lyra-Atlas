@@ -275,6 +275,10 @@ public partial class MainWindow
         ShowServerTv(link);
     }
 
+    long Controls.Desktop.IDesktopHost.ConvertedVideosSize() => servers.Values.Sum(s => s.ConvertedSize());
+
+    int Controls.Desktop.IDesktopHost.DeleteConvertedVideos() => servers.Values.Sum(s => s.DeleteConverted());
+
     /// <summary>"http://192.168.0.10:4040" for each of the computer's addresses (Tailscale's last).</summary>
     public IReadOnlyList<string> ServerAddresses(MediaServerLink link) =>
         link.Addresses.Select(a => $"http://{a}:{link.Port}").ToList();
@@ -325,6 +329,22 @@ public partial class MainWindow
             items.Add(new() { Label = loc["server.address"], Value = () => address, KeepOpen = true, Activate = () => { } });
         items.Add(new() { Label = loc["server.away"], Value = () => link.Anywhere ? loc["server.away_anyone"] : "Tailscale", KeepOpen = true,
             Activate = () => ShowToast(loc[link.Anywhere ? "server.away_help_anyone" : "server.away_help_tailscale"]) });
+        // the videos converted for phones: how much space they take, and deleting them
+        items.Add(new()
+        {
+            Label = loc["server.converted"], Value = () => MusicSource.FormatSize(link.ConvertedSize()),
+            Activate = () =>
+            {
+                int gone = link.DeleteConverted();
+                ShowToast(loc.Format("server.converted_gone", gone));
+                ShowServerTv(link, items.Count - 1);
+            },
+        });
+        items.Add(new()
+        {
+            Label = loc["server.converted_in_tools"], Value = () => OnOff(config.ServerCleanupInTools), KeepOpen = true,
+            Activate = () => { config.ServerCleanupInTools = !config.ServerCleanupInTools; config.Save(); },
+        });
         items.Add(new() { Label = loc["plugin.settings"], Value = () => "›", IsGroup = true, Activate = () => ShowSourceSettingsTv(plugin, () => ShowServerTv(link, 2)) });
         menuPopup.Show(plugin.Manifest.Name, items, selected);
     }

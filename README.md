@@ -17,7 +17,7 @@ Lyra.
 
 ![TV mode: views](docs/screenshots/TV%20Mode%20Views.gif)
 
-**Version 2.38.0**
+**Version 2.70.0**
 
 ## Lyra: features
 
@@ -39,16 +39,42 @@ Lyra.
 - **How albums are separated:** the same title and artist is one album, unless you choose to keep apart the media they
   came from (a CD and a vinyl rip), their release type (an album and its EP), their edition (each year's reissue) or
   their folder.
+- **Album bundles (versions):** the versions of one album — a Japanese release, a deluxe edition, a vinyl rip, a FLAC copy —
+  are listed once, and chosen with buttons in the open album (desktop panel, and a row of buttons in TV mode). Each reason
+  to bundle (release version tag, media type, file format) is a switch of its own. A new **Release version** tag holds the
+  edition; a same-named album with another edition goes to a "- Version" folder; **Join with another** (desktop and TV)
+  bundles an album you pick by name, then asks how it differs. Buttons can show just the edition ("Deluxe"), a right
+  click edits that version alone, and the chosen one is outlined in the highlight color.
+- **Versions of a song:** remixes, instrumentals, live takes and covers are linked to the song they come from, by the
+  **Version of** and **Version kind** tags or, where those are empty, guessed from the title ("Song (Remix)",
+  "Song - Live"). A song's menu lists its **Different Versions**; the tags always win over the guess. A song with other versions also shows a small chip with its kind (Live, Remix…) after its title (*Settings › Library*, can be turned off).
+- **Detect editions** (*Settings › Library*, off by default): an edition named in an album title — "(Deluxe Edition)",
+  "(2011 Remaster)", "Japanese Edition" — goes to the Edition tag and is shown small in parentheses after the title (none for
+  a standard one); a song's "(Remix)" or "(Live)" goes to its Version type the same way.
+- **Album language** under the artwork of the album panel (its LANGUAGE tag, else guessed from the titles' script).
+- **Convert audio** (album and song menus, Tools): a side panel with MP3, AAC, ALAC (lossless M4A), Ogg Vorbis, Opus, FLAC or WAV, in place of the originals or into a folder; tags and cover come along.
+- **Tools shortcuts**: every Tools menu item (and a Changelog button) can have its own shortcut in Settings › Keys; they are blank until you set one.
+- **Favorites:** a heart on the artists tab keeps only the loved artists in the left list; an album's menu has **Play only
+  favorites** (replaces the queue) and **Add only favorites to queue**.
 - **Import from other players:** MusicBee, iTunes / Apple Music, MediaMonkey, Clementine, Strawberry, Kodi, Jellyfin /
   Emby, Plex and playlist files — tags, ratings, play counts and playlists.
 - **Booklets:** an album's scans and PDFs, page by page.
-- **Removing albums** in every mode: moved out, deleted after 7 days, or hidden — each one undoable.
+- **Removing albums** in every mode: moved out or hidden (undoable), or deleted to the Recycle Bin.
 
 ### New music and tags
 - **Scan for new music** in a new-music folder (or drop files on the window), and **review it before it's added**:
   its MusicBrainz match, tags, cover and category, all editable.
+  The review window is resizable and can fold each release; drag a release onto another to join the files the tagger
+  split from one album, drag a song onto another (or click its match) to move it to the right track of the release, and
+  filter the queue by name.
 - **Automatic tags from MusicBrainz** (releases, works, original years, release types), and soundtracks' details from
   their own sites.
+- **Release picker:** *Search MusicBrainz* in the tag editor (or the review) lists the releases found — by the songs' tags, or by
+  **sound (AcoustID fingerprint)** — in a see-through card with the release's details at the side; what MusicBrainz said is
+  kept on disk, so it is never asked twice. Albums already in the library use the same picker, or a separate **Tag lookups**
+  page (*Settings › Library*), and never land in New music.
+- **Tag editor:** quick-pick buttons under the artwork (category, release type, edition, media type, version type — from
+  what the library already has), a filter box for the fields, and optional **Fill sort tags** on saving.
 - **Clean-up of tags:** spellings and capitalization, genres written in different ways joined into one, Latin names
   translated, romanized and translated tags for names in other scripts.
 - **Organizing, your way:** files moved into folders from a pattern you write (Mp3tag style), per category; every move
@@ -72,17 +98,26 @@ Lyra.
 
 ### Sound
 - VLC's output, or the app's own: **WASAPI shared or exclusive, ASIO**, DirectSound; each song at its own sample rate,
-  SoX resampling, upmix to 5.1 / 7.1, **ReplayGain**, cross-fades, an equalizer with presets per album, songs read into
+  SoX resampling, a left / right balance bar, upmix to 5.1 / 7.1, **ReplayGain**, cross-fades, an equalizer with presets per album, songs read into
   memory ahead of time for slow drives.
 
 ### Looks
 - **Themes** (Float, Lumière, Metro, Soft Glass… and your own), icon packs, **sound packs**, fonts; backgrounds of
   blurred covers, the album's colors or rotating artist photos; particles, frosted glass, fades and slides throughout.
 
+### Listening
+- **Stats and history**: every song played past its half is kept; *Tools › Listening stats* is a full page — totals with the change from the period before, top artists and albums with their covers (can be turned off), months, when in the week you listen, and top songs.
+- **Last.fm**: scrobbles, now playing, loved songs, and your history imported (your own API key; the password is never kept).
+- **Top-bar buttons** beside the settings: Discord and Last.fm switches, and a button for each streaming plugin you install (YouTube Music and Spotify are separate `.lyraplugin` files that open their web players as tabs).
+- **Discord Rich Presence**: "Artist - Track" on your profile, with the album's cover (uploaded once to Imgur with your own client ID, Deezer as the fallback); your own application ID; off while paused.
+- **Artist panel** (*Artist info*): heart, biography, country and years, credits, covers and remixes by other artists (a click plays one, a right click removes it from the list), most played here and the discography — each section can be switched off. Picking one artist in the library also puts a card with their facts over the albums.
+- **Disc buttons** under an album's cover show each disc's own picture when the discs' pictures differ. **Ctrl+Shift+C** recenters every open card.
+
 ### Plugins and control
 - **Plugins** that add menu actions, or bring a program of their own, installed with a double-click on a `.lyraplugin`.
 - **Soulseek** (its own `.lyraplugin`): search the Soulseek network, download albums straight into the new-music
-  review, share your library — self-contained, nothing else to install.
+  review, share your library — self-contained, nothing else to install. An **Uploads** tab in Find Music shows who
+  downloads from you (cancel, ban, history).
 - **Media server** (its own `.lyraplugin`): your library on your phone and other computers, at home or away (Tailscale),
   with any Subsonic app (Symfonium, Feishin, DSub…), songs converted for mobile data, and Lyra's music videos and
   Atlas' films and shows for Lyra's own apps.
@@ -123,6 +158,7 @@ Full walkthrough: [docs/getting-started.md](docs/getting-started.md).
 
 Everything is in [`docs/`](docs/index.md):
 
+- [Feature guide](docs/features.md) · [The library](docs/library.md) · [Tools](docs/tools.md) · [Listening](docs/listening.md) · [Sound](docs/sound.md)
 - [Getting started](docs/getting-started.md) · [Using the player](docs/using-the-player.md) · [Controls](docs/controls.md) · [Settings](docs/settings.md)
 - [Desktop mode](docs/desktop-mode.md) · [Mini player](docs/mini-player.md) · [Quick search](docs/quick-search.md) · [Open with Lyra](docs/open-with.md)
 - [The standalone player and the MusicBee mode](docs/standalone.md) · [Tags and files](docs/tagging.md) · [Soundtrack files](docs/soundtrack-files.md)

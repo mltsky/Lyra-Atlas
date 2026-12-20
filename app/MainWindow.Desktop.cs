@@ -52,6 +52,7 @@ public partial class MainWindow : IDesktopHost
     }
     int IDesktopHost.CurrentRatingHalves => CurrentRating();
     void IDesktopHost.SaveConfig() => config.Save();
+    void IDesktopHost.RefreshAccent() => UpdateAccent();
 
     void IDesktopHost.SwitchToTv()
     {
@@ -81,7 +82,7 @@ public partial class MainWindow : IDesktopHost
     {
         FadeCover.BeginAnimation(OpacityProperty, null);
         FadeCover.Opacity = 1;
-        FadeCover.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(650)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+        FadeCover.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, Motion.TvMs(650)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
     }
 
     void IDesktopHost.SwitchToMini()

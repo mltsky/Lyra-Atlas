@@ -43,38 +43,12 @@ public partial class MainWindow
         PopupItem folder = new() { Label = loc["tools.open_folder"], Activate = () => OpenInExplorer(list.FirstOrDefault()) };
         if (!client.IsLocal) return new[] { folder };
         // ("Look up on MusicBrainz" is gone: "Download Tags" looks there first)
+        // ("Look up on VGMdb or Discogs" is gone: Download Tags asks MusicBrainz, then VGMdb and Discogs by itself)
         List<PopupItem> items = new()
         {
-            // soundtracks above all: VGMdb and Discogs (they always show what they found first)
-            new PopupItem
-            {
-                Label = loc["tools.lookup_other"],
-                IsGroup = true,
-                Activate = () => menuPopup.Show(loc["tools.lookup_other"].TrimEnd('…'), WithBack(new List<PopupItem>
-                {
-                    new() { Label = loc["review.search_vgmdb"], Activate = () => client.Send(new { cmd = "mb_lookup", urls = list, source = "vgmdb" }) },
-                    new()
-                    {
-                        Label = loc["review.search_discogs"],
-                        Value = () => string.IsNullOrWhiteSpace(config.DiscogsToken) ? loc["review.needs_token"] : "",
-                        Activate = () => client.Send(new { cmd = "mb_lookup", urls = list, source = "discogs" }),
-                    },
-                })),
-            },
             new PopupItem { Label = loc["tools.clean"], Activate = () => client.Send(new { cmd = "clean_tags", urls = list }) },
-            new PopupItem
-            {
-                Label = loc[list.Count == 1 ? "lyr.find_one" : "lyr.find_many"],
-                Activate = () =>
-                {
-                    if (list.Count == 1)
-                    {
-                        ShowToast(loc["lyr.searching"]);
-                        client.Send(new { cmd = "lyrics_search", url = list[0] });
-                    }
-                    else LyricsManyMenu(list);
-                },
-            },
+            // everything about these songs' lyrics, together
+            new PopupItem { Label = loc["lyr.menu"], IsGroup = true, Activate = () => LyricsMenu(list, back) },
             folder,
             new PopupItem
             {
@@ -87,8 +61,6 @@ public partial class MainWindow
                 },
             },
         };
-        if (list.Count == 1)
-            items.Add(new PopupItem { Label = loc["lyr.share"], Activate = () => AskShareLyrics(list[0]) });
         items.Add(new PopupItem { Label = loc["tools.set_category"], Value = () => CategoryName(library.Category), Activate = () => CategoryChoice(list, back) });
         items.Insert(0, new PopupItem { Label = loc["review.retag"], Activate = () => RetagAlbums(list) });
         items.Add(new PopupItem { Label = loc["remove.menu"], IsGroup = true, Activate = () => RemoveMenu(list, name, back) });
@@ -161,6 +133,111 @@ public partial class MainWindow
 
     public void ShareLyrics(string url) => AskShareLyrics(url);
 
+    /// <summary>Everything about these songs' lyrics in one menu: download, download again, upload, and the tag.</summary>
+    private void LyricsMenu(IReadOnlyList<string> list, Action? back)
+    {
+        List<PopupItem> items = new()
+        {
+            new PopupItem
+            {
+                Label = loc[list.Count == 1 ? "lyr.find_one" : "lyr.find_many"],
+                Activate = () =>
+                {
+                    if (list.Count == 1)
+                    {
+                        ShowToast(loc["lyr.searching"]);
+                        client.Send(new { cmd = "lyrics_search", url = list[0] });
+                    }
+                    else LyricsManyMenu(list.ToList());
+                },
+            },
+        };
+        if (list.Count == 1)
+        {
+            string one = list[0];
+            items.Add(new PopupItem { Label = loc["lyr.share"], Activate = () => AskShareLyrics(one) });
+            items.Add(new PopupItem
+            {
+                Label = loc["lyr.none_mark"], Value = () => NoLyricsMarks.Has(one) ? "✓" : "",
+                KeepOpen = true, Activate = () => SetNoLyrics(one, !NoLyricsMarks.Has(one)),
+            });
+        }
+        if (back != null) items.Add(new PopupItem { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = back });
+        menuPopup.Show(loc["lyr.menu"], items);
+    }
+
+    /// <summary>This song's lyrics, downloaded again even though it has some (the mark is cleared first).</summary>
+    public void ForceLyrics(string url)
+    {
+        if (!client.IsLocal) { ShowToast(loc["tools.need_standalone"]); return; }
+        NoLyricsMarks.Set(url, false);
+        client.Send(new { cmd = "set_no_lyrics", urls = new[] { url }, value = false });
+        LyricsManyMenu(new List<string> { url }, replace: true);
+    }
+
+    /// <summary>
+    /// An artist renamed in every tag of every song under that name: artist, album artist and composer, each only where
+    /// it is that name. How many songs were changed.
+    /// </summary>
+    public int RenameArtistEverywhere(string from, string to)
+    {
+        to = to.Trim();
+        if (to.Length == 0 || string.Equals(to, from, StringComparison.Ordinal)) return 0;
+        bool Same(string value) => string.Equals(value.Trim(), from, StringComparison.CurrentCultureIgnoreCase);
+        // each field on its own: a song where only the composer is this name keeps its performer
+        foreach (string field in new[] { "artist", "album_artist", "composer" })
+        {
+            List<string> urls = library.AllTracks.Where(t => Same(field switch
+            {
+                "artist" => t.Artist,
+                "album_artist" => t.AlbumArtist,
+                _ => t.Composer,
+            })).Select(t => t.Url).ToList();
+            if (urls.Count > 0) client.Send(new { cmd = "set_tags", urls, tags = new Dictionary<string, string> { [field] = to } });
+        }
+        int songs = library.AllTracks.Count(t => Same(t.Artist) || Same(t.AlbumArtist) || Same(t.Composer));
+        // what was typed for the old name follows it
+        if (romanizer.Current(from) is { Length: > 0 } roman) romanizer.SetCustom(to, roman);
+        if (songs > 0) ShowToast(loc.Format("artist.renamed", songs));
+        return songs;
+    }
+
+    /// <summary>Every tag name found in the files (the last answer to "tag_names"; empty until it's asked for).</summary>
+    public List<string> TagNames { get; private set; } = new();
+
+    /// <summary>Raised when that list arrives.</summary>
+    public event Action? TagNamesArrived;
+
+    /// <summary>Asks the engine for the tag names in the files (a sample of them).</summary>
+    public void AskTagNames()
+    {
+        if (client.IsLocal) client.Send(new { cmd = "tag_names" });
+    }
+
+    /// <summary>
+    /// A tag found in the files, turned into one Lyra reads from now on (its key: x_mood): the files are read again for
+    /// it in the background, and the library then has its values.
+    /// </summary>
+    public string UseCustomTag(string name)
+    {
+        string wanted = name.Trim().ToUpperInvariant();
+        if (!config.CustomTags.Any(t => string.Equals(t, wanted, StringComparison.OrdinalIgnoreCase)))
+        {
+            config.CustomTags.Add(wanted);
+            CustomTagsChanged();
+            ShowToast(loc.Format("tags.custom_reading", wanted));
+        }
+        return HtpcPlayer.Core.Local.TagIO.CustomKeyOf(wanted);
+    }
+
+    /// <summary>Marks a song as having no lyrics (or not).</summary>
+    public void SetNoLyrics(string url, bool value)
+    {
+        NoLyricsMarks.Set(url, value);
+        client.Send(new { cmd = "set_no_lyrics", urls = new[] { url }, value });
+        ShowToast(loc[value ? "lyr.none_on" : "lyr.none_off"]);
+    }
+
     public void SoundtrackAction(string name, List<LibTrack> songs, string what) => libraryScreen.SoundtrackAction(name, songs, what);
 
     /// <summary>Sharing a song's lyrics on LRCLIB is public: asked first, Cancel first.</summary>
@@ -205,7 +282,8 @@ public partial class MainWindow
                 if (retagWaiting)
                 {
                     retagWaiting = false;
-                    OpenReviewAfterDrop();
+                    if (DesktopVisible) desktopWindow!.OpenReview(library: true);   // (the "Tag lookups" page, apart from New music)
+                    else OpenReviewAfterDrop();
                 }
                 return true;
             case "removed_list":
@@ -217,6 +295,11 @@ public partial class MainWindow
                     wantMoveBack = false;
                     ShowMoveBackChoices(m);
                 }
+                return true;
+            // every tag name the files have: the library's "+" and sort menus offer them (the answer to "tag_names")
+            case "tag_names":
+                TagNames = m.Arr("names").Select(n => n.GetString() ?? "").Where(n => n.Length > 0).ToList();
+                TagNamesArrived?.Invoke();
                 return true;
             case "composer_info":
                 foreach (JsonElement c in m.Arr("items"))
@@ -310,6 +393,9 @@ public partial class MainWindow
                 {
                     string error = m.Str("error") ?? "";
                     ShowToast(error == "discogs_token" ? loc["review.discogs_token_needed"]
+                              : error == "acoustid_key" ? loc["tags.by_sound_no_key"]
+                              : error == "fpcalc" ? loc["picker.no_fpcalc"]
+                              : error == "acoustid_none" ? loc["tags.by_sound_none"]
                               : loc.Format("tools.mb_error", error == "release_not_found" ? loc["tools.mb_not_found"] : error));
                     return true;
                 }
@@ -639,9 +725,25 @@ public partial class MainWindow
 
     // ---- MusicBrainz
 
+    /// <summary>Why a lookup failed, in words.</summary>
+    private string MbErrorText(string error) => error switch
+    {
+        "discogs_token" => loc["review.discogs_token_needed"],
+        "acoustid_key" => loc["tags.by_sound_no_key"],
+        "fpcalc" => loc["picker.no_fpcalc"],
+        "acoustid_none" => loc["tags.by_sound_none"],
+        "release_not_found" => loc["tools.mb_not_found"],
+        _ => loc.Format("tools.mb_error", error),
+    };
+
     private void ShowMbCandidates(JsonElement m)
     {
         string groupId = m.Str("group_id") ?? "";
+        if (desktopWindow != null && DesktopVisible)
+        {
+            desktopWindow.ShowReleasePicker(m, false, groupId);   // (the desktop's picker: "other releases" from a preview comes back to it)
+            return;
+        }
         string artist = m.Str("artist") ?? "", album = m.Str("album") ?? "";
         string source = m.Str("source") ?? "musicbrainz";
         int count = (int)m.Num("count"), remaining = (int)m.Num("remaining");
@@ -676,6 +778,15 @@ public partial class MainWindow
                     null, () => client.Send(new { cmd = "mb_skip", group_id = groupId })),
                 null, () => client.Send(new { cmd = "mb_skip", group_id = groupId })),
         });
+        if (source == "musicbrainz")
+        {
+            string otherMethod = (m.Str("method") ?? "tags") == "fingerprint" ? "tags" : "fingerprint";
+            items.Add(new PopupItem
+            {
+                Label = loc["picker.method_" + (otherMethod == "tags" ? "tags" : "sound")],
+                Activate = () => client.Send(new { cmd = "mb_search", group_id = groupId, artist, album, source, method = otherMethod }),
+            });
+        }
         // the same album on the other sources, or a link to the release
         foreach (string other in new[] { "musicbrainz", "vgmdb", "discogs" }.Where(x => x != source))
         {
@@ -1012,6 +1123,15 @@ public partial class MainWindow
             config.CleanAuto = modes[Wrap(Math.Max(Array.IndexOf(modes, config.CleanAuto), 0), modes.Length, d)];
         });
         AddRow("tools.mb_mode", () => loc[config.MbConfirm ? "tools.mode_confirm" : "tools.mode_auto"], _ => config.MbConfirm = !config.MbConfirm);
+        // which sites the tags may come from (off: the lookup skips them and goes to the next one)
+        foreach ((string id, string label) in new[] { ("musicbrainz", "tools.source_musicbrainz"), ("vgmdb", "tools.source_vgmdb"), ("discogs", "tools.source_discogs") })
+        {
+            string site = id;
+            AddRow(label, () => OnOff(!config.TagSourcesOff.Contains(site, StringComparer.OrdinalIgnoreCase)), _ =>
+            {
+                if (config.TagSourcesOff.RemoveAll(s => string.Equals(s, site, StringComparison.OrdinalIgnoreCase)) == 0) config.TagSourcesOff.Add(site);
+            });
+        }
         AddRow("tools.organize_move", () => loc[config.OrganizeMove ? "tools.move" : "tools.copy"], _ => config.OrganizeMove = !config.OrganizeMove);
         AddRow("tools.organize_all", () => "…", null, OrganizeAllAsk);
         AddRow("tools.back", () => "…", null, MoveBackAsk);
@@ -1057,16 +1177,14 @@ public partial class MainWindow
         BeginSub("settings.sub.organize");
         AddHeader("settings.sec.org_modern");
         AddRow("tools.root", RootValue, null, RootMenu);
-        AddRow("tools.pattern", () => Shorten(config.OrganizePattern, 46), null, () => PatternMenu());
-        AddRow("tools.pattern_example", () => Shorten(OrganizeExample(config.OrganizePattern), 60), null, () => ShowToast(OrganizeExample(config.OrganizePattern)));
+        AddRow("tools.pattern", () => Shorten(OrganizeExample(config.OrganizePattern), 60), null, () => PatternMenu());
         AddRow("tools.rules", () => loc.Format("tools.count", (config.OrganizeRules ?? new()).Count), null, () => RulesFor("modern"));
         foreach (string category in new[] { "classical", "soundtracks" })
         {
             string c = category;
             AddHeader("settings.sec.org_" + c);
             AddRow("tools.category_root", () => CategoryFolderValue(c, "root"), null, () => CategoryFolderMenu(c, "root"));
-            AddRow("tools.category_pattern", () => Shorten(CategoryPattern(c), 46), null, () => CategoryPatternMenu(c));
-            AddRow("tools.pattern_example", () => Shorten(OrganizeExample(CategoryPattern(c), c), 60), null, () => ShowToast(OrganizeExample(CategoryPattern(c), c)));
+            AddRow("tools.category_pattern", () => Shorten(OrganizeExample(CategoryPattern(c), c), 60), null, () => CategoryPatternMenu(c));
             AddRow("tools.rules", () => loc.Format("tools.count", RulesList(c).Count), null, () => RulesFor(c));
             AddRow("tools.organize_category", () => "…", null, () => OrganizeCategoryAsk(c));
         }
@@ -1110,6 +1228,75 @@ public partial class MainWindow
                 config.Save();
                 RefreshSettings();
             }));
+        // naming a song by its sound (fpcalc ships with Lyra; the key is free, from acoustid.org)
+        AddRow("settings.acoustid_key", () => string.IsNullOrWhiteSpace(config.AcoustIdKey) ? loc["value.none"] : "••••" + config.AcoustIdKey![^Math.Min(4, config.AcoustIdKey.Length)..], null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["settings.acoustid_key"], config.AcoustIdKey ?? "", text =>
+            {
+                config.AcoustIdKey = text.Trim().Length == 0 ? null : text.Trim();
+                config.Save();
+                RefreshSettings();
+            }));
+        AddHeader("settings.sec.listen");
+        AddRow("listen.stats", () => loc["stats.open"], null, ShowStatsTv);
+        AddRow("listen.lastfm_scrobble", () => OnOff(config.LastFmScrobble), _ => { config.LastFmScrobble = !config.LastFmScrobble; if (config.LastFmScrobble) LastFmClient.FlushAsync().ConfigureAwait(false); });
+        AddRow("listen.lastfm_love", () => OnOff(config.LastFmLove), _ => config.LastFmLove = !config.LastFmLove);
+        if (!HtpcPlayer.Core.Listening.LastFmApp.Present)   // (with the app's own key, only the user name and password are asked)
+        AddRow("listen.lastfm_key", () => string.IsNullOrWhiteSpace(config.LastFmKey) ? loc["value.none"] : "••••" + config.LastFmKey[^Math.Min(4, config.LastFmKey.Length)..], null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.lastfm_key"], config.LastFmKey, text => { config.LastFmKey = text.Trim(); config.Save(); RefreshSettings(); }));
+        if (!HtpcPlayer.Core.Listening.LastFmApp.Present)
+        AddRow("listen.lastfm_secret", () => string.IsNullOrWhiteSpace(config.LastFmSecret) ? loc["value.none"] : "••••" + config.LastFmSecret[^Math.Min(4, config.LastFmSecret.Length)..], null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.lastfm_secret"], config.LastFmSecret, text => { config.LastFmSecret = text.Trim(); config.Save(); RefreshSettings(); }));
+        AddRow("listen.lastfm_user", () => config.LastFmUser.Length == 0 ? loc["value.none"] : config.LastFmUser, null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.lastfm_user"], config.LastFmUser, text => { config.LastFmUser = text.Trim(); config.Save(); RefreshSettings(); }));
+        AddRow("listen.lastfm_account", () => LastFmClient.Connected ? loc["listen.lastfm_signout"] : loc["listen.lastfm_signin"], null, () =>
+        {
+            if (LastFmClient.Connected) { LastFmClient.SignOut(); RefreshSettings(); return; }
+            ((IScreenHost)this).ShowTextEntry(loc["listen.lastfm_password"], "", async text =>
+            {
+                string problem = await LastFmClient.SignInAsync(config.LastFmUser, text);
+                ((IScreenHost)this).ShowToast(problem.Length == 0 ? loc.Format("listen.lastfm_signed", config.LastFmUser) : loc.Format("listen.lastfm_failed", problem));
+                RefreshSettings();
+            });
+        });
+        AddRow("listenbrainz.scrobble", () => OnOff(config.ListenBrainzScrobble), _ =>
+        {
+            config.ListenBrainzScrobble = !config.ListenBrainzScrobble;
+            if (config.ListenBrainzScrobble && !ListenBrainzClient.Connected)
+            {
+                config.ListenBrainzScrobble = false;
+                ((IScreenHost)this).ShowTextEntry(loc["listenbrainz.token"], "", async text =>
+                {
+                    string problem = await ListenBrainzClient.SignInAsync(text);
+                    if (problem.Length == 0) { config.ListenBrainzScrobble = true; config.Save(); }
+                    ((IScreenHost)this).ShowToast(problem.Length == 0 ? loc.Format("listenbrainz.signed", config.ListenBrainzUser) : loc.Format("listenbrainz.failed", problem));
+                    RefreshSettings();
+                });
+            }
+            else if (config.ListenBrainzScrobble) ListenBrainzClient.FlushAsync().ConfigureAwait(false);
+        });
+        AddRow("listenbrainz.account", () => ListenBrainzClient.Connected ? loc["listenbrainz.signout"] : loc["listenbrainz.signin"], null, () =>
+        {
+            if (ListenBrainzClient.Connected) { ListenBrainzClient.SignOut(); config.ListenBrainzScrobble = false; config.Save(); RefreshSettings(); return; }
+            ((IScreenHost)this).ShowTextEntry(loc["listenbrainz.token"], "", async text =>
+            {
+                string problem = await ListenBrainzClient.SignInAsync(text);
+                ((IScreenHost)this).ShowToast(problem.Length == 0 ? loc.Format("listenbrainz.signed", config.ListenBrainzUser) : loc.Format("listenbrainz.failed", problem));
+                RefreshSettings();
+            });
+        });
+        AddRow("listen.discord", () => OnOff(config.DiscordPresence), _ => { config.DiscordPresence = !config.DiscordPresence; if (!config.DiscordPresence) DiscordClient.UpdateAsync("", "", "", false, 0).ConfigureAwait(false); });
+        AddRow("listen.discord_format", () => config.DiscordFormat, null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.discord_format"], config.DiscordFormat, text => { config.DiscordFormat = text.Trim().Length > 0 ? text.Trim() : "{albumartist} - {title}"; config.Save(); RefreshSettings(); }));
+        AddRow("listen.discord_id", () => string.IsNullOrWhiteSpace(config.DiscordAppId) ? loc["value.none"] : config.DiscordAppId, null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.discord_id"], config.DiscordAppId, text => { config.DiscordAppId = text.Trim(); config.Save(); RefreshSettings(); }));
+        AddRow("listen.imgur_id", () => string.IsNullOrWhiteSpace(config.ImgurClientId) ? loc["value.none"] : "••••" + config.ImgurClientId[^Math.Min(4, config.ImgurClientId.Length)..], null, () =>
+            ((IScreenHost)this).ShowTextEntry(loc["listen.imgur_id"], config.ImgurClientId, text => { config.ImgurClientId = text.Trim(); config.Save(); RefreshSettings(); }));
+        AddRow("listen.artist_header", () => OnOff(config.DesktopArtistHeader), _ => config.DesktopArtistHeader = !config.DesktopArtistHeader);
+        AddRow("listen.artist_heart", () => OnOff(config.ArtistPanelHeart), _ => config.ArtistPanelHeart = !config.ArtistPanelHeart);
+        AddRow("listen.artist_bio", () => OnOff(config.ArtistPanelBio), _ => config.ArtistPanelBio = !config.ArtistPanelBio);
+        AddRow("listen.artist_facts", () => OnOff(config.ArtistPanelFacts), _ => config.ArtistPanelFacts = !config.ArtistPanelFacts);
+        AddRow("listen.artist_credits", () => OnOff(config.ArtistPanelCredits), _ => config.ArtistPanelCredits = !config.ArtistPanelCredits);
+        AddRow("listen.artist_top", () => OnOff(config.ArtistPanelTop), _ => config.ArtistPanelTop = !config.ArtistPanelTop);
         AddHeader("settings.sec.cat_soundtracks");
         AddRow("tools.st_lookup", () => OnOff(config.SoundtrackLookup), _ => config.SoundtrackLookup = !config.SoundtrackLookup);
         AddRow("tools.st_covers", () => OnOff(config.SoundtrackCovers), _ => config.SoundtrackCovers = !config.SoundtrackCovers);
@@ -1209,6 +1396,8 @@ public partial class MainWindow
             client.Send(new { cmd = "auto_playlists_now" });
         });
         AddRow("tools.drop_review", () => OnOff(config.DropReview), _ => config.DropReview = !config.DropReview);
+        AddRow("tools.library_retag", () => loc["value.retag_" + (config.LibraryRetag == "page" ? "page" : "picker")], d =>
+            config.LibraryRetag = CycleOption(new[] { "picker", "page" }, config.LibraryRetag == "page" ? "page" : "picker", d));
         AddRow("tools.review_organize", () => OnOff(config.ReviewOrganize), _ => config.ReviewOrganize = !config.ReviewOrganize);
         AddRow("review.open", () => reviewCount > 0 ? loc.Format("review.waiting", reviewCount) : "…", null, () => { config.Save(); OpenReview(); });
         AddRow("settings.review_button_style", () => PillStyleLabel(config.ReviewButtonStyle), d =>
@@ -1312,10 +1501,8 @@ public partial class MainWindow
     /// <summary>The fields of an Mp3tag action's "Remove fields" steps join the list (ticked).</summary>
     private void ImportMp3tagAction()
     {
-        if (videoHost == null) { ShowToast(loc["local.no_browser"]); return; }
-        videoHost.Browse(loc["tools.unwanted_import"], true, path =>
+        PickFile(loc["tools.unwanted_import"], new[] { ".mta" }, path =>
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
             try
             {
                 List<string> fields = TagTools.FieldsFromMp3tagAction(path);
@@ -1327,7 +1514,7 @@ public partial class MainWindow
             {
                 ShowToast(loc.Format("tools.mta_failed", ex.Message));
             }
-        }, new[] { ".mta" });
+        });
     }
 
     // ---- names and folders
@@ -1435,7 +1622,9 @@ public partial class MainWindow
             });
         }
         items.Add(new PopupItem { Label = loc["tools.pattern_help"], KeepOpen = true, Activate = () => ShowToast(loc["tools.pattern_help_text"]) });
-        menuPopup.Show(loc["tools.pattern"], items);
+        // what the pattern gives, right there at the top (no separate "preview" row any more)
+        items.Insert(0, new PopupItem { Label = loc["tools.pattern_now"], Value = () => Shorten(OrganizeExample(config.OrganizePattern), 54), KeepOpen = true, Activate = () => { } });
+        menuPopup.Show(loc["tools.pattern"], items, 1);
         RefreshHints();
     }
 
@@ -1457,8 +1646,38 @@ public partial class MainWindow
         RefreshHints();
     }
 
+    /// <summary>A file to open: Windows' own dialog in desktop mode, the TV browser in TV mode.</summary>
+    private void PickFile(string title, string[] types, Action<string> chosen)
+    {
+        if (DesktopVisible)
+        {
+            string kinds = types.Length > 0 ? string.Join(";", types.Select(t => "*" + t)) : "*.*";
+            Microsoft.Win32.OpenFileDialog pick = new() { Title = title, Filter = $"{title} ({kinds})|{kinds}|*.*|*.*" };
+            if (pick.ShowDialog(desktopWindow) == true && File.Exists(pick.FileName)) chosen(pick.FileName);
+            return;
+        }
+        if (videoHost == null) { ShowToast(loc["local.no_browser"]); return; }
+        videoHost.Browse(title, true, path =>
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) chosen(path);
+        }, types.Length > 0 ? types : null);
+    }
+
     private void PickFolder(string title, Action<string> chosen)
     {
+        // in desktop mode, Windows' own folder picker: the TV window's browser opened behind the desktop window, where
+        // nothing could be picked (the backup folder, the organizing root, the inbox…)
+        if (DesktopVisible)
+        {
+            Microsoft.Win32.OpenFolderDialog pick = new() { Title = title };
+            if (pick.ShowDialog(desktopWindow) == true && pick.FolderName.Length > 0)
+            {
+                string picked = pick.FolderName.TrimEnd('\\');
+                if (picked.Length == 2 && picked[1] == ':') picked += "\\";
+                chosen(picked);
+            }
+            return;
+        }
         if (videoHost == null) { ShowToast(loc["local.no_browser"]); return; }
         videoHost.Browse(title, false, path =>
         {
@@ -1598,6 +1817,7 @@ public partial class MainWindow
             items.Add(new PopupItem
             {
                 Label = (p == CategoryPattern(category) ? "● " : "○ ") + p,
+                Value = () => Shorten(OrganizeExample(p, category), 40),   // what it gives, beside it
                 Activate = () =>
                 {
                     config.CategoryPatterns[category] = p;
@@ -1607,7 +1827,8 @@ public partial class MainWindow
             });
         }
         items.Add(new PopupItem { Label = loc["tools.pattern_help"], KeepOpen = true, Activate = () => ShowToast(loc["tools.pattern_help_classical"]) });
-        menuPopup.Show(CategoryName(category) + " · " + loc["tools.pattern"], items);
+        items.Insert(0, new PopupItem { Label = loc["tools.pattern_now"], Value = () => Shorten(OrganizeExample(CategoryPattern(category), category), 54), KeepOpen = true, Activate = () => { } });
+        menuPopup.Show(CategoryName(category) + " · " + loc["tools.pattern"], items, 1);
         RefreshHints();
     }
 

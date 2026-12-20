@@ -19,6 +19,7 @@ public sealed class DesktopEqualizer : Grid
     private readonly IDesktopHost host;
     private readonly Visual scene;
     private DesktopLook look;
+    private DeskFloat? floating;   // dragged by its heading, left where it was put
     private readonly Border card = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1), Width = 640 };
     private readonly Grid cardBody = new();
     private DeskGlass? glass;
@@ -32,7 +33,7 @@ public sealed class DesktopEqualizer : Grid
         this.look = look;
         this.scene = scene;
         Visibility = Visibility.Collapsed;
-        Background = Brushes.Transparent;
+        Background = null;   // (it floats: the window behind it stays usable)
         MouseLeftButtonUp += (_, e) =>
         {
             if (e.OriginalSource == this) Close();
@@ -62,8 +63,8 @@ public sealed class DesktopEqualizer : Grid
         // (it rises in, fading: no zoom)
         TranslateTransform rise = new(0, 18);
         card.RenderTransform = rise;
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+        rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
     }
 
     public void Close()
@@ -117,6 +118,8 @@ public sealed class DesktopEqualizer : Grid
         head.Children.Add(onOff);
         head.Children.Add(new TextBlock { Text = L("eq.title"), FontSize = 19, FontWeight = FontWeights.SemiBold, FontFamily = look.TitleFont, Foreground = look.TextBrush, VerticalAlignment = VerticalAlignment.Center });
         content.Children.Add(head);
+        floating ??= DeskFloat.Make(this, card, host.Config, "eq");
+        floating.DragBy(head);
 
         if (!host.EqBandsWork)
         {
@@ -181,6 +184,19 @@ public sealed class DesktopEqualizer : Grid
             sliders.Add(slider);
         }
         content.Children.Add(bands);
+        // left and right: one bar (a double click centers it)
+        DockPanel balanceRow = new() { Margin = new Thickness(0, 6, 0, 0), ToolTip = L("eq.balance_help") };
+        TextBlock balanceName = new() { Text = L("eq.balance"), FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush, VerticalAlignment = VerticalAlignment.Center, Width = 64 };
+        DockPanel.SetDock(balanceName, Dock.Left);
+        balanceRow.Children.Add(balanceName);
+        BalanceSlider balance = new(look, C.AudioBalance, L("eq.left"), L("eq.right"));
+        balance.Changed += v =>
+        {
+            C.AudioBalance = v;
+            host.ApplyEq();
+        };
+        balanceRow.Children.Add(balance);
+        content.Children.Add(balanceRow);
 
         // the album playing's preset, switching by album
         content.Children.Add(new Border { Height = 1, Background = look.DividerBrush, Margin = new Thickness(0, 14, 0, 12) });
@@ -396,5 +412,89 @@ public sealed class EqSlider : StackPanel
         fill.Margin = new Thickness(0, Math.Min(y, mid), 0, 0);
         fill.Height = Math.Abs(y - mid);
         valueText.Text = (value > 0 ? "+" : "") + value.ToString("0.#");
+    }
+}
+
+/// <summary>The left / right balance: a horizontal bar from left (-100) to right (+100); a double click centers it.</summary>
+public sealed class BalanceSlider : Grid
+{
+    private readonly Border fill = new() { Height = 4, CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Border knob = new() { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBlock valueText = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Width = 64, TextAlignment = TextAlignment.Right };
+    private readonly Grid area = new() { Height = 26, Background = Brushes.Transparent, Cursor = Cursors.SizeWE };
+    private readonly string left, right;
+    private double value;
+
+    public event Action<double>? Changed;
+
+    public BalanceSlider(DesktopLook look, double start, string leftName, string rightName)
+    {
+        left = leftName;
+        right = rightName;
+        value = Math.Clamp(start, -1, 1);
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        valueText.Foreground = look.SecondaryBrush;
+        valueText.FontFamily = look.Font;
+        area.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = look.DividerBrush, VerticalAlignment = VerticalAlignment.Center });
+        area.Children.Add(new Border { Width = 1, Height = 14, Background = look.DimBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 });
+        fill.Background = look.AccentBrush;
+        knob.Background = look.TextBrush;
+        area.Children.Add(fill);
+        area.Children.Add(knob);
+        Children.Add(area);
+        SetColumn(valueText, 1);
+        Children.Add(valueText);
+        area.SizeChanged += (_, _) => Paint();
+        area.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2)
+            {
+                Set(0);
+                e.Handled = true;
+                return;
+            }
+            area.CaptureMouse();
+            SetAt(e.GetPosition(area).X);
+            e.Handled = true;
+        };
+        area.MouseMove += (_, e) =>
+        {
+            if (area.IsMouseCaptured) SetAt(e.GetPosition(area).X);
+        };
+        area.MouseLeftButtonUp += (_, _) => area.ReleaseMouseCapture();
+        area.MouseWheel += (_, e) =>
+        {
+            Set(value + (e.Delta > 0 ? 0.05 : -0.05));
+            e.Handled = true;
+        };
+        Paint();
+    }
+
+    private void SetAt(double x)
+    {
+        double w = Math.Max(1, area.ActualWidth - 14);
+        double v = Math.Round(((x - 7) / w * 2 - 1) * 20) / 20;
+        Set(Math.Abs(v) < 0.04 ? 0 : v);   // (a little pull to the middle)
+    }
+
+    private void Set(double v)
+    {
+        v = Math.Clamp(Math.Round(v * 100) / 100, -1, 1);
+        if (Math.Abs(v - value) < 0.001) return;
+        value = v;
+        Paint();
+        Changed?.Invoke(v);
+    }
+
+    private void Paint()
+    {
+        double w = Math.Max(0, area.ActualWidth - 14), x = (value + 1) / 2 * w;
+        knob.Margin = new Thickness(x, 0, 0, 0);
+        double mid = w / 2 + 7, at = x + 7;
+        fill.Margin = new Thickness(Math.Min(mid, at), 0, 0, 0);
+        fill.Width = Math.Abs(at - mid);
+        int percent = (int)Math.Round(Math.Abs(value) * 100);
+        valueText.Text = percent == 0 ? "0" : (value < 0 ? left : right) + " " + percent;
     }
 }

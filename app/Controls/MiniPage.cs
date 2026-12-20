@@ -99,7 +99,7 @@ public static class MiniMotion
             return;
         }
 
-        transform.BeginAnimation(property, new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms))
+        transform.BeginAnimation(property, new DoubleAnimation(from, to, Motion.MiniMs(ms))
         {
             BeginTime = TimeSpan.FromMilliseconds(delay),
             EasingFunction = Ease(mode),

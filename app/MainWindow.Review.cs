@@ -39,6 +39,19 @@ public partial class MainWindow
 
     void IScreenHost.OpenReviewScreen() => OpenReview();
 
+    void IScreenHost.ForceLyrics(string url) => ForceLyrics(url);
+
+    int IScreenHost.RenameArtistEverywhere(string from, string to) => RenameArtistEverywhere(from, to);
+
+    void IScreenHost.CleanTags(IReadOnlyList<string> urls)
+    {
+        if (urls.Count == 0) return;
+        client.Send(new { cmd = "clean_tags", urls = urls.ToList() });
+        ShowToast(loc.Format("tools.clean_started", urls.Count));
+    }
+
+    void IScreenHost.SetNoLyrics(string url, bool value) => SetNoLyrics(url, value);
+
     /// <summary>The review screen (full screen); its data come as the engine sends them.</summary>
     private void OpenReview()
     {
@@ -108,6 +121,14 @@ public partial class MainWindow
     private void RetagAlbums(IReadOnlyList<string> urls)
     {
         if (!client.IsLocal) { ShowToast(loc["tools.need_standalone"]); return; }
+        if (config.LibraryRetag != "page")
+        {
+            // the release picker, as the tag editor's search (nothing goes to New music)
+            if (DesktopVisible) ((Controls.Desktop.IDesktopHost)this).ShowReleaseSearching(loc["review.mb_searching"]);
+            else ShowToast(loc["review.retag_looking"]);
+            client.Send(new { cmd = "mb_lookup", urls, method = "tags", auto = false });
+            return;
+        }
         retagWaiting = true;
         client.Send(new { cmd = "review_retag", urls });
         ShowToast(loc["review.retag_looking"]);
@@ -116,6 +137,7 @@ public partial class MainWindow
     void Controls.Desktop.IDesktopHost.RetagAlbums(IReadOnlyList<string> urls) => RetagAlbums(urls);
 
     void Controls.Desktop.IDesktopHost.DownloadLyrics(IReadOnlyList<string> urls) => LyricsManyMenu(urls.ToList());
+
 
     private DateTime openReviewAfterDrop = DateTime.MinValue;
 
@@ -429,6 +451,15 @@ public partial class MainWindow
                 ((IScreenHost)this).ShowTextEntry(loc["tools.mb_search_album"], album, newAlbum =>
                     client.Send(new { cmd = "review_search", id, artist = newArtist.Trim(), album = newAlbum.Trim(), source }))),
         });
+        items.Add(new PopupItem
+        {
+            Label = loc["review.search_fingerprint"],
+            Activate = () =>
+            {
+                ShowToast(loc["tags.by_sound_listening"]);
+                client.Send(new { cmd = "review_search", id, source = "musicbrainz", method = "fingerprint" });
+            },
+        });
         // the same search on the other sources (soundtracks: VGMdb, Discogs)
         foreach (string other in new[] { "musicbrainz", "vgmdb", "discogs" }.Where(x => x != source))
         {
@@ -478,12 +509,8 @@ public partial class MainWindow
             Label = loc["review.cover_file"],
             Activate = () =>
             {
-                if (videoHost == null) { ShowToast(loc["local.no_browser"]); return; }
-                videoHost.Browse(loc["review.cover_file"], true, path =>
-                {
-                    if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-                        client.Send(new { cmd = "review_cover", id, choice = "file:" + path, label = Path.GetFileName(path) });
-                }, new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" });
+                PickFile(loc["review.cover_file"], new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" },
+                    path => client.Send(new { cmd = "review_cover", id, choice = "file:" + path, label = Path.GetFileName(path) }));
             },
         });
         items.Add(new PopupItem { Label = "‹  " + loc["hint.back"], IsBack = true, Activate = () => { } });

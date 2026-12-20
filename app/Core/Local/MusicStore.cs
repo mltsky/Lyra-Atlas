@@ -80,7 +80,7 @@ public sealed class StoredTrack
             ["favorite"] = Love,
             ["banned"] = Ban,
         };
-        foreach (string extra in new[] { "disc_name", "release_type", "media_type", "composer", "conductor", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title",
+        foreach (string extra in new[] { "disc_name", "release_type", "media_type", "composer", "conductor", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title", "score_kind", "release_version", "version_of", "version_kind",
                                          "opus", "work_key", "composed", "orchestra", "soloists", "choir" })
         {
             string v = Tag(extra);
@@ -89,6 +89,9 @@ public sealed class StoredTrack
         if (CategoryOf?.Invoke(this) is string category && category != "modern") t["category"] = category;
         if (withLength) t["length"] = Length;
         // (the file's quality, for the album panel's format badge)
+        // the custom tags read from the files (MOOD, LANGUAGE…): the library can list and sort by them too
+        foreach ((string key, string value) in Tags)
+            if (key.StartsWith("x_", StringComparison.Ordinal) && value.Length > 0) t[key] = value;
         if (Bitrate > 0) t["bitrate"] = Bitrate.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (SampleRate > 0) t["sample_rate"] = SampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return t;

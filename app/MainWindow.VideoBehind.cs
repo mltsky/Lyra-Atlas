@@ -55,7 +55,7 @@ public partial class MainWindow
         videoBehind = false;
         VideoLayer.Visibility = Visibility.Visible;
         VideoLayer.IsHitTestVisible = true;
-        VideoLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        VideoLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.TvMs(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         ShowVideoPill(false);
         if (!IsVisible) ShowMain();
         Activate();
@@ -91,7 +91,7 @@ public partial class MainWindow
         {
             videoPill.BorderBrush = new SolidColorBrush(accent);
             videoPill.Visibility = Visibility.Visible;
-            videoPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
+            videoPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(200)));
         }
         else
         {

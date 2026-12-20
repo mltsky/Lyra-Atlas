@@ -96,8 +96,8 @@ public sealed class FilterList : DeskScroller
                 r.RenderTransform = move;
                 r.Opacity = 0;
                 TimeSpan delay = TimeSpan.FromMilliseconds(Math.Min(n, 10) * 22);
-                r.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { BeginTime = delay });
-                move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-h * 0.6, 0, TimeSpan.FromMilliseconds(240)) { BeginTime = delay, EasingFunction = ease });
+                r.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { BeginTime = delay });
+                move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-h * 0.6, 0, Motion.DeskMs(240)) { BeginTime = delay, EasingFunction = ease });
             }
             else if (r.Index > parent + Math.Max(0, added))
             {
@@ -105,7 +105,7 @@ public sealed class FilterList : DeskScroller
                 double from = -added * h;
                 TranslateTransform move = new(0, from);
                 r.RenderTransform = move;
-                move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+                move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(from, 0, Motion.DeskMs(260)) { EasingFunction = ease });
             }
         }
         if (added < 0 && before != null) FadeClosed(parent, -added, before);
@@ -289,7 +289,10 @@ public sealed class FilterList : DeskScroller
             // a name in another script: its romanization small after it (Settings › Album › Romanization)
             if (owner.host is IDesktopHost h && item.Kind is not ("all" or "" or "tag") && h.Config.DesktopRoman != "off")
                 NameText.Set(name, item.Name, RomanPlace.Artists, h, 0.72);
+            // the albums with nothing in this tag: "Nothing", in the fainter color
+            else if (item.Name == DesktopLibrary.NothingKey) name.Text = owner.host?.Loc["desktop.tag_nothing"] ?? "—";
             else name.Text = item.Children > 0 ? (item.Open ? "▾  " : "▸  ") + item.Name : item.Name;
+            name.FontStyle = item.Name == DesktopLibrary.NothingKey ? FontStyles.Italic : FontStyles.Normal;
             // (a sub-genre: further in, under its genre)
             name.Margin = new Thickness(10 + item.Depth * 16 + (item.Depth > 0 && item.Children == 0 ? 14 : 0), 0, 8, 0);
             count.Text = (item.Kind is not ("all" or "" or "tag") && ArtistMarks.Current.IsFavorite(item.Name) ? "♥ " : "")

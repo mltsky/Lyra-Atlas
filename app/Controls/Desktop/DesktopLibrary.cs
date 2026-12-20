@@ -20,6 +20,8 @@ public sealed class DesktopLibrary : Grid
 
     // ---- the filter column
     private readonly Border filterPane = new();
+    private DateTime holdSearchUntil;
+    private bool SearchHeld => DeskMenu.AnyOpen || DateTime.UtcNow < holdSearchUntil;
     private readonly ColumnDefinition filterColumn;
     private readonly WrapPanel filterTabs = new() { Margin = new Thickness(18, 16, 12, 10) };
     private readonly FilterList filters;
@@ -37,6 +39,10 @@ public sealed class DesktopLibrary : Grid
     private string category;
     private string query = "";
     private string? filterName;                     // null: all
+    private readonly ContentControl artistCard = new() { Focusable = false };   // the picked artist's card over the albums (Settings › Listening)
+    private string? artistCardFor;
+    private DeskButton? favOnlyButton;             // the artists list: only the loved ones
+    private DeskButton? groupButton;                // the albums in groups by release type (one artist)
     private readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly DispatcherTimer changedDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool settingCategory;
@@ -60,7 +66,7 @@ public sealed class DesktopLibrary : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         // ---- filter column: its two tabs, then the list
-        filters = new FilterList(look, host) { FadeLength = 64 };   // (its rows fade out well at the top and bottom)
+        filters = new FilterList(look, host) { FadeLength = 0 };   // (no fade at the top and bottom)
         DockPanel filterDock = new();
         // the tabs, with a line under the chosen one that glides to the next one chosen
         Grid tabsBox = new();
@@ -84,7 +90,7 @@ public sealed class DesktopLibrary : Grid
             {
                 double wide = Math.Max(120, filterPane.ActualWidth - 70);
                 filterSearch.Width = wide;
-                filterSearch.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(0, wide, TimeSpan.FromMilliseconds(200))
+                filterSearch.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(0, wide, Motion.DeskMs(200))
                 {
                     EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
                     FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop,
@@ -114,7 +120,8 @@ public sealed class DesktopLibrary : Grid
                 clickAwayHooked = true;
                 w.PreviewMouseDown += (_, _) =>
                 {
-                    if (filterSearch.Visibility == Visibility.Visible && !filterPane.IsMouseOver) CloseFilterSearch();
+                    // (a right-click menu is a window of its own: clicking in it is not leaving the search)
+                    if (filterSearch.Visibility == Visibility.Visible && !filterPane.IsMouseOver && !SearchHeld) CloseFilterSearch();
                 };
             }
         };
@@ -122,7 +129,7 @@ public sealed class DesktopLibrary : Grid
         filterSearch.LostKeyboardFocus += (_, e) =>
         {
             if (e.NewFocus is DependencyObject to && filterPane.IsAncestorOf(to)) return;
-            Dispatcher.BeginInvoke(new Action(() => { if (!filterPane.IsKeyboardFocusWithin && !filterPane.IsMouseOver) CloseFilterSearch(); }), DispatcherPriority.Input);
+            Dispatcher.BeginInvoke(new Action(() => { if (!filterPane.IsKeyboardFocusWithin && !filterPane.IsMouseOver && !SearchHeld) CloseFilterSearch(); }), DispatcherPriority.Input);
         };
         artistLetters = new LetterBar(look) { Margin = new Thickness(4, 8, 6, 8) };
         DockPanel.SetDock(artistLetters, Dock.Right);
@@ -134,6 +141,9 @@ public sealed class DesktopLibrary : Grid
                 if (LetterBar.LetterFor(filters.Items[i].Name) == letter) { filters.ScrollToRow(i); return; }
         };
         filterPane.Child = filterDock;
+        // a right-click on a name of the panel opens a menu (a window of its own): the search stays while it is up
+        filterPane.PreviewMouseRightButtonDown += (_, _) => holdSearchUntil = DateTime.UtcNow.AddSeconds(2);
+        filterPane.PreviewMouseRightButtonUp += (_, _) => holdSearchUntil = DateTime.UtcNow.AddSeconds(2);
         Children.Add(filterPane);
         filters.Chosen += i =>
         {
@@ -184,11 +194,55 @@ public sealed class DesktopLibrary : Grid
                 });
                 return;
             }
+            // a tab of people (conductors, orchestras, soloists, performers…): the same actions as an artist's, with the
+            // name renamed in that tag only
+            if (FilterKind is "conductor" or "orchestra" or "soloists" or "choir" or "composer" or "artist" or "albumartist")
+            {
+                string who = filters.Items[i].Name;
+                string tagField = FilterKind switch { "albumartist" => "album_artist", _ => FilterKind };
+                List<LibTrack> theirs = host.Library.AllTracks
+                    .Where(t => TrackTags.Value(t, FilterKind).Split(new[] { ';', '/' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Any(v => string.Equals(v, who, StringComparison.CurrentCultureIgnoreCase))).ToList();
+                List<string> theirUrls = theirs.Select(t => t.Url).ToList();
+                List<DeskMenu.Item> people = new()
+                {
+                    new(host.Loc["desktop.play"], () => host.PlayTracks(theirUrls, 0), "play"),
+                    new(host.Loc["desktop.shuffle"], () => host.QueueWith(QueueMode.Shuffle, theirUrls), "shuffle"),
+                    new(host.Loc["desktop.add_queue"], () => host.QueueWith(QueueMode.Last, theirUrls), "queue_add"),
+                    DeskMenu.Item.Line,
+                    new(host.Loc["artist.rename"] + "\t…", () => RenameTag(at, tagField, who, theirs, (t, v) =>
+                    {
+                        switch (FilterKind)
+                        {
+                            case "conductor": t.Conductor = v; break;
+                            case "orchestra": t.Orchestra = v; break;
+                            case "soloists": t.Soloists = v; break;
+                            case "choir": t.Choir = v; break;
+                            case "composer": t.Composer = v; break;
+                            case "albumartist": t.AlbumArtist = v; break;
+                            default: t.Artist = v; break;
+                        }
+                    }), "lyrics"),
+                    new(host.Loc["roman.edit"] + "\t…", () => DeskPrompt.Show(at, look, host.Loc.Format("roman.edit_prompt", who), host.RomanizationOf(who) ?? "", v => host.SetRomanization(who, v)), "lyrics"),
+                    new(host.Loc["artistinfo.menu"], () => host.ShowArtistInfo(who), "book"),
+                    new(host.Loc["library.choose_picture_performer"], () => host.ChooseArtistPicture(who), "book"),
+                    new(host.Loc["library.choose_background_artist"], () => host.ChooseArtistBackground(who), "book"),
+                    new(host.Loc[ArtistMarks.Current.IsFavorite(who) ? "desktop.unlove_name" : "desktop.love_name"], () =>
+                    {
+                        ArtistMarks.Current.SetFavorite(who, !ArtistMarks.Current.IsFavorite(who));
+                        ShowAll(keepOffset: true);
+                    }, ArtistMarks.Current.IsFavorite(who) ? "heart_off" : "heart"),
+                };
+                AddPluginItems(people, PluginContext.FromArtist(who));
+                DeskMenu.Show(at, look, people);
+                return;
+            }
             if (FilterKind != "artists") return;
             string name = filters.Items[i].Name;
             List<string> urls = AlbumsOf(name).SelectMany(a => a.Tracks).Select(t => t.Url).ToList();
             List<DeskMenu.Item> artistItems = new()
             {
+                new(host.Loc["artistinfo.menu"], () => host.ShowArtistInfo(name), "book"),
                 new(host.Loc["desktop.play"], () => host.PlayTracks(urls, 0), "play"),
                 new(host.Loc["desktop.shuffle"], () => host.QueueWith(QueueMode.Shuffle, urls), "shuffle"),
                 new(host.Loc["desktop.play_next"], () => host.QueueWith(QueueMode.Next, urls), "queue_next"),
@@ -203,9 +257,34 @@ public sealed class DesktopLibrary : Grid
                     ShowAll(keepOffset: true);
                 }, ArtistMarks.Current.IsFavorite(name) ? "heart_off" : "heart"),
             };
-            // its name in Latin letters, typed (a name in another script; empty: found by itself again)
-            if (Romanizer.NeedsRomanization(name))
-                artistItems.Add(new(host.Loc["roman.edit"], () => DeskPrompt.Show(at, look, host.Loc.Format("roman.edit_prompt", name), host.RomanizationOf(name) ?? "", value => host.SetRomanization(name, value)), "lyrics"));
+            artistItems.Add(DeskMenu.Item.Line);
+            // the name itself, in every tag of its songs (artist, album artist, composer — each only where it is this name)
+            artistItems.Add(new(host.Loc["artist.rename"] + "\t…", () =>
+                DeskPrompt.Show(at, look, host.Loc.Format("artist.rename_prompt", name), name, value =>
+                {
+                    if (host.RenameArtistEverywhere(name, value) == 0) return;
+                    if (string.Equals(filterName, name, StringComparison.OrdinalIgnoreCase)) filterName = value.Trim();
+                    host.Library.NotifyChanged();
+                    ShowAll(keepOffset: true);
+                }), "lyrics"));
+            // its name in Latin letters, typed (empty: found by itself again)
+            artistItems.Add(new(host.Loc["roman.edit"] + "\t…", () => DeskPrompt.Show(at, look, host.Loc.Format("roman.edit_prompt", name), host.RomanizationOf(name) ?? "", value => host.SetRomanization(name, value)), "lyrics"));
+            // its picture and its background, found online or picked from a file (as the TV mode does it)
+            if (category != "soundtracks")
+            {
+                artistItems.Add(new(host.Loc["library.choose_picture_artist"], () => host.ChooseArtistPicture(name), "book"));
+                artistItems.Add(new(host.Loc["library.choose_background_artist"], () => host.ChooseArtistBackground(name), "book"));
+            }
+            // its songs, all at once, in the tag editor; and their tags cleaned up
+            List<LibTrack> ofArtist = AlbumsOf(name).SelectMany(a => a.Tracks).ToList();
+            if (ofArtist.Count > 0)
+            {
+                artistItems.Add(new(host.Loc["tools.clean"], () =>
+                {
+                    host.Send(new { cmd = "clean_tags", urls = ofArtist.Select(t => t.Url).ToList() });
+                    host.ShowToast(host.Loc.Format("tools.clean_started", ofArtist.Count));
+                }, "clear"));
+            }
             // soundtracks: a franchise's (or a lone title's) menus, the TV mode's
             if (category == "soundtracks")
             {
@@ -243,7 +322,7 @@ public sealed class DesktopLibrary : Grid
         filterSplitter = splitter;
 
         // ---- the albums: heading (the filter's name, how many), the view tabs (classical), the sorting; then the wall
-        wall = new AlbumWall(host.Covers, look);
+        wall = new AlbumWall(host.Covers, look) { FadeLength = 0 };
         wall.MakeDetail = a =>
         {
             AlbumDetail d = new(host, this.look, a, wall.PlayingUrl, AlbumMenu, TrackMenu, al => OpenBooklet?.Invoke(al));
@@ -254,10 +333,30 @@ public sealed class DesktopLibrary : Grid
         wall.AlbumMenu += AlbumMenu;
         sortButton = new DeskButton("sort", 15, look.SecondaryBrush, "", host.Loc["desktop.sort"]);
         sortButton.Click += SortMenu;
+        // beside it: the albums of one artist in groups by release type (Albums, EPs, Singles…)
+        groupButton = new DeskButton("queue", 15, look.SecondaryBrush, "", host.Loc["settings.group_release_type"]);
+        groupButton.Click += () =>
+        {
+            Config.GroupByReleaseType = !Config.GroupByReleaseType;
+            host.SaveConfig();
+            PaintGroupButton();
+            Resorted();
+        };
+        PaintGroupButton();
+        favOnlyButton = new DeskButton("heart", 14, look.SecondaryBrush, "", host.Loc["desktop.fav_artists_only"]);
+        favOnlyButton.Margin = new Thickness(0, -2, 0, 2);
+        favOnlyButton.Click += () =>
+        {
+            Config.DesktopFavArtistsOnly = !Config.DesktopFavArtistsOnly;
+            host.SaveConfig();
+            PaintFavOnly();
+            ShowAll(keepOffset: false);
+        };
 
         DockPanel head = new() { Margin = new Thickness(26, 16, 20, 6) };
         StackPanel right = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(viewTabs);
+        right.Children.Add(groupButton);
         right.Children.Add(sortButton);
         DockPanel.SetDock(right, Dock.Right);
         head.Children.Add(right);
@@ -280,8 +379,12 @@ public sealed class DesktopLibrary : Grid
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         main.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         main.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        SetColumnSpan(head, 2);
-        main.Children.Add(head);
+        // (under the heading, over the albums: the card of the artist picked on the left)
+        StackPanel top = new();
+        top.Children.Add(head);
+        top.Children.Add(artistCard);
+        SetColumnSpan(top, 2);
+        main.Children.Add(top);
         works = new WorksList(host, look) { Visibility = Visibility.Collapsed };
         works.MakeDetail = a =>
         {
@@ -306,6 +409,9 @@ public sealed class DesktopLibrary : Grid
             "type" => a.ReleaseType.Length > 0 ? a.ReleaseType : a.Group,
             _ => a.Artist,
         };
+        ApplyGrouping();
+        // the tag names the files have, read once in the background: the "+" and the sort menus can then offer them all
+        host.AskTagNames();
         SetRow(wall, 1);
         main.Children.Add(wall);
         SetRow(status, 1);
@@ -367,7 +473,7 @@ public sealed class DesktopLibrary : Grid
     {
         if (filterSearch.Visibility != Visibility.Visible) return;
         if (filterSearch.Text.Length > 0) filterSearch.Text = "";
-        var shut = new System.Windows.Media.Animation.DoubleAnimation(filterSearch.ActualWidth, 0, TimeSpan.FromMilliseconds(160))
+        var shut = new System.Windows.Media.Animation.DoubleAnimation(filterSearch.ActualWidth, 0, Motion.DeskMs(160))
         {
             EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn },
         };
@@ -433,7 +539,7 @@ public sealed class DesktopLibrary : Grid
         {
             filterPane.Visibility = filterLine.Visibility = Visibility.Visible;
             filterSplitter.Visibility = Visibility.Collapsed;
-            filterPane.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(filterPane.Opacity < 1 ? filterPane.Opacity : 0, 1, TimeSpan.FromMilliseconds(200)));
+            filterPane.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(filterPane.Opacity < 1 ? filterPane.Opacity : 0, 1, Motion.DeskMs(200)));
             DeskAnim.Column(filterColumn, from, width, 260, () =>
             {
                 filterPane.Width = double.NaN;
@@ -586,7 +692,7 @@ public sealed class DesktopLibrary : Grid
         text.Text = known ?? host.Loc["desktop.genre_info_looking"];
         source.Visibility = Visibility.Collapsed;
         bubble.IsOpen = true;
-        card.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        card.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.DeskMs(160)));
         (string found, string from) = ("", "");
         try { (found, from) = await load(); }
         catch (Exception ex) { CrashLog.Mark("left panel bubble: " + ex.Message); }
@@ -780,11 +886,44 @@ public sealed class DesktopLibrary : Grid
             case Key.Home: wall.SetFocus(0, toTop: true); return true;
             case Key.End: wall.SetFocus(Math.Max(0, matchingShown - 1), toTop: true); return true;
             case Key.Enter: wall.ActivateFocus(play: mods == ModifierKeys.Shift); return true;
+            case Key.Delete: return RemoveKey();
             default: return false;
         }
     }
 
     private int matchingShown;
+
+    /// <summary>Delete: the remove menu for what is chosen — the open album's chosen songs, else the chosen albums, else the album under the cursor.</summary>
+    private bool RemoveKey()
+    {
+        if (!host.CanOrganize) return false;
+        List<string> urls = new();
+        string title = "";
+        if (wall.OpenDetail is AlbumDetail open && open.SelectedTracks.Count > 0)
+        {
+            urls = open.SelectedTracks.Select(t => t.Url).ToList();
+            title = open.SelectedTracks.Count == 1 ? open.SelectedTracks[0].DisplayTitle : host.Loc.Format("remove.songs", urls.Count);
+        }
+        else if (wall.ChosenAlbums.Count > 0)
+        {
+            urls = wall.ChosenAlbums.SelectMany(a => a.Tracks).Select(t => t.Url).ToList();
+            title = wall.ChosenAlbums.Count == 1 ? wall.ChosenAlbums[0].Title : host.Loc.Format("desktop.albums_chosen", wall.ChosenAlbums.Count);
+        }
+        else if (wall.FocusedAlbum is AlbumInfo focus)
+        {
+            urls = focus.Tracks.Select(t => t.Url).ToList();
+            title = focus.Title;
+        }
+        if (urls.Count == 0) return false;
+        List<DeskMenu.Item> items = new() { new(host.Loc.Format("remove.title", title), null), DeskMenu.Item.Line };
+        foreach ((string how, string label, string detail) in host.RemoveWays)
+        {
+            string h = how;
+            items.Add(new(label + "  ·  " + detail, () => host.RemoveAlbums(urls, title, h), h == "delete" ? "clear" : h == "move" ? "queue" : "ban"));
+        }
+        DeskMenu.Show(wall, look, items);
+        return true;
+    }
 
     /// <summary>Opens the tag editor: songs, the whole album or not, the heading.</summary>
     public Action<IReadOnlyList<LibTrack>, bool, string>? EditTags { get; set; }
@@ -1082,13 +1221,21 @@ public sealed class DesktopLibrary : Grid
         {
             // a tag's values (genre, year, the game or series...), each with how many albums have it
             Dictionary<string, (int Count, string Cover)> values = new(StringComparer.OrdinalIgnoreCase);
+            int without = 0;
+            string withoutCover = "";
             foreach (AlbumInfo a in matching)
+            {
+                bool any = false;
                 foreach (string v in TagValues(a, kind))
                 {
+                    any = true;
                     if (values.TryGetValue(v, out var x)) values[v] = (x.Count + 1, x.Cover);
                     else values[v] = (1, a.CoverUrl);
                 }
-            items.Add(new FilterItem(host.Loc.Format("desktop.all_tag", host.Loc["desktop.tag_" + kind]), matching.Count, "", "all"));
+                // the albums with nothing in this tag: their own row, last (Settings › Library)
+                if (!any) { without++; if (withoutCover.Length == 0) withoutCover = a.CoverUrl; }
+            }
+            items.Add(new FilterItem(host.Loc.Format("desktop.all_tag", TagName(kind, host.Loc)), matching.Count, "", "all"));
             genreParents = null;
             genreFamilies.Clear();
             if (kind == "genre" && Config.DesktopGenreTree && values.Count > 0)
@@ -1125,6 +1272,7 @@ public sealed class DesktopLibrary : Grid
                     ? values.OrderBy(v => Array.FindIndex(PeriodOrder, p => host.Loc["period." + p] == v.Key))
                     : values.OrderBy(v => v.Key, StringComparer.CurrentCultureIgnoreCase);
             items.AddRange(ordered.Select(v => new FilterItem(v.Key, v.Value.Count, v.Value.Cover, "tag")));
+            if (without > 0 && Config.DesktopTagNothing) items.Add(new FilterItem(NothingKey, without, withoutCover, "tag"));
         }
         else
         {
@@ -1134,7 +1282,7 @@ public sealed class DesktopLibrary : Grid
                     foreach (string n in names) counts[n] = counts.GetValueOrDefault(n) + 1;
             items.Add(new FilterItem(host.Loc[AllKey()], matching.Count, "", "all"));
             string pictureKind = category switch { "classical" => "composer", "soundtracks" => "franchise", _ => "artist" };
-            List<FilterItem> named = artists.Where(a => counts.ContainsKey(a.Name)).Select(a => new FilterItem(
+            List<FilterItem> named = artists.Where(a => counts.ContainsKey(a.Name) && (!Config.DesktopFavArtistsOnly || ArtistMarks.Current.IsFavorite(a.Name))).Select(a => new FilterItem(
                 a.Name, counts[a.Name], a.Albums.FirstOrDefault()?.CoverUrl ?? a.CoverUrl, a.Kind == "franchise" ? "franchise" : pictureKind)).ToList();
             items.AddRange(named);
         }
@@ -1164,6 +1312,12 @@ public sealed class DesktopLibrary : Grid
     private void ShowAlbums(bool keepOffset)
     {
         IReadOnlyList<AlbumInfo> shown = filterName == null ? matching : matching.Where(a => InFilter(a, filterName)).ToList();
+        ApplyGrouping();
+        PaintGroupButton();
+        // grouped by release type: the groups in their usual order (Albums, EPs, Singles…), each group sorted as chosen
+        if (wall.GroupOf is { } groupOf && shown.Count > 1)
+            shown = shown.OrderBy(a => TrackTags.ReleaseTypeRank(groupOf(a)))
+                         .ThenBy(groupOf, StringComparer.CurrentCultureIgnoreCase).ToList();
         // classical's Works view: a text list grouped by composer (Settings › Library), else the wall of covers
         bool worksList = category == "classical" && Config.DesktopClassicalWorks && Config.DesktopWorksList;
         works.Visibility = worksList ? Visibility.Visible : Visibility.Collapsed;
@@ -1174,6 +1328,7 @@ public sealed class DesktopLibrary : Grid
         PaintLetters();
         heading.Text = filterName ?? host.Loc["category." + category];
         count.Text = host.Loc.Format("desktop.albums_count", shown.Count);
+        PaintArtistCard(shown);
         sortButton.Text = SortName(Config.DesktopSort) + (Config.DesktopSortDesc ? " ↓" : "")
             + (Config.DesktopSort2 != "none" ? " · " + SortName(Config.DesktopSort2) + (Config.DesktopSort2Desc ? " ↓" : "") : "");
         status.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1187,6 +1342,22 @@ public sealed class DesktopLibrary : Grid
         }
     }
 
+    /// <summary>The card over the albums while one artist is picked (made once for that artist; gone for none).</summary>
+    private void PaintArtistCard(IReadOnlyList<AlbumInfo> shown)
+    {
+        bool want = Config.DesktopArtistHeader && FilterKind == "artists" && !string.IsNullOrEmpty(filterName) && query.Length == 0 && shown.Count > 0 && category != "soundtracks";
+        if (!want)
+        {
+            artistCard.Content = null;
+            artistCardFor = null;
+            return;
+        }
+        string key = category + "|" + filterName + "|" + shown.Count;
+        if (artistCardFor == key && artistCard.Content != null) return;
+        artistCardFor = key;
+        artistCard.Content = ArtistHeaderView.Build(host, look, filterName!, shown);
+    }
+
     private string AllKey() => category switch
     {
         "classical" => "desktop.all_composers",
@@ -1195,11 +1366,15 @@ public sealed class DesktopLibrary : Grid
     };
 
     private bool InFilter(AlbumInfo album, string name) =>
-        FilterKind == "genre" && genreParents != null
+        name == NothingKey ? !TagValues(album, FilterKind).Any()
+        : FilterKind == "genre" && genreParents != null
             ? TagValues(album, "genre").Any(g => GenreFamily(name).Contains(g))
         : FilterKind != "artists"
             ? TagValues(album, FilterKind).Any(g => string.Equals(g, name, StringComparison.OrdinalIgnoreCase))
             : owners.TryGetValue(album, out List<string>? names) && names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The "Nothing" row's name (the albums with nothing in the tab's tag).</summary>
+    public const string NothingKey = "\u0001nothing";
 
     // ---- the tags a tab can list (Settings: the "+" beside the filter column's tabs)
     public static readonly string[] Tags = TrackTags.All;
@@ -1270,6 +1445,26 @@ public sealed class DesktopLibrary : Grid
         return raw.SelectMany(v => split ? v.Split(new[] { ';', '/' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : new[] { v.Trim() })
             .Where(v => v.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The albums in groups by their release type, with a heading each (Albums, EPs, Singles, Live…) — only while one
+    /// artist is picked, where it's the point of it. Off: one plain wall.
+    /// </summary>
+    /// <summary>The grouping button: lit while the groups are on, and only there while one artist is picked.</summary>
+    private void PaintGroupButton()
+    {
+        if (groupButton == null) return;
+        groupButton.Visibility = FilterKind == "artists" && !string.IsNullOrEmpty(filterName) ? Visibility.Visible : Visibility.Collapsed;
+        groupButton.SetKind("queue", Config.GroupByReleaseType ? look.AccentBrush : look.SecondaryBrush);
+    }
+
+    private void ApplyGrouping()
+    {
+        bool oneArtist = FilterKind == "artists" && !string.IsNullOrEmpty(filterName);
+        wall.GroupOf = Config.GroupByReleaseType && oneArtist
+            ? a => a.ReleaseType.Length > 0 ? a.ReleaseType : host.Loc["desktop.type_other"]
+            : null;
     }
 
     private static string YearOf(string year) => TrackTags.YearOf(year);
@@ -1387,6 +1582,9 @@ public sealed class DesktopLibrary : Grid
         move.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(rise, 0, time) { EasingFunction = ease });
     }
 
+    private void PaintFavOnly() =>
+        favOnlyButton?.SetKind(Config.DesktopFavArtistsOnly ? "heart" : "heart_off", Config.DesktopFavArtistsOnly ? look.AccentBrush : look.SecondaryBrush);
+
     private void PaintFilterTabs()
     {
         filterTabs.Children.Clear();
@@ -1419,17 +1617,22 @@ public sealed class DesktopLibrary : Grid
             filterTabs.Children.Add(tab);
         }
         Tab("artists", host.Loc[category switch { "classical" => "desktop.composers", "soundtracks" => "desktop.franchises", _ => "desktop.artists" }], false);
-        foreach (string tag in TabsHere) Tab(tag, host.Loc["desktop.tag_" + tag], true);
+        foreach (string tag in TabsHere) Tab(tag, TagName(tag, host.Loc), true);
         // "+": another tab, listing one of the library's tags
         TextBlock add = new() { Text = "+", FontSize = 15, Cursor = Cursors.Hand, Foreground = look.DimBrush, FontFamily = look.Font, Margin = new Thickness(0, -2, 0, 4), ToolTip = host.Loc["desktop.tab_add"] };
         add.MouseLeftButtonUp += (_, _) =>
         {
-            // every tag, with a box to find one by typing
-            Dictionary<string, string> byName = new(StringComparer.CurrentCultureIgnoreCase);
-            foreach (string t in Tags.Where(t => !TabsHere.Contains(t))) byName.TryAdd(host.Loc["desktop.tag_" + t], t);
-            if (byName.Count > 0) DeskPicker.Show(add, look, host.Loc["desktop.tab_add"], byName.Keys.ToList(), name => AddTab(byName[name]), beside: filterPane);
+            // every tag, with a box to find one by typing: the ones Lyra knows, then every other tag the files have
+            Dictionary<string, string> byName = TagChoices();
+            if (byName.Count > 0)
+                DeskPicker.Show(add, look, host.Loc["desktop.tab_add"], byName.Keys.ToList(), name => AddTab(TagKeyOf(byName, name)), beside: filterPane);
         };
         filterTabs.Children.Add(add);
+        if (shown == "artists" && favOnlyButton != null)
+        {
+            filterTabs.Children.Add(favOnlyButton);
+            PaintFavOnly();
+        }
         filterSearchRow.Visibility = Config.DesktopFilterSearch ? Visibility.Visible : Visibility.Collapsed;
         filterFind.SetLook(filterSearch.Visibility == Visibility.Visible ? look.AccentBrush : look.DimBrush, look.HoverBrush);
         filterSearch.Foreground = look.TextBrush;
@@ -1516,18 +1719,45 @@ public sealed class DesktopLibrary : Grid
 
     /// <summary>A sort's name: "Year", or a tag's ("Conductor") when sorted by a tag.</summary>
     private string SortName(string field) => field.StartsWith("tag:", StringComparison.Ordinal)
-        ? host.Loc["desktop.tag_" + field[4..]]
+        ? TagName(field[4..], host.Loc)
         : host.Loc[field == "none" ? "desktop.sort_none" : "desktop.sort_" + field];
 
+    /// <summary>A tag's name as shown: the app's word for it, or the name it has in the files (a custom one).</summary>
+    public static string TagName(string tag, Localizer? loc = null) => tag.StartsWith("x_", StringComparison.Ordinal)
+        ? Core.Local.TagIO.CustomNames.TryGetValue(tag, out string? own) ? own : tag[2..].ToUpperInvariant()
+        : loc?[("desktop.tag_" + tag)] ?? tag;
+
     /// <summary>The list of every tag, with a search box: the albums sorted by the one picked (first, or then by).</summary>
-    private void PickSortTag(bool then)
+    /// <summary>
+    /// Every tag that can be picked, by the name shown: the ones Lyra knows, then every other tag the files have (those
+    /// start with "· ", and are read from the files once picked).
+    /// </summary>
+    private Dictionary<string, string> TagChoices(bool forTab = true)
     {
         Dictionary<string, string> byName = new(StringComparer.CurrentCultureIgnoreCase);
-        foreach (string t in Tags.Where(t => t != "period")) byName.TryAdd(host.Loc["desktop.tag_" + t], t);
+        foreach (string t in Tags.Where(t => (!forTab || !TabsHere.Contains(t)) && (forTab || t != "period")))
+            byName.TryAdd(host.Loc["desktop.tag_" + t], t);
+        // the custom tags already read (MOOD…), then the rest found in the files
+        foreach (string name in Config.CustomTags) byName.TryAdd(name, Core.Local.TagIO.CustomKeyOf(name));
+        foreach (string name in host.TagNames) byName.TryAdd("·  " + name, "?" + name);
+        return byName;
+    }
+
+    /// <summary>A picked name's tag key; a tag that was only in the files is set up for reading first.</summary>
+    private string TagKeyOf(Dictionary<string, string> byName, string name)
+    {
+        string key = byName.TryGetValue(name, out string? k) ? k : name;
+        return key.StartsWith("?", StringComparison.Ordinal) ? host.UseCustomTag(key[1..]) : key;
+    }
+
+    private void PickSortTag(bool then)
+    {
+        Dictionary<string, string> byName = TagChoices(forTab: false);
         DeskPicker.Show(sortButton, look, host.Loc[then ? "desktop.sort_then_tag" : "desktop.sort_tag"], byName.Keys.ToList(), name =>
         {
-            if (then) Config.DesktopSort2 = "tag:" + byName[name];
-            else Config.DesktopSort = "tag:" + byName[name];
+            string picked = TagKeyOf(byName, name);
+            if (then) Config.DesktopSort2 = "tag:" + picked;
+            else Config.DesktopSort = "tag:" + picked;
             host.SaveConfig();
             Resorted();
         });
@@ -1624,9 +1854,14 @@ public sealed class DesktopLibrary : Grid
     {
         // several albums chosen (Ctrl/Shift + click) and this one among them: the menu acts on all of them
         IReadOnlyList<AlbumInfo> many = wall.ChosenAlbums;
-        if (many.Count > 1 && wall.IsChosen(album))
+        CrashLog.Mark($"desktop: album menu for \"{album.Title}\" ({many.Count} chosen, this one among them: {wall.IsChosen(album)})");
+        // chosen albums, whether or not the one right-clicked is among them: the menu acts on all of them
+        if (many.Count > 1 && !wall.IsChosen(album)) many = many.Append(album).ToList();
+        if (many.Count > 1)
         {
-            List<LibTrack> songs = many.SelectMany(a => a.Tracks).ToList();
+            // (a bundled album is all its versions: its first one's songs alone left the others unedited)
+            List<LibTrack> songs = many.SelectMany(a => (a.Versions ?? new List<AlbumInfo> { a }).SelectMany(v => v.Tracks))
+                .GroupBy(t => t.Url, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             List<string> all = songs.Select(t => t.Url).ToList();
             string heading = host.Loc.Format("desktop.albums_chosen", many.Count);
             List<DeskMenu.Item> manyItems = new()
@@ -1638,7 +1873,7 @@ public sealed class DesktopLibrary : Grid
                 new(host.Loc["desktop.shuffle"], () => host.QueueWith(QueueMode.Shuffle, all), "shuffle"),
                 new(host.Loc["desktop.play_next"], () => host.QueueWith(QueueMode.Next, all), "queue_next"),
                 new(host.Loc["desktop.add_queue"], () => host.QueueWith(QueueMode.Last, all), "queue_add"),
-                new(host.Loc["playlist.add_to"], () => PlaylistMenu(all, at), "queue_add"),
+                new(host.Loc["playlist.add_to"], () => PlaylistMenu(all, at), "queue_add", Side: close => PlaylistPanel(all, close)),
                 new(host.Loc["desktop.love_album"], () =>
                 {
                     foreach (AlbumInfo a in many) AlbumMarks.Current.SetFavorite(a, true);
@@ -1648,7 +1883,8 @@ public sealed class DesktopLibrary : Grid
             if (host.CanOrganize) manyItems.Add(new(host.Loc["desktop.organize_album"], () => host.OrganizeAsk(all), "queue_add"));
             if (host.CanOrganize) manyItems.Add(new(host.Loc["review.retag"], () => host.RetagAlbums(all), "search"));
             if (host.CanOrganize) manyItems.Add(new(host.Loc["lyr.find_many"], () => host.DownloadLyrics(all), "lyrics"));
-            if (host.CanOrganize) manyItems.Add(new(host.Loc["remove.menu"], () => RemoveMenu(all, heading, at), "clear"));
+            if (host.CanOrganize) manyItems.Add(new(host.Loc["convert.menu"], null, "queue_add", Side: close => ConvertMenu.Panel(host, look, all, close)));
+            if (host.CanOrganize) manyItems.Add(new(host.Loc["remove.menu"], null, "clear", Side: close => RemovePanel(all, heading, close)));
             manyItems.Add(DeskMenu.Item.Line);
             manyItems.Add(new(host.Loc["desktop.clear_chosen"], wall.ClearChosen, "clear"));
             DeskMenu.Show(at, look, manyItems);
@@ -1672,16 +1908,25 @@ public sealed class DesktopLibrary : Grid
             new(host.Loc["desktop.edit_album_tags"], () => EditTags?.Invoke(album.Tracks, true, album.Title), "settings"),
             new(host.Loc["desktop.open_folder"], () => OpenFolder(album.Tracks.FirstOrDefault()?.Url), "queue"),
         };
+        // another album made a version of this one's (Japanese release, deluxe, vinyl…): picked from a list, then "join as"
+        if (host.CanOrganize) items.Insert(items.Count - 1, new(host.Loc["version.join"] + "…", () => JoinWithAnother(album, at), "queue_add"));
         // its songs added to a playlist (or to a new one)
-        items.Add(new(host.Loc["playlist.add_to"], () => PlaylistMenu(urls, at), "queue_add"));
+        items.Add(new(host.Loc["playlist.add_to"], () => PlaylistMenu(urls, at), "queue_add", Side: close => PlaylistPanel(urls, close)));
         // its songs moved into place by the folder patterns (after a question with the new places)
         if (host.CanOrganize) items.Add(new(host.Loc["desktop.organize_album"], () => host.OrganizeAsk(urls), "queue_add"));
         if (host.CanOrganize)
         {
             // ("Download Tags" is in the tag editor now)
             items.Add(new(host.Loc["lyr.find_many"], () => host.DownloadLyrics(urls), "lyrics"));
+            items.Add(new(host.Loc["convert.menu"], null, "queue_add", Side: close => ConvertMenu.Panel(host, look, urls, close)));
             items.Add(DeskMenu.Item.Line);
-            items.Add(new(host.Loc["remove.menu"], () => RemoveMenu(urls, album.Title, at), "clear"));
+            items.Add(new(host.Loc["remove.menu"], null, "clear", Side: close => RemovePanel(urls, album.Title, close)));
+        }
+        List<string> favorites = album.Tracks.Where(t => t.Favorite).Select(t => t.Url).ToList();
+        if (favorites.Count > 0)
+        {
+            items.Insert(4, new(host.Loc["desktop.queue_favorites"], () => host.QueueWith(QueueMode.Last, favorites), "queue_add"));
+            items.Insert(4, new(host.Loc["desktop.play_favorites"], () => host.PlayTracks(favorites, 0), "heart"));
         }
         if (Booklets.Has(album)) items.Insert(4, new(host.Loc["booklet.open"], () => OpenBooklet?.Invoke(album), "book"));
         else
@@ -1696,6 +1941,50 @@ public sealed class DesktopLibrary : Grid
         DeskMenu.Show(at, look, items);
     }
 
+    /// <summary>
+    /// "Join with another": this album becomes a version of one picked from a list (searched by name, as the quick search
+    /// does); then "join as" asks what makes it different (its release version or its media type). Its songs take the other's
+    /// album name and artist, and the tag that tells them apart; the bundle's reason is switched on.
+    /// </summary>
+    private void JoinWithAnother(AlbumInfo album, UIElement at)
+    {
+        Dictionary<string, AlbumInfo> byName = new(StringComparer.CurrentCultureIgnoreCase);
+        foreach (AlbumInfo other in host.Library.Albums.Where(a => !a.IsWork && !ReferenceEquals(a, album) && a.Versions?.Contains(album) != true))
+        {
+            string label = other.Title + "  —  " + other.Artist + (other.Year.Length >= 4 ? "  (" + other.Year[..4] + ")" : "");
+            for (int n = 2; byName.ContainsKey(label); n++) label = other.Title + "  —  " + other.Artist + " (" + n + ")";
+            byName[label] = other;
+        }
+        DeskPicker.Show(at, look, host.Loc["version.join_pick"], byName.Keys.OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList(), name =>
+        {
+            if (!byName.TryGetValue(name, out AlbumInfo? target)) return;
+            void Join(string key, string value)
+            {
+                string artist = target.Tracks.Select(t => t.AlbumArtist).FirstOrDefault(a => a.Length > 0) ?? target.Artist;
+                List<string> urls = album.Tracks.Select(t => t.Url).ToList();
+                Dictionary<string, string> tags = new() { ["album"] = target.Title, ["album_artist"] = artist, [key] = value.Trim() };
+                host.Send(new { cmd = "set_tags", urls, tags });
+                host.Library.ApplyTagChanges(urls, tags);
+                // (the reason is on, else the two stay apart)
+                AppConfig c = host.Config;
+                if (key == "release_version") c.BundleByVersion = true; else c.BundleByMedia = true;
+                host.SaveConfig();
+                host.Library.SetBundles(c.BundleByVersion, c.BundleByMedia, c.BundleByFormat);
+                host.ShowToast(host.Loc.Format("version.joined", album.Title, target.Title));
+            }
+            List<DeskMenu.Item> how = new() { new(host.Loc["version.join_as"], null), DeskMenu.Item.Line };
+            // the editions already in the library first, then the usual ones not yet used
+            List<string> presets = host.Library.Tracks.Select(t => t.ReleaseVersion.Trim()).Where(v => v.Length > 0)
+                .Concat(new[] { host.Loc["version.standard"], "Deluxe", "Japanese", "Remaster", "Limited" })
+                .Distinct(StringComparer.CurrentCultureIgnoreCase).Take(12).ToList();
+            foreach (string preset in presets)
+                how.Add(new(host.Loc["version.as_version"] + ": " + preset, () => Join("release_version", preset), "queue_add"));
+            how.Add(new(host.Loc["version.as_version"] + "…", () => DeskPrompt.Show(at, look, host.Loc["version.as_version"], "", v => { if (v.Trim().Length > 0) Join("release_version", v); }), "settings"));
+            how.Add(new(host.Loc["version.as_media"] + "…", () => DeskPrompt.Show(at, look, host.Loc["version.as_media"], "", v => { if (v.Trim().Length > 0) Join("media_type", v); }), "settings"));
+            DeskMenu.Show(at, look, how);
+        });
+    }
+
     /// <summary>The plugins' actions for this album or artist (Find on Soulseek...), under a line.</summary>
     private void AddPluginItems(List<DeskMenu.Item> items, PluginContext context)
     {
@@ -1705,18 +1994,118 @@ public sealed class DesktopLibrary : Grid
         foreach (PopupItem p in plugins) items.Add(new DeskMenu.Item(p.Label, p.Activate, "search"));
     }
 
-    /// <summary>"Remove from library": hide, move out, or delete (after 7 days) — each one undoable.</summary>
-    private void RemoveMenu(IReadOnlyList<string> urls, string title, UIElement at)
+    /// <summary>"Remove from library" as a panel beside the menu row: hide, move out, or delete (to the Recycle Bin).</summary>
+    private FrameworkElement RemovePanel(IReadOnlyList<string> urls, string title, Action close)
     {
-        List<DeskMenu.Item> items = new() { new(host.Loc.Format("remove.title", title), null), DeskMenu.Item.Line };
+        StackPanel panel = new() { Width = 300 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = host.Loc.Format("remove.title", title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font,
+            Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8),
+        });
         foreach ((string how, string label, string detail) in host.RemoveWays)
         {
             string h = how;
-            items.Add(new(label + "  ·  " + detail, () => host.RemoveAlbums(urls, title, h), h == "delete" ? "clear" : h == "move" ? "queue" : "ban"));
+            StackPanel text = new();
+            text.Children.Add(new TextBlock { Text = label, FontSize = 13, FontFamily = look.Font, Foreground = look.TextBrush });
+            text.Children.Add(new TextBlock { Text = detail, FontSize = 11.5, FontFamily = look.Font, Foreground = look.DimBrush, TextWrapping = TextWrapping.Wrap });
+            Border row = new() { Child = text, Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(DesktopLook.R(5)), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+            row.MouseEnter += (_, _) => row.Background = look.HoverBrush;
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (_, e) => { e.Handled = true; close(); host.RemoveAlbums(urls, title, h); };
+            panel.Children.Add(row);
         }
-        items.Add(DeskMenu.Item.Line);
-        items.Add(new(host.Loc["tags.cancel"], null, "back"));
-        DeskMenu.Show(at, look, items);
+        return panel;
+    }
+
+    /// <summary>One song's lyrics, as a panel beside the menu row: download, download again, upload, and the tag.</summary>
+    private FrameworkElement LyricsPanel(LibTrack track, Action close)
+    {
+        StackPanel panel = new() { Width = 260 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = host.Loc["lyr.menu"], FontSize = 12.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font,
+            Foreground = look.TextBrush, Margin = new Thickness(0, 0, 0, 8),
+        });
+        void Row(string text, Action run, bool ticked = false)
+        {
+            DockPanel line = new() { LastChildFill = true };
+            if (ticked)
+            {
+                TextBlock tick = new() { Text = "✓", FontSize = 13, FontFamily = look.Font, Foreground = look.AccentBrush, Margin = new Thickness(10, 0, 0, 0) };
+                DockPanel.SetDock(tick, Dock.Right);
+                line.Children.Add(tick);
+            }
+            line.Children.Add(new TextBlock { Text = text, FontSize = 13, FontFamily = look.Font, Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+            Border row = new()
+            {
+                Child = line, Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(DesktopLook.R(5)),
+                Background = Brushes.Transparent, Cursor = Cursors.Hand,
+            };
+            row.MouseEnter += (_, _) => row.Background = look.HoverBrush;
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (_, e) => { e.Handled = true; close(); run(); };
+            panel.Children.Add(row);
+        }
+        Row(host.Loc["lyr.find_many"], () => host.DownloadLyrics(new[] { track.Url }));
+        Row(host.Loc["lyr.share"], () => host.ShareLyrics(track.Url));
+        Row(host.Loc["lyr.none_mark"], () => host.SetNoLyrics(track.Url, !NoLyricsMarks.Has(track.Url)), NoLyricsMarks.Has(track.Url));
+        return panel;
+    }
+
+    /// <summary>
+    /// "Add to playlist" as a panel beside the row: each playlist, and a new one (its name typed) — the menu stays put.
+    /// </summary>
+    private FrameworkElement PlaylistPanel(IReadOnlyList<string> urls, Action close)
+    {
+        if (host.Playlists.Count == 0) host.Send(new { cmd = "get_playlists" });
+        StackPanel panel = new() { Width = 250 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = host.Loc["playlist.add_to"], FontSize = 12.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font,
+            Foreground = look.TextBrush, Margin = new Thickness(0, 0, 0, 8),
+        });
+        Border Row(string text, Action run)
+        {
+            Border row = new()
+            {
+                Child = new TextBlock { Text = text, FontSize = 13, FontFamily = look.Font, Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis },
+                Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(DesktopLook.R(5)),
+                Background = Brushes.Transparent, Cursor = Cursors.Hand,
+            };
+            row.MouseEnter += (_, _) => row.Background = look.HoverBrush;
+            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+            row.MouseLeftButtonUp += (_, e) => { e.Handled = true; close(); run(); };
+            return row;
+        }
+        // a new playlist: its name typed right here
+        TextBox name = new()
+        {
+            FontSize = 13, FontFamily = look.Font, Padding = new Thickness(7, 4, 7, 4), BorderThickness = new Thickness(0),
+            Foreground = look.TextBrush, CaretBrush = look.TextBrush, Background = Brushes.Transparent,
+        };
+        name.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || name.Text.Trim().Length == 0) return;
+            e.Handled = true;
+            string typed = name.Text.Trim();
+            close();
+            host.Send(new { cmd = "playlist_create", name = typed, urls });
+            host.Send(new { cmd = "get_playlists" });
+            host.ShowToast(host.Loc.Format("playlist.added", urls.Count, typed));
+        };
+        panel.Children.Add(new TextBlock { Text = host.Loc["playlist.new"], FontSize = 11.5, FontFamily = look.Font, Foreground = look.DimBrush, Margin = new Thickness(0, 0, 0, 3) });
+        panel.Children.Add(new Border { CornerRadius = new CornerRadius(DesktopLook.R(6)), Background = look.HoverBrush, Child = name, Margin = new Thickness(0, 0, 0, 8) });
+        foreach (PlaylistInfo p in host.Playlists)
+        {
+            PlaylistInfo list = p;
+            panel.Children.Add(Row(list.Name, () =>
+            {
+                host.Send(new { cmd = "playlist_add", url = list.Url, urls });
+                host.ShowToast(host.Loc.Format("playlist.added", urls.Count, list.Name));
+            }));
+        }
+        return panel;
     }
 
     /// <summary>"Add to playlist": the playlists, and a new one (its name typed).</summary>
@@ -1761,6 +2150,35 @@ public sealed class DesktopLibrary : Grid
         }
     }
 
+    private IEnumerable<DeskMenu.Item> OtherVersionItems(LibTrack track, UIElement at)
+    {
+        List<LibTrack> others = SongVersions.Others(track, host.Library.Tracks);
+        if (others.Count == 0) yield break;
+        // a sub menu beside the row: each version (and which kind), played when chosen
+        yield return new(host.Loc["version.others"], null, "queue", Side: close =>
+        {
+            StackPanel panel = new() { Width = 320 };
+            foreach (LibTrack o in others.Take(20))
+            {
+                LibTrack song = o;
+                string kind = SongVersions.KindLabel(song, k => host.Loc[k]);
+                StackPanel text = new();
+                text.Children.Add(new TextBlock { Text = song.Title, FontSize = 13, FontFamily = look.Font, Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+                text.Children.Add(new TextBlock
+                {
+                    Text = song.Artist + (kind.Length > 0 ? "  ·  " + kind : ""), FontSize = 11.5, FontFamily = look.Font,
+                    Foreground = look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                Border row = new() { Child = text, Padding = new Thickness(8, 5, 8, 5), CornerRadius = new CornerRadius(DesktopLook.R(5)), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+                row.MouseEnter += (_, _) => row.Background = look.HoverBrush;
+                row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+                row.MouseLeftButtonUp += (_, e) => { e.Handled = true; close(); host.PlayTracks(new List<string> { song.Url }, 0); };
+                panel.Children.Add(row);
+            }
+            return panel;
+        });
+    }
+
     private void TrackMenu(LibTrack track, int index, UIElement at)
     {
         AlbumInfo? album = wall.ExpandedAlbum;
@@ -1770,16 +2188,18 @@ public sealed class DesktopLibrary : Grid
         if (chosen.Count > 1 && chosen.Contains(track))
         {
             List<string> some = chosen.Select(t => t.Url).ToList();
-            DeskMenu.Show(at, look, new List<DeskMenu.Item>
+            List<DeskMenu.Item> several = new()
             {
                 new(host.Loc.Format("desktop.play_these", chosen.Count), () => host.PlayTracks(some, 0), "play"),
                 new(host.Loc["desktop.play_next"], () => host.QueueWith(QueueMode.Next, some), "queue_next"),
                 new(host.Loc["desktop.add_queue"], () => host.QueueWith(QueueMode.Last, some), "queue_add"),
-                new(host.Loc["playlist.add_to"], () => PlaylistMenu(some, at), "queue_add"),
+                new(host.Loc["playlist.add_to"], () => PlaylistMenu(some, at), "queue_add", Side: close => PlaylistPanel(some, close)),
                 DeskMenu.Item.Line,
                 new(host.Loc.Format("desktop.edit_these_tags", chosen.Count), () => EditTags?.Invoke(chosen, false, host.Loc.Format("desktop.songs_count", chosen.Count)), "settings"),
                 new(host.Loc["desktop.open_folder"], () => OpenFolder(track.Url), "queue"),
-            });
+            };
+            if (host.CanOrganize) several.Add(new(host.Loc["convert.menu"], null, "queue_add", Side: close => ConvertMenu.Panel(host, look, some, close)));
+            DeskMenu.Show(at, look, several);
             return;
         }
         List<DeskMenu.Item> menu = new()
@@ -1787,7 +2207,7 @@ public sealed class DesktopLibrary : Grid
             new(host.Loc["desktop.play_from"], () => host.PlayTracks(urls, index), "play"),
             new(host.Loc["desktop.play_next"], () => host.QueueWith(QueueMode.Next, new[] { track.Url }), "queue_next"),
             new(host.Loc["desktop.add_queue"], () => host.QueueWith(QueueMode.Last, new[] { track.Url }), "queue_add"),
-            new(host.Loc["playlist.add_to"], () => PlaylistMenu(new[] { track.Url }, at), "queue_add"),
+            new(host.Loc["playlist.add_to"], () => PlaylistMenu(new[] { track.Url }, at), "queue_add", Side: close => PlaylistPanel(new[] { track.Url }, close)),
             DeskMenu.Item.Line,
             new(host.Loc[track.Favorite ? "desktop.unlove" : "desktop.love"], () =>
             {
@@ -1804,11 +2224,16 @@ public sealed class DesktopLibrary : Grid
                 if (album != null) wall.Open(album, scroll: false);
             }, "ban"),
             new(host.Loc["desktop.edit_tags"], () => EditTags?.Invoke(new[] { track }, false, track.DisplayTitle), "settings"),
-            new(host.Loc["lyr.share"], () => host.ShareLyrics(track.Url), "lyrics"),
+            // everything about this song's lyrics, in a panel of its own beside the row
+            new(host.Loc["lyr.menu"], null, "lyrics", Side: close => LyricsPanel(track, close)),
             new(host.Loc["desktop.open_folder"], () => OpenFolder(track.Url), "queue"),
         };
+        if (host.CanOrganize) menu.Add(new(host.Loc["convert.menu"], null, "queue_add", Side: close => ConvertMenu.Panel(host, look, new[] { track.Url }, close)));
         if (host.CanWatchVideos)
             menu.Insert(4, new DeskMenu.Item(host.Loc["desktop.music_video"], () => host.WatchMusicVideo(PluginContext.FromTrack(track)), "film"));
+        // its remixes, instrumentals, live takes and covers (by the tags, else by the titles)
+        int editAt = menu.FindIndex(x => x.Text == host.Loc["desktop.edit_tags"]);
+        foreach (DeskMenu.Item other in OtherVersionItems(track, at)) menu.Insert(editAt + 1, other);
         DeskMenu.Show(at, look, menu);
     }
 

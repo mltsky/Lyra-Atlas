@@ -220,6 +220,24 @@ public interface IScreenHost
 
     /// <summary>The new music waiting for its review.</summary>
     void OpenReviewScreen();
+
+    /// <summary>One song's lyrics, downloaded again even though it has some.</summary>
+    void ForceLyrics(string url);
+
+    /// <summary>An artist renamed in every tag of its songs (artist, album artist, composer). How many changed.</summary>
+    int RenameArtistEverywhere(string from, string to);
+
+    /// <summary>These songs' tags cleaned up (the unwanted fields removed).</summary>
+    void CleanTags(IReadOnlyList<string> urls);
+
+    /// <summary>A genre renamed in every song that has it. How many songs changed.</summary>
+    int RenameGenre(string from, string to);
+
+    /// <summary>The album's artwork saved as a picture file: asks where it goes, then writes it there.</summary>
+    void SaveAlbumArt(string url, string suggestedName);
+
+    /// <summary>Marks a song as having no lyrics (or not): then none are ever looked up for it.</summary>
+    void SetNoLyrics(string url, bool value);
     /// <summary>An album's videos (its folder's, linked to its songs, or its folders' in the video library).</summary>
     IReadOnlyList<Controls.Desktop.AlbumVideo> AlbumVideosFor(AlbumInfo album);
     /// <summary>That video is not part of that album: it no longer shows with it (in both modes).</summary>
@@ -232,10 +250,18 @@ public interface IScreenHost
     List<Controls.PopupItem> EqualizerItems();
     /// <summary>The quick search's shortcut registered again (after it changed).</summary>
     void ApplyQuickSearchHotkey();
+
+    /// <summary>The floating lyrics shown, or closed when they are already there.</summary>
+    void ToggleFloatingLyrics();
+
+    /// <summary>Their shortcut registered again (it changed in the settings), and their look brought up to date.</summary>
+    void ApplyFloatingLyrics();
     /// <summary>The romanized lyrics' settings changed: every mode's lyrics follow.</summary>
     void ApplyLyricsRoman();
     /// <summary>The equalizer's settings kept (the menu closed).</summary>
     void SaveEqualizer();
+    /// <summary>Writes the settings as they are now.</summary>
+    void SaveConfig();
 
     // ---- busca, edição de tags, letras sincronizadas
 

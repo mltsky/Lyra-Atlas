@@ -163,13 +163,8 @@ public partial class MainWindow
             PickFolder(loc["import.pick_folder"], folder => client.Send(new { cmd = "import_player", player, path = folder }));
             return;
         }
-        if (videoHost == null) { ShowToast(loc["local.no_browser"]); return; }
-        string[] types = player == "itunes" ? new[] { ".xml" } : new[] { ".db", ".DB" };
-        videoHost.Browse(loc["import.pick_file"], true, path =>
-        {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-            client.Send(new { cmd = "import_player", player, path });
-        }, types);
+        string[] types = player == "itunes" ? new[] { ".xml" } : new[] { ".db" };
+        PickFile(loc["import.pick_file"], types, path => client.Send(new { cmd = "import_player", player, path }));
     }
 
     private void ShowSyncAlternatives(string reason)
@@ -333,16 +328,8 @@ public partial class MainWindow
     /// <summary>The app's own folder browser (the one the videos use); the folder joins the list and is scanned.</summary>
     private void AddMusicFolder()
     {
-        if (videoHost == null)
+        PickFolder(loc["local.add_folder"], folder =>
         {
-            ShowToast(loc["local.no_browser"]);
-            return;
-        }
-        videoHost.Browse(loc["local.add_folder"], false, path =>
-        {
-            if (string.IsNullOrWhiteSpace(path)) return;
-            string folder = path.TrimEnd('\\');
-            if (folder.Length == 2 && folder[1] == ':') folder += "\\";
             if (!config.MusicFolders.Any(x => string.Equals(x.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
             {
                 config.MusicFolders.Add(folder);
@@ -355,15 +342,13 @@ public partial class MainWindow
 
     private void PickMusicBeeXml()
     {
-        if (videoHost == null) return;
-        videoHost.Browse(loc["local.pick_xml"], true, path =>
+        PickFile(loc["local.pick_xml"], new[] { ".xml" }, path =>
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
             config.MusicBeeXmlPath = path;
             config.Save();
             if (page == ScreenId.Settings) RefreshSettings();
             StartMusicBeeSync("xml");
-        }, new[] { ".xml" });
+        });
     }
 
     private void XmlOptions()

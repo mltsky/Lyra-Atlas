@@ -9,6 +9,181 @@ using HtpcPlayer.Core;
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
+/// The position bar drawn as sound waves (Settings › Visualizer › Wave progress bar): the spectrum's bands along the bar, a travelling
+/// ripple over them, the part played in the accent color and the rest faint. A flat thin line when nothing plays.
+/// </summary>
+internal sealed class WaveLayer : FrameworkElement
+{
+    private float[] shown = Array.Empty<float>();
+    private readonly float[] bands = new float[256];
+    // per column, worked out once per width: where it reads the spectrum, how much it is lifted, the ripple's angle, how much the ends are held down
+    private int[] lo = Array.Empty<int>();
+    private double[] mix = Array.Empty<double>(), lift = Array.Empty<double>(), pin = Array.Empty<double>();
+    private int mapFor = -1, mapCount = -1;
+    private double[] a = Array.Empty<double>();
+    private double phase, value;
+    private bool idle;
+    private Brush played = Brushes.White, rest = Brushes.Gray;
+    private Pen? playedPen, restPen;
+    public Brush Played { get => played; set { played = value; playedPen = null; InvalidateVisual(); } }
+    public Brush Rest { get => rest; set { rest = value; restPen = null; InvalidateVisual(); } }
+    private string style = "wave";
+    public string Style { get => style; set { if (style == value) return; style = value; mapFor = -1; shown = Array.Empty<float>(); InvalidateVisual(); } }
+    public double Value
+    {
+        get => value;
+        set
+        {
+            if (Math.Abs(this.value - value) * ActualWidth < 0.5) return;
+            this.value = value;
+            InvalidateVisual();
+        }
+    }
+
+    private int Step => style == "bars" ? 5 : style == "line" ? 4 : 3;
+
+    /// <summary>One frame: takes the newest bands (null: silence) and draws again (nothing when it is all still).</summary>
+    public void Tick(AudioSpectrum? source)
+    {
+        int n = (int)(ActualWidth / Step);
+        if (n < 2) return;
+        int count = source?.GetBands(bands) ?? 0;
+        if (shown.Length != n)
+        {
+            shown = new float[n];
+            a = new double[n];
+            idle = false;
+        }
+        if (count < 2 && idle) return;   // (silent and already flat: nothing to draw again)
+        if (mapFor != n || mapCount != count) BuildMap(n, count);
+        phase += 0.14;
+        float top = 0;
+        for (int i = 0; i < n; i++)
+        {
+            float target = 0;
+            if (count > 1)
+            {
+                double v = bands[lo[i]] * (1 - mix[i]) + bands[Math.Min(count - 1, lo[i] + 1)] * mix[i];
+                v *= lift[i];   // (the highs are quieter: lifted)
+                target = (float)Math.Min(1, Math.Sqrt(Math.Max(0, v)) * 1.2);   // (a cheap stand-in for the 0.7 power)
+            }
+            target = (float)(target * (0.72 + 0.28 * Math.Sin(i * 0.33 - phase)) * pin[i]);
+            float now = shown[i];
+            now = target > now ? now + (target - now) * 0.6f : now * 0.86f;   // (quick to rise, slower to fall)
+            if (now < 0.003f) now = 0;
+            shown[i] = now;
+            if (now > top) top = now;
+        }
+        idle = top == 0;
+        InvalidateVisual();
+    }
+
+    private void BuildMap(int n, int count)
+    {
+        mapFor = n;
+        mapCount = count;
+        lo = new int[n];
+        mix = new double[n];
+        lift = new double[n];
+        pin = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            double p = i / (double)(n - 1);
+            double at = p * Math.Max(0, count - 1);
+            lo[i] = Math.Clamp((int)at, 0, Math.Max(0, count - 1));
+            mix[i] = at - lo[i];
+            lift[i] = 1 + 1.6 * p;
+            // the line keeps both its ends on the baseline: held down over the first and last tenth
+            pin[i] = style == "line" ? Math.Min(1, Math.Min(p, 1 - p) * 10) : 1;
+        }
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        int n = shown.Length;
+        if (w <= 0 || h <= 0 || n < 2) return;
+        double step = Step, edge = Math.Clamp(w * value, 0, w);
+        Geometry shape;
+        if (style == "line")
+        {
+            // one thin line along the foot of the bar, rising with the sound; both ends stay on the baseline
+            double floor = h - 1.5, rise = Math.Max(2, h - 3);
+            StreamGeometry path = new();
+            using (StreamGeometryContext c = path.Open())
+            {
+                c.BeginFigure(new Point(0, floor), false, false);
+                for (int i = 1; i < n - 1; i++) c.LineTo(new Point(i * step, floor - (shown[i - 1] + 2 * shown[i] + shown[i + 1]) / 4 * rise), true, true);
+                c.LineTo(new Point((n - 1) * step, floor), true, true);
+            }
+            path.Freeze();
+            restPen ??= MakePen(rest);
+            playedPen ??= MakePen(played);
+            dc.PushOpacity(0.3);
+            dc.DrawGeometry(null, restPen, path);
+            dc.Pop();
+            if (edge > 0)
+            {
+                dc.PushClip(new RectangleGeometry(new Rect(0, 0, edge, h)));
+                dc.DrawGeometry(null, playedPen, path);
+                dc.Pop();
+            }
+            return;
+        }
+        double mid = h / 2, max = Math.Max(2, h / 2 - 1.5);
+        for (int i = 0; i < n; i++)
+        {
+            float before = shown[Math.Max(0, i - 1)], after = shown[Math.Min(n - 1, i + 1)];
+            double smooth = style == "bars" ? shown[i] : (before + 2 * shown[i] + after) / 4;
+            a[i] = Math.Max(1, smooth * max);   // (always a thin line)
+        }
+        if (style == "bars")
+        {
+            StreamGeometry bars = new();
+            using (StreamGeometryContext c = bars.Open())
+                for (int i = 0; i < n; i++)
+                {
+                    double x = i * step, y = mid - a[i];
+                    c.BeginFigure(new Point(x, y), true, true);
+                    c.LineTo(new Point(x + 3, y), false, false);
+                    c.LineTo(new Point(x + 3, y + a[i] * 2), false, false);
+                    c.LineTo(new Point(x, y + a[i] * 2), false, false);
+                }
+            bars.Freeze();
+            shape = bars;
+        }
+        else
+        {
+            StreamGeometry g = new();
+            using (StreamGeometryContext c = g.Open())
+            {
+                c.BeginFigure(new Point(0, mid - a[0]), true, true);
+                for (int i = 1; i < n; i++) c.LineTo(new Point(i * step, mid - a[i]), true, true);
+                for (int i = n - 1; i >= 0; i--) c.LineTo(new Point(i * step, mid + a[i]), true, true);
+            }
+            g.Freeze();
+            shape = g;
+        }
+        dc.PushOpacity(0.3);
+        dc.DrawGeometry(rest, null, shape);
+        dc.Pop();
+        if (edge > 0)
+        {
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, edge, h)));
+            dc.DrawGeometry(played, null, shape);
+            dc.Pop();
+        }
+    }
+
+    private static Pen MakePen(Brush brush)
+    {
+        Pen pen = new(brush, 1.6) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat };
+        if (pen.CanFreeze) pen.Freeze();
+        return pen;
+    }
+}
+
+/// <summary>
 /// A thin bar to drag (the song's position, the volume): a line that thickens under the mouse and shows its knob; a click
 /// or a drag sets it. Changed(value, final): final when the button is let go.
 /// </summary>
@@ -21,6 +196,41 @@ public sealed class ThinSlider : Grid
     private readonly Canvas marks = new() { IsHitTestVisible = false };
     private IReadOnlyList<double> markAt = Array.Empty<double>();
     private bool bold;
+    private readonly WaveLayer waveLayer = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private System.Windows.Threading.DispatcherTimer? waveTimer;
+    private AudioSpectrum? waveSource;
+    private bool waving;
+
+    /// <summary>Turns the waves on or off (Settings › Visualizer): the bar then moves with the sound. level: 0 low, 1 medium, 2 high.</summary>
+    public void SetWave(bool on, AudioSpectrum? source, string style, int level)
+    {
+        waveSource = source;
+        waving = on && source != null;
+        waveLayer.Style = style is "bars" or "line" ? style : "wave";
+        UpdateWave(level);
+    }
+
+    private int waveLevel;
+
+    private void UpdateWave(int level)
+    {
+        waveLevel = level;
+        bool show = waving && !bold;
+        waveLayer.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        track.Visibility = fill.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        Height = show ? (waveLayer.Style == "line" ? new[] { 8.0, 12.0, 16.0 } : new[] { 20.0, 26.0, 32.0 })[Math.Clamp(level, 0, 2)] : 18;
+        if (show)
+        {
+            waveTimer ??= new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+            waveTimer.Tick -= WaveTick;
+            waveTimer.Tick += WaveTick;
+            if (IsVisible) waveTimer.Start();
+        }
+        else waveTimer?.Stop();
+        Place();
+    }
+
+    private void WaveTick(object? sender, EventArgs e) => waveLayer.Tick(waveSource);
 
     /// <summary>Bolder (a video's position): a thicker line, its knob always shown, the part played glowing a little.</summary>
     public bool Bold
@@ -30,6 +240,7 @@ public sealed class ThinSlider : Grid
         {
             if (bold == value) return;
             bold = value;
+            UpdateWave(waveLevel);
             fill.Effect = value ? new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 8, Opacity = 0.7, Color = (fill.Background as SolidColorBrush)?.Color ?? Colors.White } : null;
             Thick(IsMouseOver || Dragging);
         }
@@ -77,8 +288,10 @@ public sealed class ThinSlider : Grid
         Cursor = Cursors.Hand;
         Children.Add(track);
         Children.Add(fill);
+        Children.Add(waveLayer);
         Children.Add(marks);
         Children.Add(knob);
+        IsVisibleChanged += (_, _) => { if (waving && !bold && IsVisible) waveTimer?.Start(); else waveTimer?.Stop(); };
         SizeChanged += (_, _) => { Place(); PlaceMarks(); };
         MouseEnter += (_, _) => Thick(true);
         MouseLeave += (_, _) => { if (!Dragging) Thick(false); };
@@ -107,6 +320,8 @@ public sealed class ThinSlider : Grid
         track.Background = trackBrush;
         fill.Background = fillBrush;
         knob.Background = knobBrush;
+        waveLayer.Played = fillBrush;
+        waveLayer.Rest = knobBrush;
     }
 
     private void Thick(bool on)
@@ -130,6 +345,7 @@ public sealed class ThinSlider : Grid
     {
         double w = Math.Max(0, ActualWidth);
         fill.Width = w * value;
+        waveLayer.Value = value;
         double k = knob.Width;
         knob.Margin = new Thickness(Math.Clamp(w * value - k / 2, 0, Math.Max(0, w - k)), 0, 0, 0);
     }
@@ -144,6 +360,24 @@ public sealed class PlaybackBar : Grid
 {
     private readonly IDesktopHost host;
     private DesktopLook look;
+
+    private UIElement? spectrum;
+
+    /// <summary>
+    /// The visualizer inside the strip (Settings › Visualizer › In the controls): behind the buttons and the slider, but
+    /// over the strip's own colour — as a sibling it would be hidden by it. Null takes it away again.
+    /// </summary>
+    public void SetSpectrum(UIElement? view)
+    {
+        if (spectrum != null && Children.Contains(spectrum)) Children.Remove(spectrum);
+        spectrum = view;
+        if (view == null) return;
+        SetColumn(view, 0);
+        SetRow(view, 0);
+        SetColumnSpan(view, Math.Max(1, ColumnDefinitions.Count));
+        SetRowSpan(view, Math.Max(1, RowDefinitions.Count));
+        Children.Insert(0, view);
+    }
 
     private const double BarHeight = 64;
     private readonly Border cover = new() { Width = BarHeight, Height = BarHeight, Cursor = Cursors.Hand };
@@ -364,10 +598,29 @@ public sealed class PlaybackBar : Grid
         if (host.Config.DesktopVolumeShown) open = true;   // (Settings: the volume bar always out)
         if (open == volumeOpen) return;
         volumeOpen = open;
-        volumeRoom.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(open ? 110 : 0, TimeSpan.FromMilliseconds(open ? 200 : 260))
+        volumeRoom.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(open ? 110 : 0, Motion.DeskMs(open ? 200 : 260))
         {
             EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
         });
+    }
+
+    private AudioSpectrum? waveSource;
+
+    /// <summary>The position bar as waves (Settings › Visualizer): the spectrum is taken while it is on, and let go after.</summary>
+    private void ApplyWave()
+    {
+        AppConfig c = host.Config;
+        if (c.DesktopWaveBar)
+        {
+            waveSource ??= host.DesktopSpectrum();
+            if (waveSource == null) c.DesktopWaveBar = false;   // (the sound could not be listened to)
+        }
+        if (!c.DesktopWaveBar && waveSource != null)
+        {
+            waveSource = null;
+            if (c.DesktopSpectrum is not ("bottom" or "full" or "controls")) host.ReleaseDesktopSpectrum();   // (the visualizer may still read it)
+        }
+        seek.SetWave(c.DesktopWaveBar, waveSource, c.DesktopWaveStyle, c.DesktopWaveHeight switch { "low" => 0, "high" => 2, _ => 1 });
     }
 
     public void Restyle(DesktopLook newLook)
@@ -392,6 +645,7 @@ public sealed class PlaybackBar : Grid
         videoChapters.SetLook(look.SecondaryBrush, look.HoverBrush);
         shownVideoMode = shownChapters = null;
         seek.SetLook(look.DividerBrush, look.AccentBrush, look.TextBrush);
+        ApplyWave();
         volume.SetLook(look.DividerBrush, look.SecondaryBrush, look.TextBrush);
         volumeButton.SetLook(look.SecondaryBrush, look.HoverBrush);
         if (host.Config.DesktopVolumeShown) SlideVolume(true);
@@ -687,7 +941,7 @@ public sealed class PlaybackBar : Grid
         }
         sung.Text = text;
         sung.Visibility = Visibility.Visible;
-        sung.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+        sung.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.DeskMs(260)));
     }
 
     private static string Time(double ms)

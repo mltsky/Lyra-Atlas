@@ -5,6 +5,8 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -120,12 +122,12 @@ public sealed class DesktopSplash : Window
         Loaded += (_, _) =>
         {
             CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
-            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
-            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
+            BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(320)) { EasingFunction = ease });
+            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, Motion.DeskMs(420)) { EasingFunction = ease });
             // the light running along the bar while it loads
             TranslateTransform run = new(-46, 0);
             shine.RenderTransform = run;
-            run.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-46, BarWidth, TimeSpan.FromMilliseconds(1400)) { RepeatBehavior = RepeatBehavior.Forever });
+            run.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-46, BarWidth, Motion.DeskMs(1400)) { RepeatBehavior = RepeatBehavior.Forever });
         };
     }
 
@@ -134,7 +136,7 @@ public sealed class DesktopSplash : Window
     {
         status.Text = text;
         double w = share < 0 ? 0 : Math.Clamp(share, 0, 1) * BarWidth;
-        fill.BeginAnimation(WidthProperty, new DoubleAnimation(w, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        fill.BeginAnimation(WidthProperty, new DoubleAnimation(w, Motion.DeskMs(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     /// <summary>Fades away and closes.</summary>

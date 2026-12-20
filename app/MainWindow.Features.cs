@@ -110,6 +110,17 @@ public partial class MainWindow
 
     private bool OnTagMessage(string? type, System.Text.Json.JsonElement m)
     {
+        // the releases a lookup found: the desktop's picker (list and details), when the desktop is up
+        if (desktopWindow != null && DesktopVisible)
+        {
+            if (type == "mb_error" && desktopWindow.ReleasePicker.IsOpen)
+            {
+                desktopWindow.ReleasePicker.OnFailed(MbErrorText(m.Str("error") ?? ""));
+                return true;
+            }
+            if (type == "mb_peek_result") { desktopWindow.ReleasePicker.OnPeek(m); return true; }
+            if (type == "mb_candidates") { mbLastCandidates = m.Clone(); desktopWindow.ShowReleasePicker(m, false, m.Str("group_id") ?? ""); return true; }
+        }
         // the desktop mode's tag editor, while open, takes the editing's answers (not a song's details asked elsewhere)
         if (type is not null and not "tags" && desktopWindow != null && desktopWindow.TagEditor.OnMessage(type, m)) return true;
         if (type == "tags") desktopWindow?.TagEditor.OnMessage(type, m);
@@ -148,7 +159,9 @@ public partial class MainWindow
             case "cover_search_done": tagEditor.OnCoverSearchDone(); return true;
             case "cover_downloaded": return true;
             case "cover_apply_failed": tagEditor.OnCoverFailed(m); return true;
+            case "cover_saved": ShowToast(loc.Format("tags.cover_saved", System.IO.Path.GetFileName(m.Str("path") ?? ""))); return true;
             case "backups": tagEditor.OnBackups(m); return true;
+            case "fingerprint_result": tagEditor.OnFingerprint(m); return true;
         }
         return false;
     }
@@ -341,6 +354,7 @@ public partial class MainWindow
             RefreshTrackText();
             if (page is ScreenId.Library or ScreenId.Queue) CurrentPage()?.PlayingChanged();
             if (page == ScreenId.Videos) videosScreen.Library.Refresh();   // the videos' artists show it too
+            if (DesktopVisible) desktopWindow?.RefreshVideoTiles();         // the desktop's own videos page as well
             if (queuePanelOpen) RenderQueuePanel();
         }
         catch (Exception ex)

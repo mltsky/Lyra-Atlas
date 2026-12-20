@@ -8,6 +8,8 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -93,7 +95,7 @@ public sealed class DeskGlass : Grid
         {
             if (!IsVisible) return;
             Snapshot();
-            picture.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
+            picture.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.DeskMs(140)));
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 

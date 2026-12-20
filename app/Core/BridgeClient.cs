@@ -191,8 +191,16 @@ public sealed class BridgeClient : IDisposable
         }
     }
 
+    /// <summary>Asked first about each command: true when something else handles it (a streaming service's page is the one playing).</summary>
+    public Func<JsonElement, bool>? Intercept { get; set; }
+
     public async Task<bool> SendAsync(object payload)
     {
+        if (Intercept != null)
+        {
+            try { if (Intercept(JsonSerializer.SerializeToElement(payload))) return true; }
+            catch { /* the command goes on to the engine */ }
+        }
         if (local is Local.LocalBridge engine)
         {
             engine.Handle(JsonSerializer.SerializeToElement(payload));

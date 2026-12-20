@@ -314,14 +314,14 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
         holdScale.ScaleX = 0;
         holdBar.BeginAnimation(OpacityProperty, null);
         holdBar.Opacity = 1;
-        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)));
+        holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, Motion.TvMs(ms)));
     }
 
     public void EndHoldVisual()
     {
         holdScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         holdScale.ScaleX = 0;
-        holdBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)));
+        holdBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.TvMs(160)));
     }
 
     private void UpdateClock() => clock.Text = DateTime.Now.ToString("t", CultureInfo.CurrentCulture);
@@ -524,7 +524,7 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
 
     private static void FadeIn(UIElement element)
     {
-        element.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(320)) { EasingFunction = new QuadraticEase() });
+        element.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, Motion.TvMs(320)) { EasingFunction = new QuadraticEase() });
     }
 
     /// <summary>The backdrop cross-fades to the new picture (it stays still, behind everything).</summary>
@@ -561,7 +561,7 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
     }
 
     private static void Fade(UIElement element, double to) =>
-        element.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(700)) { EasingFunction = new QuadraticEase() });
+        element.BeginAnimation(OpacityProperty, new DoubleAnimation(to, Motion.TvMs(700)) { EasingFunction = new QuadraticEase() });
 
     // ================================================================ destinations
 
@@ -615,8 +615,8 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
         ScrollShelf(false, true);
         if (animate)
         {
-            shelfRow.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
-            shelfTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+            shelfRow.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(260)));
+            shelfTitle.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.TvMs(260)));
         }
     }
 
@@ -766,7 +766,7 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
                 DoubleAnimation a = new(target, TimeSpan.FromMilliseconds(160)) { EasingFunction = new QuadraticEase() };
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
-                outline.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(160)));
+                outline.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, Motion.TvMs(160)));
             }
             else
             {
@@ -808,7 +808,7 @@ public sealed class MoviesHomeScreen : ScreenPage, IHoldBar
         offset = Math.Clamp(offset, 0, max);
         if (Math.Abs(offset - shelfOffset) < 0.5 && !reset && shelfShift.X == -offset) return;
         shelfOffset = offset;
-        if (animate) shelfShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-offset, TimeSpan.FromMilliseconds(220)) { EasingFunction = new QuadraticEase() });
+        if (animate) shelfShift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-offset, Motion.TvMs(220)) { EasingFunction = new QuadraticEase() });
         else
         {
             shelfShift.BeginAnimation(TranslateTransform.XProperty, null);

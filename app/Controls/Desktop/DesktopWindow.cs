@@ -96,6 +96,15 @@ public sealed class DesktopWindow : Window
 
     /// <summary>The media server's window (its addresses, state and settings).</summary>
     public DesktopMediaServer MediaServer { get; }
+    public DesktopLastFmLogin LastFmLogin { get; }
+    public DesktopListenBrainzLogin ListenBrainzLogin { get; }
+
+    /// <summary>The releases a lookup found, to pick from (list and details).</summary>
+    public DesktopReleasePicker ReleasePicker { get; }
+
+    /// <summary>An artist's panel, and the listening stats (frosted cards that float).</summary>
+    public DesktopInfoPanel ArtistInfo { get; }
+    public DesktopInfoPanel Stats { get; }
 
     /// <summary>The TV mode's menus and text boxes, shown here (settings from More, tools...).</summary>
     public DesktopMenuCard Menu { get; }
@@ -113,6 +122,11 @@ public sealed class DesktopWindow : Window
         bar.Update();
     }
 
+    private readonly DeskButton discordButton, lastFmButton, listenBrainzButton;
+    private readonly System.Windows.Shapes.Rectangle discordMark = Mark("pack://application:,,,/Assets/discord.png", 15);
+    private readonly System.Windows.Shapes.Rectangle lastFmMark = Mark("pack://application:,,,/Assets/lastfm.png", 15);
+    private readonly System.Windows.Shapes.Rectangle listenBrainzMark = Mark("pack://application:,,,/Assets/listenbrainz.png", 15);
+    private readonly StackPanel streamButtons = new() { Orientation = Orientation.Horizontal };
     private readonly DeskButton themeButton, miniButton, tvButton, minButton, maxButton, closeButton, queueButton, settingsButton;
     private readonly DesktopSettings settings;
     private readonly StackPanel viewTabs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
@@ -135,7 +149,8 @@ public sealed class DesktopWindow : Window
     private readonly TextBlock appName = new() { FontSize = 13, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0) };
     private readonly DesktopLibrary library;
     private readonly PlaybackBar bar;
-    private readonly Border toast = new() { CornerRadius = new CornerRadius(DesktopLook.R(6)), Padding = new Thickness(16, 9, 16, 9), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 80), Opacity = 0, IsHitTestVisible = false };
+    private readonly Border toast = new() { CornerRadius = new CornerRadius(DesktopLook.R(6)), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 58, 18, 0), MaxWidth = 380, BorderThickness = new Thickness(1), Opacity = 0, IsHitTestVisible = false };
+    private DeskGlass? toastGlass;
     private readonly TextBlock toastText = new() { FontSize = 13 };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
@@ -151,6 +166,9 @@ public sealed class DesktopWindow : Window
 
     /// <summary>What the window shows (for the frosted glass of menus and the settings).</summary>
     public Visual Scene => scene;
+
+    /// <summary>The window's colors and fonts now (panels opened over it use them).</summary>
+    public DesktopLook Look => look;
 
     public DesktopWindow(IDesktopHost host)
     {
@@ -260,6 +278,36 @@ public sealed class DesktopWindow : Window
         toolsButton.Click += ToolsMenu;
         themeButton = new DeskButton("theme", 17, look.SecondaryBrush, tooltip: host.Loc["desktop.look"]);
         themeButton.Click += ThemeMenu;
+        // switches for the Discord line and Last.fm (lit when on), and the streaming services' pages (their plugins' buttons)
+        discordButton = new DeskButton("group", 17, look.SecondaryBrush) { Child = discordMark };
+        discordButton.Click += () =>
+        {
+            host.Config.DiscordPresence = !host.Config.DiscordPresence;
+            if (!host.Config.DiscordPresence) _ = host.DiscordClient.UpdateAsync("", "", "", false, 0);
+            host.SaveConfig();
+            PaintToggles();
+            ShowMessage(host.Loc[host.Config.DiscordPresence ? "desktop.discord_on" : "desktop.discord_off"]);
+        };
+        lastFmButton = new DeskButton("star", 17, look.SecondaryBrush) { Child = lastFmMark };
+        lastFmButton.Click += () =>
+        {
+            host.Config.LastFmScrobble = !host.Config.LastFmScrobble;
+            if (host.Config.LastFmScrobble && !host.LastFmClient.Connected) { host.Config.LastFmScrobble = false; OpenLastFmLogin(); }   // (no login yet: the card asks for it, and turns scrobbling on once signed in)
+            else if (host.Config.LastFmScrobble) _ = host.LastFmClient.FlushAsync();
+            host.SaveConfig();
+            PaintToggles();
+            ShowMessage(host.Loc[host.Config.LastFmScrobble ? "desktop.lastfm_on" : "desktop.lastfm_off"]);
+        };
+        listenBrainzButton = new DeskButton("star", 17, look.SecondaryBrush) { Child = listenBrainzMark };
+        listenBrainzButton.Click += () =>
+        {
+            host.Config.ListenBrainzScrobble = !host.Config.ListenBrainzScrobble;
+            if (host.Config.ListenBrainzScrobble && !host.ListenBrainzClient.Connected) { host.Config.ListenBrainzScrobble = false; OpenListenBrainzLogin(); }   // (no token yet: the card asks for it)
+            else if (host.Config.ListenBrainzScrobble) _ = host.ListenBrainzClient.FlushAsync();
+            host.SaveConfig();
+            PaintToggles();
+            ShowMessage(host.Loc[host.Config.ListenBrainzScrobble ? "desktop.listenbrainz_on" : "desktop.listenbrainz_off"]);
+        };
         settingsButton = new DeskButton("settings", 18, look.SecondaryBrush, tooltip: host.Loc["desktop.settings"]);
         settingsButton.Click += () => settings!.Show(look, null);
         miniButton = new DeskButton("mini", 17, look.SecondaryBrush, tooltip: host.Loc["desktop.to_mini"]);
@@ -285,6 +333,10 @@ public sealed class DesktopWindow : Window
         tools.Children.Add(videoButton);
         tools.Children.Add(toolsButton);
         tools.Children.Add(themeButton);
+        tools.Children.Add(streamButtons);
+        tools.Children.Add(discordButton);
+        tools.Children.Add(lastFmButton);
+        tools.Children.Add(listenBrainzButton);
         tools.Children.Add(settingsButton);
         tools.Children.Add(miniButton);
         tools.Children.Add(tvButton);
@@ -397,6 +449,13 @@ public sealed class DesktopWindow : Window
         Review = new DesktopReview(host, look, scene);
         FindMusic = new DesktopFindMusic(host, look, scene);
         MediaServer = new DesktopMediaServer(host, look, scene);
+        LastFmLogin = new DesktopLastFmLogin(host, look, scene);
+        LastFmLogin.Closed += () => { PaintToggles(); Keyboard.Focus(this); };
+        ListenBrainzLogin = new DesktopListenBrainzLogin(host, look, scene);
+        ListenBrainzLogin.Closed += () => { PaintToggles(); Keyboard.Focus(this); };
+        ReleasePicker = new DesktopReleasePicker(host, look, scene);
+        ArtistInfo = new DesktopInfoPanel(host, look, scene, "artistinfo", 640);
+        Stats = new DesktopInfoPanel(host, look, scene, "stats", 1240);
         Menu = new DesktopMenuCard(host, look, scene);
         Menu.Closed += () => settings.RefreshValues();
         bar.EqClicked += () => Equalizer.Open(look);
@@ -412,7 +471,14 @@ public sealed class DesktopWindow : Window
             Dispatcher.BeginInvoke(new Action(videos.ToggleFullScreen), System.Windows.Threading.DispatcherPriority.Background);
         };
         library.EditTags = (items, album, title) => TagEditor.Begin(items, album, title, look);
-        toast.Child = toastText;
+        // (a glass card like the menus: what is behind it blurred and darkened; at the top right)
+        toastText.TextWrapping = TextWrapping.Wrap;
+        toastText.Margin = new Thickness(16, 9, 16, 9);
+        Grid toastBody = new();
+        toastGlass = new DeskGlass(scene, toast, look, DesktopLook.R(6), 22);
+        toastBody.Children.Add(toastGlass);
+        toastBody.Children.Add(toastText);
+        toast.Child = toastBody;
         LinearGradientBrush tint = new() { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         tint.GradientStops.Add(tintFrom);
         tint.GradientStops.Add(tintTo);
@@ -450,6 +516,11 @@ public sealed class DesktopWindow : Window
         root.Children.Add(Review);
         root.Children.Add(FindMusic);
         root.Children.Add(MediaServer);
+        root.Children.Add(LastFmLogin);
+        root.Children.Add(ListenBrainzLogin);
+        root.Children.Add(ReleasePicker);
+        root.Children.Add(ArtistInfo);
+        root.Children.Add(Stats);
         root.Children.Add(Menu);   // (over everything: its menus open from the others)
         root.Children.Add(Booklet);
         root.Children.Add(WhatsNew);
@@ -463,10 +534,16 @@ public sealed class DesktopWindow : Window
         Content = root;
 
         timer.Tick += (_, _) => Tick();
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (!WhatsNew.IsOpen) return;
+            WhatsNew.Wheel(e.Delta);
+            e.Handled = true;
+        };
         toastTimer.Tick += (_, _) =>
         {
             toastTimer.Stop();
-            toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(300)));
+            toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.DeskMs(300)));
         };
         IsVisibleChanged += (_, _) =>
         {
@@ -567,7 +644,7 @@ public sealed class DesktopWindow : Window
         {
             searchOpen = open;
             if (open) PaintSearchMode();
-            searchBox.BeginAnimation(WidthProperty, new DoubleAnimation(open ? 270 : 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            searchBox.BeginAnimation(WidthProperty, new DoubleAnimation(open ? 270 : 0, Motion.DeskMs(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             searchBox.Margin = new Thickness(0, 0, open ? 4 : 0, 0);
         }
         if (open && focus)
@@ -599,23 +676,29 @@ public sealed class DesktopWindow : Window
 
     public void SetView(string view, bool save = true, bool animate = true)
     {
-        view = view is "nowplaying" or "videos" ? view : "library";
+        bool streamView = PluginService.StreamPlugin(view) != null;
+        view = view is "nowplaying" or "videos" || streamView ? view : "library";
+        if (streamView && !save && !animate) { view = "library"; streamView = false; }   // (the window starting: never straight into a service)
+        if (streamView) EnsureStream(view);
         bool wasVideos = videos.Visibility == Visibility.Visible;
         bool changed = host.Config.DesktopView != view;
         // the search belongs to the view: going into or out of the Videos tab empties it
         if (changed && (view == "videos" || host.Config.DesktopView == "videos") && searchText.Text.Length > 0) searchText.Text = "";
-        if (save && changed)
+        if (save && changed && !streamView)
         {
             host.Config.DesktopView = view;
             host.SaveConfig();
         }
         else if (!save) host.Config.DesktopView = view;
-        FrameworkElement shown = view == "library" ? library : view == "videos" ? videos : nowPlaying;
+        if (streamView) host.Config.DesktopView = view;   // (kept in memory only: a service's tab is opened from its button)
+        FrameworkElement shown = view == "library" ? library : view == "videos" ? videos : streamView ? streams[view] : nowPlaying;
         FrameworkElement? previous = library.Visibility == Visibility.Visible ? library : videos.Visibility == Visibility.Visible ? videos
             : nowPlaying.Visibility == Visibility.Visible ? nowPlaying : null;
         library.Visibility = view == "library" ? Visibility.Visible : Visibility.Collapsed;
         nowPlaying.Visibility = view == "nowplaying" ? Visibility.Visible : Visibility.Collapsed;
         videos.Visibility = view == "videos" ? Visibility.Visible : Visibility.Collapsed;
+        foreach ((string name, DesktopStream one) in streams) one.Visibility = name == view ? Visibility.Visible : Visibility.Collapsed;
+        if (streamView) streams[view].Start();
         // the Videos tab holds the video's picture only while it's shown (the video keeps playing, its sound on)
         if (view == "videos") videos.Shown();
         else if (wasVideos) videos.Hidden();
@@ -649,6 +732,12 @@ public sealed class DesktopWindow : Window
 
     /// <summary>The window goes: the Videos tab gives the video's picture back (it comes again when the tab is shown).</summary>
     public void ReleaseVideo() => videos.Release();
+
+    /// <summary>The videos page drawn again (new romanizations, a changed picture).</summary>
+    public void RefreshVideoTiles()
+    {
+        if (videos.Visibility == Visibility.Visible) videos.RefreshTiles();
+    }
 
     /// <summary>The Videos tab shows the video playing (not its list).</summary>
     public bool WatchingVideo => IsVisible && host.Config.DesktopView == "videos" && videos.Watching;
@@ -755,6 +844,7 @@ public sealed class DesktopWindow : Window
     /// <summary>The side panel is asked for in this view (whether or not it's hidden for now, shown on hover).</summary>
     private bool QueueWanted => host.Config.DesktopView switch
     {
+        _ when IsStream(host.Config.DesktopView) => false,
         "videos" => false,
         "nowplaying" => host.Config.DesktopQueueNow,
         _ => host.Config.DesktopQueueLibrary,
@@ -762,6 +852,7 @@ public sealed class DesktopWindow : Window
 
     private bool QueueOpenHere => host.Config.DesktopView switch
     {
+        _ when IsStream(host.Config.DesktopView) => false,
         "videos" => false,
         "nowplaying" => host.Config.DesktopQueueNow,
         _ => host.Config.DesktopQueueLibrary,
@@ -796,11 +887,12 @@ public sealed class DesktopWindow : Window
             tab.MouseLeftButtonUp += (_, _) => SetView(target);
             viewTabs.Children.Add(tab);
         }
+        PaintStreamButtons();
     }
 
     public void SetQueueOpen(bool open)
     {
-        if (host.Config.DesktopView == "videos") return;
+        if (host.Config.DesktopView == "videos" || IsStream(host.Config.DesktopView)) return;
         if (host.Config.DesktopView == "nowplaying") host.Config.DesktopQueueNow = open;
         else host.Config.DesktopQueueLibrary = open;
         host.SaveConfig();
@@ -901,7 +993,7 @@ public sealed class DesktopWindow : Window
             queue.Visibility = Visibility.Visible;
             queueLine.Visibility = host.Config.DesktopLines ? Visibility.Visible : Visibility.Collapsed;
             queue.RenderTransform = Transform.Identity;
-            queue.BeginAnimation(OpacityProperty, new DoubleAnimation(queue.Opacity < 1 ? queue.Opacity : 0, 1, TimeSpan.FromMilliseconds(200)));
+            queue.BeginAnimation(OpacityProperty, new DoubleAnimation(queue.Opacity < 1 ? queue.Opacity : 0, 1, Motion.DeskMs(200)));
             DeskAnim.Column(queueColumn, from, width, 260, () =>
             {
                 queueSplitter.Visibility = Visibility.Visible;
@@ -1000,9 +1092,12 @@ public sealed class DesktopWindow : Window
         foreach (DeskButton b in new[] { toolsButton, themeButton, settingsButton, miniButton, tvButton, minButton, maxButton })
             b.SetLook(look.SecondaryBrush, look.HoverBrush);
         videoButton?.SetLook(look.AccentBrush, look.HoverBrush);
+        PaintToggles();
         closeButton.SetLook(look.SecondaryBrush, DesktopLook.Frozen(Color.FromRgb(0xC4, 0x2B, 0x1C)));
-        toast.Background = look.Light ? DesktopLook.Frozen(Color.FromRgb(0x24, 0x25, 0x29)) : look.TextBrush;
-        toastText.Foreground = look.Light ? Brushes.White : look.BackgroundBrush;
+        toast.Background = Brushes.Transparent;
+        toast.BorderBrush = look.DividerBrush;
+        toastGlass?.SetLook(look, DesktopLook.R(6));
+        toastText.Foreground = look.TextBrush;
         toastText.FontFamily = look.Font;
         toast.Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.3, Color = Colors.Black };
         PaintCategories();
@@ -1037,17 +1132,17 @@ public sealed class DesktopWindow : Window
         PauseEffects();
     }
 
-    /// <summary>The visualizer (Settings › Visualizer): along the foot, behind everything, or off.</summary>
+    /// <summary>The visualizer (Settings › Visualizer): along the foot, inside the controls, behind everything, or off.</summary>
     private void ApplySpectrum()
     {
         AppConfig c = host.Config;
-        if (c.DesktopSpectrum is not ("bottom" or "full"))
+        if (c.DesktopSpectrum is not ("bottom" or "full" or "controls"))
         {
             if (spectrumView != null) spectrumView.Visibility = Visibility.Collapsed;
             if (spectrumSource != null)
             {
                 spectrumSource = null;
-                host.ReleaseDesktopSpectrum();
+                if (!c.DesktopWaveBar) host.ReleaseDesktopSpectrum();   // (the wave progress bar may still read it)
             }
             return;
         }
@@ -1068,11 +1163,15 @@ public sealed class DesktopWindow : Window
         spectrumSource.SetBands(c.SpectrumBands);
         spectrumView.Accent = look.Accent;
         spectrumView.Secondary = spectrumSecondary ?? look.Secondary;
+        spectrumView.Mirrored = c.SpectrumMirrored;
+        spectrumView.Centred = c.SpectrumCentred;
         bool full = c.DesktopSpectrum == "full";
-        spectrumView.Height = full ? double.NaN : Math.Clamp(c.DesktopSpectrumHeight, 40, 600);
-        spectrumView.VerticalAlignment = full ? VerticalAlignment.Stretch : VerticalAlignment.Bottom;
-        // behind everything (over the mix, under the window's content), or along the foot of the middle, above the playback bar
+        bool controls = c.DesktopSpectrum == "controls";
+        spectrumView.Height = full || controls ? double.NaN : Math.Clamp(c.DesktopSpectrumHeight, 40, 600);
+        spectrumView.VerticalAlignment = full || controls ? VerticalAlignment.Stretch : VerticalAlignment.Bottom;
+        // behind everything (over the mix, under the window's content), along the foot of the middle, or in the controls
         (spectrumView.Parent as Panel)?.Children.Remove(spectrumView);
+        bar.SetSpectrum(null);
         if (full)
         {
             Grid.SetRow(spectrumView, 0);
@@ -1080,12 +1179,23 @@ public sealed class DesktopWindow : Window
             Panel.SetZIndex(spectrumView, 5);
             scene.Children.Add(spectrumView);
         }
+        else if (controls)
+        {
+            // inside the strip itself, under its buttons (and a touch fainter, so they stay readable)
+            Grid.SetRow(spectrumView, 0);
+            Grid.SetRowSpan(spectrumView, 1);
+            Panel.SetZIndex(spectrumView, 0);
+            bar.SetSpectrum(spectrumView);
+        }
         else
         {
+            // along the foot of the library, above the playback bar
             Grid.SetRow(spectrumView, 1);
+            Grid.SetRowSpan(spectrumView, 1);
             Panel.SetZIndex(spectrumView, 0);
             layoutGrid.Children.Insert(0, spectrumView);
         }
+        spectrumView.Opacity = controls ? 0.75 : 1;
         spectrumView.Visibility = Visibility.Visible;
         PauseEffects();
     }
@@ -1125,24 +1235,27 @@ public sealed class DesktopWindow : Window
         {
             // YouTube (in the TV window; back here when it closes)
             if (host.PlayingSong() is PluginContext playing)
-                items.Add(new DeskMenu.Item(host.Loc["desktop.music_video_playing"], () => host.WatchMusicVideo(playing), "film"));
-            items.Add(new DeskMenu.Item(host.Loc["desktop.youtube_tv"], host.OpenYoutube, "play"));
+                items.Add(new DeskMenu.Item(host.Loc["desktop.music_video_playing"] + KeyHint(InputAction.ToolMusicVideo), () => host.WatchMusicVideo(playing), "film"));
+            items.Add(new DeskMenu.Item(host.Loc["desktop.youtube_tv"] + KeyHint(InputAction.ToolYoutube), host.OpenYoutube, "play"));
             items.Add(DeskMenu.Item.Line);
         }
         if (host.CurrentTrack is TrackInfo now && host.Library.Find(now.Url) is LibTrack song)
-            items.Add(new DeskMenu.Item(host.Loc["desktop.edit_tags_playing"], () => TagEditor.Begin(new[] { song }, false, song.DisplayTitle, look), "settings"));
+            items.Add(new DeskMenu.Item(host.Loc["desktop.edit_tags_playing"] + KeyHint(InputAction.ToolEditPlaying), () => TagEditor.Begin(new[] { song }, false, song.DisplayTitle, look), "settings"));
         // the genres spelled in different ways, joined into one (both players)
         if (items.Count > 0) items.Add(DeskMenu.Item.Line);
-        items.Add(new DeskMenu.Item(host.Loc["genres.menu"], () => Genres.Open(look), "tools"));
+        items.Add(new DeskMenu.Item(host.Loc["genres.menu"] + KeyHint(InputAction.ToolGenres), () => Genres.Open(look), "tools"));
+        items.Add(new DeskMenu.Item(host.Loc["stats.menu"] + KeyHint(InputAction.ToolStats), OpenStats, "queue_add"));
         if (host.Lyrics.Available)   // (the app's own library: not with MusicBee)
         {
             if (items.Count > 0) items.Add(DeskMenu.Item.Line);
             items.Add(new DeskMenu.Item(host.Loc["settings.scan_now"] + KeyHint(InputAction.ScanLibrary), ScanLibrary, "search"));
-            items.Add(new DeskMenu.Item(host.Loc["desktop.inbox_check"], () =>
+            items.Add(new DeskMenu.Item(host.Loc["desktop.inbox_check"] + KeyHint(InputAction.ToolInbox), () =>
             {
                 host.Send(new { cmd = "inbox_check" });
                 ShowMessage(host.Loc["tools.inbox_looking"]);
             }, "queue_add"));
+            items.Add(new DeskMenu.Item(host.Loc["convert.tools"] + KeyHint(InputAction.ToolConvert), () => ConvertMenu.PickFiles(host, look, toolsButton), "queue_add"));
+            items.Add(new DeskMenu.Item(host.Loc["review.library_page"] + KeyHint(InputAction.ToolReviewPage), () => Review.Open(look, true), "search"));
             foreach (PopupItem review in host.ReviewItems())
             {
                 string waiting = review.Value?.Invoke() ?? "";
@@ -1153,13 +1266,13 @@ public sealed class DesktopWindow : Window
         if (host.CanOrganize)
         {
             if (items.Count > 0 && items[^1] != DeskMenu.Item.Line) items.Add(DeskMenu.Item.Line);
-            items.Add(new DeskMenu.Item(host.Loc["tools.organize_all"], () =>
+            items.Add(new DeskMenu.Item(host.Loc["tools.organize_all"] + KeyHint(InputAction.ToolOrganize), () =>
             {
                 ShowMessage(host.Loc["desktop.organize_looking"]);
                 host.OrganizeAsk(null);
             }, "queue_add"));
-            items.Add(new DeskMenu.Item(host.Loc["tools.back"], host.MoveBackAsk, "back"));
-            items.Add(new DeskMenu.Item(host.Loc["remove.list"], host.RemovedListAsk, "back"));
+            items.Add(new DeskMenu.Item(host.Loc["tools.back"] + KeyHint(InputAction.ToolMoveBack), host.MoveBackAsk, "back"));
+            items.Add(new DeskMenu.Item(host.Loc["remove.list"] + KeyHint(InputAction.ToolRemovedList), host.RemovedListAsk, "back"));
         }
         // the albums' videos kept elsewhere (where the video library put them): into their albums' folders
         int away = host.AlbumVideosAway();
@@ -1208,6 +1321,16 @@ public sealed class DesktopWindow : Window
                 library.Refresh();
             }, "back"));
         }
+        // the videos the media server converted for phones: deleted from here too (Settings › Add-ons › the server)
+        if (host.Config.ServerCleanupInTools && host.ConvertedVideosSize() is long size && size > 0)
+        {
+            items.Add(DeskMenu.Item.Line);
+            items.Add(new DeskMenu.Item(host.Loc["server.converted"] + "\t" + MusicSource.FormatSize(size), () =>
+            {
+                int gone = host.DeleteConvertedVideos();
+                ShowMessage(host.Loc.Format("server.converted_gone", gone));
+            }, "clear"));
+        }
         // the plugins' tools (Find music on Soulseek...)
         List<PopupItem> plugins = host.PluginItems(new PluginContext { Place = "tools" });
         if (plugins.Count > 0)
@@ -1215,8 +1338,166 @@ public sealed class DesktopWindow : Window
             if (items.Count > 0) items.Add(DeskMenu.Item.Line);
             foreach (PopupItem p in plugins) items.Add(new DeskMenu.Item(p.Label, p.Activate, "search"));
         }
-        if (items.Count == 0) items.Add(new DeskMenu.Item(host.Loc["desktop.tools_none"], null));
+        // what's new: the changelog
+        if (items.Count > 0) items.Add(DeskMenu.Item.Line);
+        items.Add(new DeskMenu.Item(host.Loc["whatsnew.menu"] + KeyHint(InputAction.ToolChangelog), host.ShowWhatsNew, "book"));
         DeskMenu.Show(toolsButton, look, items);
+    }
+
+    // ---- the streaming services' tabs (their plugins' buttons beside the settings)
+
+    private readonly Dictionary<string, DesktopStream> streams = new();
+
+    private static bool IsStream(string view) => PluginService.StreamPlugin(view) != null;
+
+    private void EnsureStream(string service)
+    {
+        if (streams.ContainsKey(service) || PluginService.StreamPlugin(service) is not PluginInfo plugin) return;
+        DesktopStream one = new(host, look, plugin) { Visibility = Visibility.Collapsed };
+        one.Reported += now => host.StreamReport(now);
+        streams[service] = one;
+        middleGrid.Children.Add(one);
+    }
+
+    /// <summary>A button of a service's tab: opens it, or goes back to the library when it is the one open.</summary>
+    private void ToggleStream(string service) => SetView(host.Config.DesktopView == service ? "library" : service);
+
+    /// <summary>A control of the app done in a service's page (the bar's buttons, the keys, the control API).</summary>
+    public void StreamDo(string service, string command, double value = 0)
+    {
+        if (streams.TryGetValue(service, out DesktopStream? one)) one.Do(command, value);
+    }
+
+    /// <summary>The service's sign-in is forgotten (its cookies); its tab opens and goes to its home page.</summary>
+    public void StreamSignOut(string service)
+    {
+        SetView(service);
+        if (streams.TryGetValue(service, out DesktopStream? one)) _ = one.SignOutAsync();
+    }
+
+    public void StreamMute(string service, bool on)
+    {
+        if (streams.TryGetValue(service, out DesktopStream? one)) one.Mute(on);
+    }
+
+    /// <summary>The Discord and Last.fm switches (lit when on) and the streaming buttons (shown while their plugins are on).</summary>
+    private void PaintToggles()
+    {
+        discordButton.SetLook(host.Config.DiscordPresence ? look.AccentBrush : look.DimBrush, look.HoverBrush);
+        discordMark.Fill = host.Config.DiscordPresence ? look.AccentBrush : look.DimBrush;
+        lastFmMark.Fill = host.Config.LastFmScrobble ? look.AccentBrush : look.DimBrush;
+        discordButton.ToolTip = host.Loc[host.Config.DiscordPresence ? "desktop.discord_tip_on" : "desktop.discord_tip_off"];
+        lastFmButton.SetLook(host.Config.LastFmScrobble ? look.AccentBrush : look.DimBrush, look.HoverBrush);
+        lastFmButton.ToolTip = host.Loc[host.Config.LastFmScrobble ? "desktop.lastfm_tip_on" : "desktop.lastfm_tip_off"];
+        listenBrainzMark.Fill = host.Config.ListenBrainzScrobble ? look.AccentBrush : look.DimBrush;
+        listenBrainzButton.SetLook(host.Config.ListenBrainzScrobble ? look.AccentBrush : look.DimBrush, look.HoverBrush);
+        listenBrainzButton.ToolTip = host.Loc[host.Config.ListenBrainzScrobble ? "desktop.listenbrainz_tip_on" : "desktop.listenbrainz_tip_off"];
+        // (the icons can be hidden in Settings › Listening; the switches there still work)
+        discordButton.Visibility = host.Config.HideDiscordIcon ? Visibility.Collapsed : Visibility.Visible;
+        lastFmButton.Visibility = host.Config.HideLastFmIcon ? Visibility.Collapsed : Visibility.Visible;
+        listenBrainzButton.Visibility = host.Config.HideListenBrainzIcon ? Visibility.Collapsed : Visibility.Visible;
+        PaintStreamButtons();
+    }
+
+    /// <summary>A picture used as a shape: filled with the color given to it (an icon that follows the theme).</summary>
+    private static System.Windows.Shapes.Rectangle Mark(string uri, double size)
+    {
+        BitmapImage image = new();
+        image.BeginInit();
+        image.UriSource = new Uri(uri);
+        image.DecodePixelWidth = 96;
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.EndInit();
+        image.Freeze();
+        return new System.Windows.Shapes.Rectangle { Width = size, Height = size, OpacityMask = new ImageBrush(image) { Stretch = Stretch.Uniform } };
+    }
+
+    /// <summary>The picture a streaming plugin brings for its button (a .png in its folder; never outside it).</summary>
+    private static ImageSource? PluginIconImage(PluginInfo plugin)
+    {
+        try
+        {
+            string icon = plugin.Manifest.Stream!.Icon;
+            if (!icon.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return null;
+            string folder = System.IO.Path.GetFullPath(plugin.Folder).TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            string file = System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, icon));
+            if (!file.StartsWith(folder, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(file)) return null;
+            BitmapImage image = new();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(file);
+            image.DecodePixelWidth = 64;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>One button per streaming plugin that is on (installed from a .lyraplugin); a plugin removed or switched off closes its tab.</summary>
+    private void PaintStreamButtons()
+    {
+        List<PluginInfo> on = PluginService.StreamPlugins.ToList();
+        streamButtons.Children.Clear();
+        foreach (PluginInfo plugin in on)
+        {
+            string id = plugin.Manifest.Id;
+            string icon = plugin.Manifest.Stream!.Icon;
+            bool open = host.Config.DesktopView == id;
+            DeskButton button = new(icon.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "play" : icon, 17, look.SecondaryBrush, tooltip: plugin.Manifest.Name);
+            button.SetLook(open ? look.AccentBrush : look.SecondaryBrush, look.HoverBrush);
+            if (PluginIconImage(plugin) is ImageSource picture)   // (the plugin's own picture: its shape, in the bar's colors)
+                button.Child = new System.Windows.Shapes.Rectangle
+                {
+                    Width = 15, Height = 15, Fill = open ? look.AccentBrush : look.SecondaryBrush,
+                    OpacityMask = new ImageBrush(picture) { Stretch = Stretch.Uniform },
+                };
+            button.Click += () => ToggleStream(id);
+            streamButtons.Children.Add(button);
+        }
+        foreach (string gone in streams.Keys.Where(k => on.All(p => !p.Manifest.Id.Equals(k, StringComparison.OrdinalIgnoreCase))).ToList())
+        {
+            DesktopStream closing = streams[gone];
+            streams.Remove(gone);
+            middleGrid.Children.Remove(closing);
+            closing.Stop();
+            if (host.Config.DesktopView == gone) SetView("library");
+        }
+    }
+
+    /// <summary>A shortcut given to one of the Tools menu's items (blank until set in the Keys tab): that item, as the menu would run it.</summary>
+    private bool ToolShortcut(List<InputAction> actions)
+    {
+        foreach (InputAction a in actions)
+        {
+            switch (a)
+            {
+                case InputAction.ToolMusicVideo when host.CanWatchVideos && host.PlayingSong() is PluginContext playing: host.WatchMusicVideo(playing); return true;
+                case InputAction.ToolYoutube when host.CanWatchVideos: host.OpenYoutube(); return true;
+                case InputAction.ToolEditPlaying when host.CurrentTrack is TrackInfo now && host.Library.Find(now.Url) is LibTrack song:
+                    TagEditor.Begin(new[] { song }, false, song.DisplayTitle, look);
+                    return true;
+                case InputAction.ToolGenres: Genres.Open(look); return true;
+                case InputAction.ToolStats: OpenStats(); return true;
+                case InputAction.ToolInbox when host.Lyrics.Available:
+                    host.Send(new { cmd = "inbox_check" });
+                    ShowMessage(host.Loc["tools.inbox_looking"]);
+                    return true;
+                case InputAction.ToolConvert when host.Lyrics.Available: ConvertMenu.PickFiles(host, look, toolsButton); return true;
+                case InputAction.ToolReviewPage when host.Lyrics.Available: Review.Open(look, true); return true;
+                case InputAction.ToolOrganize when host.CanOrganize:
+                    ShowMessage(host.Loc["desktop.organize_looking"]);
+                    host.OrganizeAsk(null);
+                    return true;
+                case InputAction.ToolMoveBack when host.CanOrganize: host.MoveBackAsk(); return true;
+                case InputAction.ToolRemovedList when host.CanOrganize: host.RemovedListAsk(); return true;
+                case InputAction.ToolChangelog: host.ShowWhatsNew(); return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>A booklet was saved: the open album shows its link.</summary>
@@ -1261,6 +1542,50 @@ public sealed class DesktopWindow : Window
         Menu.ShowText(look, title, initial, accept, changed, cancel);
     }
 
+    /// <summary>The releases a lookup found: the picker opens (its choices go back to the engine as the lookup that asked needs).</summary>
+    public void ShowReleasePicker(System.Text.Json.JsonElement found, bool review, string id)
+    {
+        Activate();
+        string group = found.Str("group_id") ?? id;
+        ReleasePickerActions actions = review
+            ? new ReleasePickerActions(
+                mbid => host.Send(new { cmd = "review_choose", id, mbid }),
+                (artist, album, source, method) => host.Send(new { cmd = "review_search", id, artist, album, source, method }),
+                () => { })
+            : new ReleasePickerActions(
+                release => host.Send(new { cmd = "mb_choose", group_id = group, release_id = release }),
+                (artist, album, source, method) => host.Send(new { cmd = "mb_search", group_id = group, artist, album, source, method }),
+                () => host.Send(new { cmd = "mb_skip", group_id = group }));
+        ReleasePicker.Open(found, look, actions);
+    }
+
+    /// <summary>An artist's panel.</summary>
+    public void OpenArtistInfo(string artist)
+    {
+        Activate();
+        ArtistInfo.Open(look, artist, body => ArtistInfoView.Build(ArtistInfo, body, artist));
+    }
+
+    /// <summary>The listening stats.</summary>
+    public void OpenStats()
+    {
+        Activate();
+        Stats.Open(look, host.Loc["stats.title"], body => StatsView.Build(Stats, body, () => host.LastFmClient));
+    }
+
+    /// <summary>The small card to sign in to Last.fm (scrobbling was turned on without a login).</summary>
+    public void OpenListenBrainzLogin()
+    {
+        Activate();
+        ListenBrainzLogin.Open(look);
+    }
+
+    public void OpenLastFmLogin()
+    {
+        Activate();
+        LastFmLogin.Open(look);
+    }
+
     /// <summary>The media server's window.</summary>
     public void OpenMediaServer(MediaServerLink server)
     {
@@ -1269,10 +1594,10 @@ public sealed class DesktopWindow : Window
     }
 
     /// <summary>The review of new music, over the window (music dropped for review has arrived).</summary>
-    public void OpenReview()
+    public void OpenReview(bool library = false)
     {
         Activate();
-        Review.Open(look);
+        Review.Open(look, library);
     }
 
     /// <summary>"Move 24 songs to their new places?" with the first of them under it, beside the tools button; Cancel first.</summary>
@@ -1386,7 +1711,8 @@ public sealed class DesktopWindow : Window
     private void Tick()
     {
         if (WindowState == WindowState.Minimized) return;   // (nothing seen: nothing to draw; it catches up when restored)
-        if (!ReferenceEquals(host.Style, lookFrom) && look.Mode == "app") Restyle();   // the app's theme changed
+        // the app's theme changed — or only its accent (the cover's color, with another song): the highlights follow it in any mode
+        if (!ReferenceEquals(host.Style, lookFrom) && (look.Mode == "app" || lookFrom == null || lookFrom.Accent != host.Style.Accent)) Restyle();
         bar.Update();
         string? url = host.CurrentTrack?.Url;
         if (url != playingUrl)
@@ -1428,8 +1754,8 @@ public sealed class DesktopWindow : Window
             backdropUrl = backKey;
             if (key == null)
             {
-                backdrop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(600)));
-                backdropNext.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(600)));
+                backdrop.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.DeskMs(600)));
+                backdropNext.BeginAnimation(OpacityProperty, new DoubleAnimation(0, Motion.DeskMs(600)));
             }
             else
             {
@@ -1485,7 +1811,7 @@ public sealed class DesktopWindow : Window
     {
         if (on == theaterOn) return;
         theaterOn = on;
-        theaterShade.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 700 : 500)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+        theaterShade.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, Motion.DeskMs(on ? 700 : 500)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
         bar.Theater = on;
         tintUrl = null;   // (the bar's colors again)
     }
@@ -1583,14 +1909,15 @@ public sealed class DesktopWindow : Window
             tintFrom.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(from, time) { EasingFunction = ease });
             tintTo.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(to, time) { EasingFunction = ease });
         }
-        tintLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(600)));
+        tintLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.DeskMs(600)));
     }
 
     /// <summary>A short message at the foot of the window (what was played, added...).</summary>
     public void ShowMessage(string text)
     {
         toastText.Text = text;
-        toast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160)));
+        toastGlass?.Snapshot();
+        toast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.DeskMs(160)));
         toastTimer.Stop();
         toastTimer.Start();
     }
@@ -1603,6 +1930,13 @@ public sealed class DesktopWindow : Window
     private void OnKey(object sender, KeyEventArgs e)
     {
         ReleaseHiddenFocus();
+        // Ctrl+Shift+C: every open card (settings, tags, review...) back to the middle of the window
+        if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (DeskFloat.CenterAll()) ShowMessage(host.Loc["desktop.centered"]);
+            e.Handled = true;
+            return;
+        }
         // a menu open (Remove from Library's, any other): Esc closes it, and only it
         if (e.Key == Key.Escape && DeskMenu.CloseOpen())
         {
@@ -1639,6 +1973,13 @@ public sealed class DesktopWindow : Window
             e.Handled = true;
             return;
         }
+        // choosing a picture (an artist's photo or background): Esc closes it first
+        if (DeskPicturePicker.IsOpen)
+        {
+            if (e.Key == Key.Escape) DeskPicturePicker.CloseShown();
+            e.Handled = true;
+            return;
+        }
         // a picture shown over everything (the open album's cover): Esc closes it first, and nothing under it gets the key
         if (DeskPictureView.IsOpen)
         {
@@ -1652,7 +1993,24 @@ public sealed class DesktopWindow : Window
             if (e.Key == Key.Escape) { Menu.Cancel(); e.Handled = true; }
             return;
         }
-        if (TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || Menu.IsOpen || Booklet.IsOpen || WhatsNew.IsOpen) return;   // (they take their own keys: typing, Esc, Ctrl+S)
+        // Esc closes whichever card is open, even while the keyboard is down in the library behind it (they float now)
+        if (e.Key == Key.Escape && (TagEditor.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Equalizer.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || LastFmLogin.IsOpen || ListenBrainzLogin.IsOpen || ArtistInfo.IsOpen || Stats.IsOpen || ReleasePicker.IsOpen))
+        {
+            if (ReleasePicker.IsOpen) ReleasePicker.Close();
+            else if (TagEditor.IsOpen) TagEditor.Close();
+            else if (LyricsEditor.IsOpen) LyricsEditor.Close();
+            else if (Genres.IsOpen) Genres.Close();
+            else if (Equalizer.IsOpen) Equalizer.Close();
+            else if (FindMusic.IsOpen) FindMusic.Close();
+            else if (ArtistInfo.IsOpen) ArtistInfo.Close();
+            else if (Stats.IsOpen) Stats.Close();
+            else if (LastFmLogin.IsOpen) LastFmLogin.Close();
+            else if (ListenBrainzLogin.IsOpen) ListenBrainzLogin.Close();
+            else MediaServer.Close();
+            e.Handled = true;
+            return;
+        }
+        if (TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || LastFmLogin.IsOpen || ListenBrainzLogin.IsOpen || ArtistInfo.IsOpen || Stats.IsOpen || ReleasePicker.IsOpen || Menu.IsOpen || Booklet.IsOpen || WhatsNew.IsOpen) return;   // (they take their own keys: typing, Ctrl+S)
         if (settings.IsOpen)
         {
             if (settings.CapturingKey)
@@ -1662,7 +2020,8 @@ public sealed class DesktopWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Escape) { if (!settings.ClearSearch()) settings.Hide(); e.Handled = true; }
+            // Esc backs out a step at a time (a shortcut being chosen, then the search), and closes it at the last one
+            if (e.Key == Key.Escape) { if (!settings.GoBack()) settings.Hide(); e.Handled = true; }
             return;
         }
         ModifierKeys mods = Keyboard.Modifiers;
@@ -1696,6 +2055,11 @@ public sealed class DesktopWindow : Window
         if (actions.Contains(InputAction.ScanLibrary) && !typing)
         {
             ScanLibrary();
+            e.Handled = true;
+            return;
+        }
+        if (!typing && ToolShortcut(actions))
+        {
             e.Handled = true;
             return;
         }
@@ -1739,6 +2103,11 @@ public sealed class DesktopWindow : Window
         else if (actions.Contains(InputAction.DeskRepeat)) host.PlayerAction(InputAction.CycleRepeat);
         else if (actions.Contains(InputAction.DeskUndo)) host.UndoLastTagChange(false);
         else if (actions.Contains(InputAction.DeskRedo)) host.UndoLastTagChange(true);
+        else if (actions.Contains(InputAction.DeskSettings))
+        {
+            if (settings.IsOpen) settings.Hide();
+            else settings.Show(look, null);
+        }
         else return false;
         return true;
     }
@@ -1776,7 +2145,7 @@ public sealed class DesktopWindow : Window
     private void OnTextTyped(object sender, TextCompositionEventArgs e)
     {
         ReleaseHiddenFocus();
-        if (searchText.IsKeyboardFocusWithin || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || settings.IsOpen || TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || Menu.IsOpen || Booklet.IsOpen || host.Config.DesktopView != "library") return;
+        if (searchText.IsKeyboardFocusWithin || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || settings.IsOpen || TagEditor.IsOpen || Equalizer.IsOpen || LyricsEditor.IsOpen || Genres.IsOpen || Review.IsOpen || FindMusic.IsOpen || MediaServer.IsOpen || LastFmLogin.IsOpen || ListenBrainzLogin.IsOpen || Menu.IsOpen || Booklet.IsOpen || host.Config.DesktopView != "library") return;
         if (Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
         string text = e.Text;
         if (text.Length != 1 || !char.IsLetterOrDigit(text[0])) return;

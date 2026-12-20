@@ -44,6 +44,26 @@ public sealed class PopupItem
 /// </summary>
 public sealed class PopupMenu : Grid
 {
+    /// <summary>
+    /// A menu row's words with each one's first letter capital ("Download The Booklet"), as the TV menus read best. Only
+    /// in English: other languages don't capitalize words that way, so their text is left alone. Short joining words stay
+    /// as they are, except the first.
+    /// </summary>
+    private string MenuCase(string text)
+    {
+        if (host.Loc.Language != "en" || text.Length == 0) return text;
+        string[] small = { "a", "an", "the", "to", "of", "in", "on", "at", "by", "for", "and", "or", "as", "its", "it", "this" };
+        string[] words = text.Split(' ');
+        for (int i = 0; i < words.Length; i++)
+        {
+            string w = words[i];
+            if (w.Length == 0 || !char.IsLower(w[0])) continue;
+            if (i > 0 && small.Contains(w, StringComparer.Ordinal)) continue;
+            words[i] = char.ToUpperInvariant(w[0]) + w[1..];
+        }
+        return string.Join(' ', words);
+    }
+
     private readonly IScreenHost host;
     private readonly Border panel = new();
     private readonly TextBlock titleText = new();
@@ -256,13 +276,18 @@ public sealed class PopupMenu : Grid
         {
             (Border row, TextBlock label, TextBlock value) = rows[i];
             PopupItem item = items[i];
+            // (each row's words with capital first letters, in English: see MenuCase)
             bool on = i == selected;
 
-            label.Text = item.Label;
+            // a label ending in "…" shows the dots at the right, with the value, not in the words themselves
+            string text = item.Label;
+            bool dots = text.EndsWith("…", StringComparison.Ordinal);
+            if (dots) text = text[..^1].TrimEnd();
+            label.Text = MenuCase(text);
             label.Foreground = on ? style.TextBrush : style.SecondaryBrush;
-            value.Text = item.Value?.Invoke() ?? "";
+            value.Text = item.Value?.Invoke() ?? (dots ? "…" : "");
             value.Foreground = on ? style.AccentBrush : style.SecondaryBrush;
-            value.Visibility = item.Value == null ? Visibility.Collapsed : Visibility.Visible;
+            value.Visibility = item.Value == null && !dots ? Visibility.Collapsed : Visibility.Visible;
 
             // an item that opens a sub-menu: an arrow always; with the highlight on (Settings › General), also the accent
             // color, bold and a little to the right, like the settings' sub-menus

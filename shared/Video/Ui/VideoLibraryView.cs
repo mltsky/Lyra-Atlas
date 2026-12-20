@@ -425,8 +425,20 @@ public sealed class VideoLibraryView : Grid
                 next = inside.Kind is TileKind.Show or TileKind.Season or TileKind.Set or TileKind.Extras ? memberList.Select(ItemTile).ToList() : Collapse(memberList);
                 listMode = inside.Kind is TileKind.Show or TileKind.Season or TileKind.Extras;
             }
-            heading.Text = inside.Kind == TileKind.Artist && Roman(inside.Title) is string r && r.Length > 0
-                ? inside.Title + (host.Style.RomanParens ? " (" + r + ")" : "  ·  " + r) : inside.Title;
+            // an artist's name in another script: its romanization after it, smaller and fainter (as the library does it)
+            if (inside.Kind == TileKind.Artist && Roman(inside.Title) is string r && r.Length > 0)
+            {
+                heading.Inlines.Clear();
+                heading.Inlines.Add(new System.Windows.Documents.Run(inside.Title));
+                Color sc = host.Style.SecondaryColor;
+                heading.Inlines.Add(new System.Windows.Documents.Run(host.Style.RomanParens ? " (" + r + ")" : "  ·  " + r)
+                {
+                    FontSize = Math.Max(11, heading.FontSize * 0.62),
+                    FontWeight = FontWeights.Light,
+                    Foreground = new SolidColorBrush(Color.FromArgb((byte)(sc.A * 0.6), sc.R, sc.G, sc.B)),
+                });
+            }
+            else heading.Text = inside.Title;
         }
         else
         {
@@ -596,6 +608,7 @@ public sealed class VideoLibraryView : Grid
             Item = i,
             Shape = Music ? ShapeRatio(S.VideoShape) : null,
             Title = title,
+            TitleRoman = Roman(title),
             Sub = string.IsNullOrWhiteSpace(sub) ? null : sub,
             Poster = i.Poster ?? show?.Poster,
             Fanart = i.Fanart ?? show?.Fanart,
@@ -715,6 +728,7 @@ public sealed class VideoLibraryView : Grid
             Kind = TileKind.Show,
             Key = name,
             Title = ShowName(show, name),
+            TitleRoman = Roman(ShowName(show, name)),
             Sub = VideoText.F("vid.show_sub", "{0} seasons · {1} episodes", seasons, eps.Count),
             Poster = show?.Poster ?? eps.Select(e => e.Poster).FirstOrDefault(p => p != null),
             Fanart = show?.Fanart,
@@ -752,6 +766,7 @@ public sealed class VideoLibraryView : Grid
         Kind = TileKind.Set,
         Key = name,
         Title = name,
+        TitleRoman = Roman(name),
         Sub = VideoText.F("vid.n_videos", "{0} videos", members.Count),
         Poster = members.Select(m => m.Poster).FirstOrDefault(p => p != null),
         Fanart = members.Select(m => m.Fanart).FirstOrDefault(p => p != null),
@@ -811,8 +826,9 @@ public sealed class VideoLibraryView : Grid
             Shape = ShapeRatio(S.ArtistShape),
             Favorite = videos.Any(v => v.Favorite),
             Sub = string.Join(" · ", parts),
-            Poster = info?.Thumb ?? videos.Select(v => v.Poster).FirstOrDefault(p => p != null),
-            Fanart = info?.Fanart ?? videos.Select(v => v.Fanart).FirstOrDefault(p => p != null),
+            // its own picture, then the music library's photo of the artist (the same one the other modes show), then a cover
+            Poster = info?.Thumb ?? host.ArtistPictureFile(name, false) ?? videos.Select(v => v.Poster).FirstOrDefault(p => p != null),
+            Fanart = info?.Fanart ?? host.ArtistPictureFile(name, true) ?? videos.Select(v => v.Fanart).FirstOrDefault(p => p != null),
             Watched = videos.All(v => v.Watched) && S.WatchedMarks,
             Count = videos.Select(v => v.SetName ?? v.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Selected = videos.Count > 0 && videos.All(v => picked.Contains(v.Id)),
@@ -855,11 +871,12 @@ public sealed class VideoLibraryView : Grid
     private string ShowName(VideoShow? show, string name) =>
         VideoSettings.Combine(!string.IsNullOrWhiteSpace(show?.DisplayName) ? show!.DisplayName! : name, show?.OriginalName, S.Titles);
 
-    private static Tile GroupTile(TileKind kind, string key, List<VideoItem> members) => new()
+    private Tile GroupTile(TileKind kind, string key, List<VideoItem> members) => new()
     {
         Kind = kind,
         Key = key,
         Title = key,
+        TitleRoman = Roman(key),
         Sub = VideoText.F("vid.n_videos", "{0} videos", members.Count),
         Poster = members.OrderBy(m => m.Year ?? 9999).Select(m => m.Poster).FirstOrDefault(p => p != null),
         Fanart = members.Select(m => m.Fanart).FirstOrDefault(p => p != null),
@@ -1114,6 +1131,8 @@ public sealed class VideoLibraryView : Grid
             return;
         }
         if (item.InProgress) host.Play(item, item.ResumePart, item.ResumeTitle, true);
+        // a disc: its own menu, or straight to the film (Settings › Videos › Open the DVD menu)
+        else if (item.HasDisc && item.Parts.Count == 1 && S.DvdMenu) host.Play(item, 0, PlayerRequest.AskTitle, false);
         else host.Play(item, 0, -1, false);
     }
 
@@ -1156,6 +1175,40 @@ public sealed class VideoLibraryView : Grid
     }
 
     /// <summary>A sub-menu with "‹ Back" at the end (Back on the controller returns too), like the rest of the player.</summary>
+    /// <summary>
+    /// Removing videos: forget them (a rescan brings them back), keep them out for good, or delete their files (to the
+    /// Recycle Bin). Asked each time, with Cancel first.
+    /// </summary>
+    private void RemoveAsk(List<VideoItem> videos, Action back)
+    {
+        if (videos.Count == 0) return;
+        string what = videos.Count == 1 ? videos[0].Title : VideoText.F("vid.remove_count", "{0} videos", videos.Count);
+        List<MenuEntry> rows = new()
+        {
+            MenuEntry.Act(VideoText.T("vid.cancel", "Cancel"), back),
+            MenuEntry.Act(VideoText.T("vid.remove_forget", "Forget it for now"), () =>
+            {
+                foreach (VideoItem v in videos) Lib.Remove(v);
+                levels.Clear();
+                Refresh();
+            }, VideoText.T("vid.remove_sub", "The files stay; a rescan adds it back")),
+            MenuEntry.Act(VideoText.T("vid.remove_hide", "Hide it for good"), () =>
+            {
+                foreach (VideoItem v in videos) Lib.Remove(v, forGood: true);
+                levels.Clear();
+                Refresh();
+            }, VideoText.T("vid.remove_hide_sub", "The files stay, but a rescan leaves it out")),
+            MenuEntry.Act(VideoText.T("vid.remove_files", "Delete its files"), () =>
+            {
+                int gone = videos.Sum(Lib.DeleteFiles);
+                levels.Clear();
+                Refresh();
+                host.Toast(VideoText.F("vid.removed_files", "{0} files to the Recycle Bin", gone));
+            }, VideoText.T("vid.remove_files_sub", "They go to the Recycle Bin")),
+        };
+        ShowSub(VideoText.T("vid.remove", "Remove from the library") + " · " + what, rows, back);
+    }
+
     private void ShowSub(string title, List<MenuEntry> rows, Action back, int selected = 0)
     {
         rows.Add(new MenuEntry { Label = "‹  " + VideoText.T("vid.h_back", "Back"), Activate = back, IsBack = true });
@@ -1466,12 +1519,8 @@ public sealed class VideoLibraryView : Grid
         organize.AddRange(OrderEntries());
         organize.Add(MenuEntry.Act(VideoText.T("vid.select_several", "Select several…"), () => StartSelecting(t)));
         if (videos.Count > 0)
-            organize.Add(MenuEntry.Act(VideoText.T("vid.remove", "Remove from the library"), () =>
-            {
-                foreach (VideoItem v in videos) Lib.Remove(v);
-                levels.Clear();
-                Refresh();
-            }, VideoText.T("vid.remove_sub", "The files stay; a rescan adds it back")));
+            organize.Add(MenuEntry.Act(VideoText.T("vid.remove", "Remove from the library"), () => RemoveAsk(videos, () => GroupOptions(t)),
+                VideoText.T("vid.remove_sub2", "Forget it, hide it for good, or delete its files")));
         rows.Add(MenuEntry.Group(VideoText.T("vid.m_organize", "Organize"), () => ShowSub(VideoText.T("vid.m_organize", "Organize"), organize.ToList(), () => GroupOptions(t))));
 
         host.ShowMenu(Header(KindId(t), t.Title), rows);
@@ -1634,7 +1683,8 @@ public sealed class VideoLibraryView : Grid
         rows.Add(MenuEntry.Act(VideoText.T("vid.select_several", "Select several…"), () => StartSelecting(grid.Current),
             Music ? VideoText.T("vid.select_several_sub", "To change the artist, category... of many videos at once") : VideoText.T("vid.select_several_sub_movies", "To change the category, favorites... of many videos at once")));
         if (item.Kind != VideoKind.Disc) rows.Add(MenuEntry.Act(VideoText.T("vid.open_folder", "Open its folder in Windows"), () => OpenInExplorer(item.Folder)));
-        rows.Add(MenuEntry.Act(VideoText.T("vid.remove", "Remove from the library"), () => Lib.Remove(item), VideoText.T("vid.remove_sub", "The files stay; a rescan adds it back")));
+        rows.Add(MenuEntry.Act(VideoText.T("vid.remove", "Remove from the library"), () => RemoveAsk(new List<VideoItem> { item }, back),
+            VideoText.T("vid.remove_sub2", "Forget it, hide it for good, or delete its files")));
         ShowSub(VideoText.T("vid.m_organize", "Organize"), rows, back);
     }
 
@@ -2951,6 +3001,9 @@ public sealed class VideoLibraryView : Grid
         {
             new() { Label = VideoText.T("vid.s_resume_ask", "Ask before resuming"), Value = () => OnOff(S.ResumeAsk), KeepOpen = true,
                 Change = _ => { S.ResumeAsk = !S.ResumeAsk; Lib.SaveSettings(); }, Activate = () => { S.ResumeAsk = !S.ResumeAsk; Lib.SaveSettings(); } },
+            // a disc: its own menu, or straight to the film
+            new() { Label = VideoText.T("vid.s_dvd_menu", "Open the DVD menu"), Value = () => OnOff(S.DvdMenu), KeepOpen = true,
+                Change = _ => { S.DvdMenu = !S.DvdMenu; Lib.SaveSettings(); }, Activate = () => { S.DvdMenu = !S.DvdMenu; Lib.SaveSettings(); } },
             Lang(VideoText.T("vid.s_audio_lang", "Preferred audio language"), () => S.AudioLanguage, v => S.AudioLanguage = v, VideoText.T("vid.disc_default", "Disc default")),
             Toggle(VideoText.T("vid.s_hw", "Hardware decoding"), () => S.HardwareDecoding, v => S.HardwareDecoding = v, VideoText.T("vid.s_hw_sub", "Smoother big videos; turn off if the picture breaks up")),
             new() { Label = VideoText.T("vid.s_bg", "Back while a video plays"), KeepOpen = true,

@@ -64,7 +64,8 @@ import com.htpcplayer.remote.ui.corner
 @Composable
 fun LyricsEditor(start: String, position: () -> Long, saving: Boolean, onSave: (String) -> Unit, onClose: () -> Unit, playPause: () -> Unit = {}) {
     var value by remember { mutableStateOf(TextFieldValue(start)) }
-    var tapSync by remember { mutableStateOf(false) }
+    // lyrics with no times at all open straight in tap-to-sync: that is what they need, and the text is one tap away
+    var tapSync by remember { mutableStateOf(start.lines().none { it.trimStart().startsWith("[") }) }
     if (tapSync) {
         // syncing by tapping: the line to mark big, a tap anywhere marks it; then back to the text, with the times
         val cursorLine = value.text.substring(0, value.selection.start.coerceIn(0, value.text.length)).count { it == '\n' }
@@ -96,8 +97,11 @@ fun LyricsEditor(start: String, position: () -> Long, saving: Boolean, onSave: (
         Column(
             Modifier.fillMaxSize().background(Pal.Background).statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.lyrics_edit), color = Pal.Text, fontSize = 20.sp, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                Text(
+                    stringResource(R.string.lyrics_edit), color = Pal.Text, fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                )
                 TextButton(onClick = onClose) { Text(stringResource(R.string.cancel), color = Pal.Secondary) }
                 TextButton(onClick = { onSave(value.text) }, enabled = !saving) {
                     Text(stringResource(if (saving) R.string.saving else R.string.save), color = accent)
@@ -119,7 +123,10 @@ fun LyricsEditor(start: String, position: () -> Long, saving: Boolean, onSave: (
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 // the song's time at the start of the cursor's line (its old time replaced), then the cursor to the next line
                 TextButton(onClick = {
                     val text = value.text

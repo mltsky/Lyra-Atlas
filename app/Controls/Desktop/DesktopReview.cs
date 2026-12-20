@@ -36,6 +36,7 @@ public sealed class DesktopReview : Grid
     private readonly DeskScrollViewer detailScroll = new();
     private readonly TextBlock heading = new() { FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(22, 20, 12, 10) };
     private readonly StackPanel listButtons = new() { Margin = new Thickness(18, 0, 14, 10) };
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly DeskButton close;
     private readonly Border divider = new() { Width = 1, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 16) };
 
@@ -44,6 +45,7 @@ public sealed class DesktopReview : Grid
     private string? selectedId;
     private BitmapSource? coverNow, coverNew;
     private string sizeNow = "", sizeNew = "";
+    private bool libraryPage;   // the "Tag lookups" page: the albums already in the library whose tags were searched (New music: the rest)
     private JsonElement? candidates;   // a search's matches, shown in place of the songs
     private readonly List<(string Choice, string Label, BitmapSource Image)> covers = new();
     private bool coversShown;
@@ -64,7 +66,7 @@ public sealed class DesktopReview : Grid
         close.Click += Close;
 
         Grid layout = new();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(host.Config.ReviewListWidth, 260, 760)), MinWidth = 240, MaxWidth = 800 });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         DockPanel left = new();
         DockPanel.SetDock(heading, Dock.Top);
@@ -73,8 +75,26 @@ public sealed class DesktopReview : Grid
         left.Children.Add(listButtons);
         listScroll.Content = list;
         left.Children.Add(listScroll);
+        floating = DeskFloat.Make(this, card, host.Config, "review");
+        floating.FitInside = true;
+        floating.DragBy(heading);
         layout.Children.Add(left);
         layout.Children.Add(divider);
+        // the list's width follows the mouse on this strip (kept for next time)
+        GridSplitter splitter = new()
+        {
+            Width = 8, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch, Background = Brushes.Transparent,
+            Cursor = Cursors.SizeWE, ResizeBehavior = GridResizeBehavior.PreviousAndCurrent, ResizeDirection = GridResizeDirection.Columns,
+            Margin = new Thickness(-4, 16, 0, 16), ToolTip = L("review.resize"),
+        };
+        Grid.SetColumn(splitter, 1);
+        Panel.SetZIndex(splitter, 5);
+        splitter.DragCompleted += (_, _) =>
+        {
+            host.Config.ReviewListWidth = layout.ColumnDefinitions[0].ActualWidth;
+            host.SaveConfig();
+        };
+        layout.Children.Add(splitter);
 
         DockPanel right = new() { Margin = new Thickness(0, 18, 0, 0) };
         detailScroll.Content = detail;
@@ -107,13 +127,14 @@ public sealed class DesktopReview : Grid
 
     private void SizeCard()
     {
-        card.Width = Math.Max(760, Math.Min(1280, ActualWidth - 60));
-        card.Height = Math.Max(420, Math.Min(900, ActualHeight - 50));
+        card.Width = Math.Max(760, Math.Min(1900, ActualWidth - 30));
+        card.Height = Math.Max(420, Math.Min(1300, ActualHeight - 24));
     }
 
-    public void Open(DesktopLook current)
+    public void Open(DesktopLook current, bool library = false)
     {
         look = current;
+        libraryPage = library;
         release = null;
         selectedId = null;
         candidates = null;
@@ -124,7 +145,7 @@ public sealed class DesktopReview : Grid
         detail.Children.Add(Note(L("tags.loading")));
         Visibility = Visibility.Visible;
         SizeCard();
-        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(180)));
         host.Send(new { cmd = "review_list" });
     }
 
@@ -174,7 +195,7 @@ public sealed class DesktopReview : Grid
         switch (type)
         {
             case "review_list":
-                releases = m.Arr("releases").Select(r => r.Clone()).ToList();
+                releases = m.Arr("releases").Where(r => r.Bool("from_library") == libraryPage).Select(r => r.Clone()).ToList();
                 applying = m.Bool("applying");
                 BuildList();
                 if (selectedId == null || releases.All(r => r.Str("id") != selectedId))
@@ -204,8 +225,8 @@ public sealed class DesktopReview : Grid
                 BuildDetail();
                 return true;
             case "review_candidates":
-                candidates = m.Clone();
-                BuildDetail();
+                candidates = null;
+                host.ShowReleasePicker(m, true, m.Str("id") ?? selectedId ?? "");
                 return true;
             case "review_cover_search_started":
                 covers.RemoveAll(c => c.Choice.StartsWith("candidate:", StringComparison.Ordinal));
@@ -271,7 +292,7 @@ public sealed class DesktopReview : Grid
 
     private void BuildList()
     {
-        heading.Text = applying ? L("review.title_adding") : host.Loc.Format("review.title", releases.Count);
+        heading.Text = applying ? L("review.title_adding") : host.Loc.Format(libraryPage ? "review.title_library" : "review.title", releases.Count);
         listButtons.Children.Clear();
         int ready = releases.Count(r => r.Str("state") == "ready");
         WrapPanel buttons = new();
@@ -288,29 +309,153 @@ public sealed class DesktopReview : Grid
             host.Send(new { cmd = "inbox_check" });
             host.ShowToast(L("tools.inbox_looking"));
         }));
+        // every row folded to its title, or all open again
+        if (releases.Count > 1)
+        {
+            bool allFolded = releases.All(r => folded.Contains(r.Str("id") ?? ""));
+            buttons.Children.Add(Button(L(allFolded ? "review.expand_all" : "review.collapse_all"), () =>
+            {
+                if (allFolded) folded.Clear();
+                else foreach (JsonElement r in releases) folded.Add(r.Str("id") ?? "");
+                BuildList();
+            }));
+        }
+        // the whole list cleared at once: nothing is refused (the files stay, and the next look finds them again)
+        if (releases.Count > 0)
+        {
+            Border clearAll = Button(L("review.clear_all"), null);
+            clearAll.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                DeskMenu.Show(clearAll, look, new List<DeskMenu.Item>
+                {
+                    new(host.Loc.Format("review.clear_all_ask", releases.Count), null),
+                    DeskMenu.Item.Line,
+                    new(L("review.clear_all_go"), () =>
+                    {
+                        host.Send(new { cmd = "review_clear_all" });
+                        selectedId = null;
+                    }, "clear"),
+                    new(L("review.refuse_all_go"), () =>
+                    {
+                        host.Send(new { cmd = "review_refuse_all" });
+                        selectedId = null;
+                    }, "ban"),
+                    new(L("tags.cancel"), () => { }, "close"),
+                });
+            };
+            buttons.Children.Add(clearAll);
+        }
+        // the albums refused before ("_Refused" in the new-music folder) come back to be looked at again
+        buttons.Children.Add(Button(L("review.unrefuse"), () =>
+        {
+            host.Send(new { cmd = "review_unrefuse" });
+            host.ShowToast(L("tools.inbox_looking"));
+        }));
+        // where the new music comes from and where it goes (and what happens to the files it leaves behind)
+        string inbox = host.Config.InboxFolder;
+        string[] destinations = releases.Select(r => r.Str("dest") ?? "").Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (inbox.Length > 0) listButtons.Children.Add(PathLine(L("review.from_folder"), inbox));
+        listButtons.Children.Add(PathLine(L("review.to_folder"), !host.Config.ReviewOrganize ? L("review.dest_stay")
+            : destinations.Length == 0 ? "—" : string.Join("   ·   ", destinations)));
+        WrapPanel deleting = new() { Margin = new Thickness(0, 6, 0, 0) };
+        deleting.Children.Add(Button((host.Config.OrganizeMove ? "☑  " : "☐  ") + L("review.delete_originals"), () =>
+        {
+            host.Config.OrganizeMove = !host.Config.OrganizeMove;
+            host.SaveConfig();
+            BuildList();
+        }));
+        deleting.Children.Add(Button((host.Config.InboxRefused == "recycle" ? "☑  " : "☐  ") + L("review.delete_refused"), () =>
+        {
+            host.Config.InboxRefused = host.Config.InboxRefused == "recycle" ? "move" : "recycle";
+            host.SaveConfig();
+            BuildList();
+        }));
+        listButtons.Children.Add(deleting);
         listButtons.Children.Add(buttons);
+        // the filter: the albums of the queue narrowed by what is typed (kept as it is while the list is rebuilt)
+        if (filterBox == null)
+        {
+            filterBox = new TextBox
+            {
+                FontSize = 13, FontFamily = look.Font, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1), ToolTip = L("review.filter"),
+            };
+            filterBox.TextChanged += (_, _) => BuildRows();
+        }
+        filterBox.Foreground = look.TextBrush;
+        filterBox.CaretBrush = look.TextBrush;
+        filterBox.Background = look.HoverBrush;
+        filterBox.BorderBrush = look.DividerBrush;
+        if (releases.Count > 3 || filterBox.Text.Length > 0) listButtons.Children.Add(filterBox);
+        BuildRows();
+    }
 
+    private TextBox? filterBox;
+
+    /// <summary>A line naming a folder ("From: …"), the folder itself shown in full under a click-to-copy tooltip.</summary>
+    private TextBlock PathLine(string name, string path) => new()
+    {
+        Text = name + ":  " + path, FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis,
+        ToolTip = path, Margin = new Thickness(0, 0, 0, 3),
+    };
+    private readonly HashSet<string> folded = new();
+
+    private void BuildRows()
+    {
         list.Children.Clear();
+        string[] words = SearchText.Normalize(filterBox?.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        List<JsonElement> shown = words.Length == 0 ? releases
+            : releases.Where(r => { string hay = SearchText.Normalize((r.Str("album") ?? "") + " " + (r.Str("artist") ?? "")); return words.All(hay.Contains); }).ToList();
         if (releases.Count == 0) list.Children.Add(Note(L("review.empty")));
-        foreach (JsonElement r in releases)
+        else if (shown.Count == 0) list.Children.Add(Note(L("review.filter_none")));
+        foreach (JsonElement r in shown)
         {
             string id = r.Str("id") ?? "";
             bool on = id == selectedId;
             StackPanel inside = new();
             string year = r.Str("year") ?? "";
-            inside.Children.Add(new TextBlock
+            bool isFolded = folded.Contains(id);
+            // the title line, with the fold arrow at its end
+            DockPanel titleLine = new() { LastChildFill = true };
+            TextBlock arrow = new()
+            {
+                Text = isFolded ? "▸" : "▾", FontSize = 13, FontFamily = look.Font, Foreground = look.DimBrush, Cursor = Cursors.Hand,
+                Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = L(isFolded ? "review.expand" : "review.collapse"),
+            };
+            arrow.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (!folded.Remove(id)) folded.Add(id);
+                BuildList();
+            };
+            DockPanel.SetDock(arrow, Dock.Right);
+            titleLine.Children.Add(arrow);
+            titleLine.Children.Add(new TextBlock
             {
                 Text = (r.Str("album") ?? "") + (year.Length > 0 ? "  (" + year + ")" : ""), FontSize = 13.5, FontWeight = FontWeights.SemiBold,
                 FontFamily = look.Font, Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis,
             });
-            inside.Children.Add(new TextBlock { Text = r.Str("artist") ?? "", FontSize = 12.5, FontFamily = look.Font, Foreground = look.SecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
-            string mb = (r.Str("mb") ?? "").Length > 0 ? L(r.Bool("mb_suggested") ? "review.mb_suggested_short" : "review.mb_chosen_short") : L("review.mb_none_short");
-            string state = r.Str("state") ?? "new";
-            inside.Children.Add(new TextBlock
+            inside.Children.Add(titleLine);
+            if (!isFolded)
             {
-                Text = string.Join(" · ", host.Loc.Format("review.songs", (int)r.Num("count")), mb, L("review.state_" + state)), FontSize = 11.5,
-                FontFamily = look.Font, Foreground = state == "ready" ? look.AccentBrush : look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+                inside.Children.Add(new TextBlock { Text = r.Str("artist") ?? "", FontSize = 12.5, FontFamily = look.Font, Foreground = look.SecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+                string mb = (r.Str("mb") ?? "").Length > 0 ? L(r.Bool("mb_suggested") ? "review.mb_suggested_short" : "review.mb_chosen_short") : L("review.mb_none_short");
+                string state = r.Str("state") ?? "new";
+                inside.Children.Add(new TextBlock
+                {
+                    Text = string.Join(" · ", host.Loc.Format("review.songs", (int)r.Num("count")), mb, L("review.state_" + state)), FontSize = 11.5,
+                    FontFamily = look.Font, Foreground = state == "ready" ? look.AccentBrush : look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                // where the songs came from (the new-music folder it was found in)
+                string folder = r.Str("folder") ?? "";
+                if (folder.Length > 0)
+                    inside.Children.Add(new TextBlock
+                    {
+                        Text = "📁 " + ShortFolder(folder), FontSize = 11, FontFamily = look.Font, Foreground = look.DimBrush, ToolTip = folder,
+                        TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0),
+                    });
+            }
             Border row = new()
             {
                 Child = inside, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 2), CornerRadius = new CornerRadius(DesktopLook.R(7)),
@@ -323,6 +468,38 @@ public sealed class DesktopReview : Grid
                 row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
             }
             row.MouseLeftButtonUp += (_, _) => { if (id != selectedId) Select(id); };
+            // drag one release onto another: its songs join it (the two were one album the tagger split)
+            Point? pressedAt = null;
+            row.PreviewMouseLeftButtonDown += (_, e) => pressedAt = e.GetPosition(row);
+            row.MouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || pressedAt is not Point p0) return;
+                Point now = e.GetPosition(row);
+                if (Math.Abs(now.X - p0.X) < 6 && Math.Abs(now.Y - p0.Y) < 6) return;
+                pressedAt = null;
+                DragDrop.DoDragDrop(row, new DataObject("lyra-release", id), DragDropEffects.Move);
+            };
+            row.AllowDrop = true;
+            row.DragEnter += (_, e) => { if (e.Data.GetDataPresent("lyra-release")) row.Background = look.HoverBrush; };
+            row.DragLeave += (_, _) => row.Background = on ? look.HoverBrush : Brushes.Transparent;
+            row.DragOver += (_, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent("lyra-release") && (string)e.Data.GetData("lyra-release")! != id ? DragDropEffects.Move : DragDropEffects.None;
+                e.Handled = true;
+            };
+            row.Drop += (_, e) =>
+            {
+                e.Handled = true;
+                if (!e.Data.GetDataPresent("lyra-release")) return;
+                string from = (string)e.Data.GetData("lyra-release")!;
+                if (from == id) return;
+                string? mbId = r.Str("mb");
+                host.Send(new { cmd = "review_join", from, into = id });
+                selectedId = id;
+                host.Send(new { cmd = "review_get", id });
+                if (!string.IsNullOrEmpty(mbId)) host.Send(new { cmd = "review_choose", id, mbid = mbId });
+                host.ShowToast(L("review.joined"));
+            };
             list.Children.Add(row);
         }
     }
@@ -356,6 +533,18 @@ public sealed class DesktopReview : Grid
             Text = string.Join(" · ", new[] { r.Str("artist") ?? "", year, host.Loc.Format("review.songs", (int)r.Num("count")), L("category." + category) }.Where(x => x.Length > 0)),
             FontSize = 13, FontFamily = look.Font, Foreground = look.SecondaryBrush, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
         });
+        if ((r.Str("folder") ?? "") is { Length: > 0 } source)
+            names.Children.Add(new TextBlock
+            {
+                Text = "📁 " + L("review.source") + ": " + source, FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush,
+                Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
+            });
+        if ((r.Str("dest") ?? "") is { Length: > 0 } dest && host.Config.ReviewOrganize)
+            names.Children.Add(new TextBlock
+            {
+                Text = "➜ " + L("review.to_folder") + ": " + dest, FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush,
+                Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap,
+            });
         string mb = r.Str("mb") ?? "";
         names.Children.Add(new TextBlock
         {
@@ -377,9 +566,15 @@ public sealed class DesktopReview : Grid
             e.Handled = true;
             List<DeskMenu.Item> items = new[] { "musicbrainz", "vgmdb", "discogs" }.Select(s => new DeskMenu.Item(L("review.search_" + s), () =>
             {
-                host.ShowToast(L("review.mb_searching"));
+                host.ShowReleaseSearching(L("review.mb_searching"));
                 host.Send(new { cmd = "review_search", id, source = s });
             }, "search")).ToList();
+            // by what the first song sounds like (AcoustID), then the releases it is on
+            items.Insert(1, new DeskMenu.Item(L("review.search_fingerprint"), () =>
+            {
+                host.ShowReleaseSearching(L("tags.by_sound_listening"));
+                host.Send(new { cmd = "review_search", id, source = "musicbrainz", method = "fingerprint" });
+            }, "search"));
             if (mb.Length > 0) items.Add(new DeskMenu.Item(L("review.mb_clear"), () => host.Send(new { cmd = "review_clear_mb", id }), "clear"));
             DeskMenu.Show(search, look, items);
         };
@@ -498,6 +693,8 @@ public sealed class DesktopReview : Grid
 
         // the songs: their number, title, artist and disc, edited in place (a change in the accent)
         detail.Children.Add(Group(L("review.songs_menu") + "  ·  " + L("review.changed_mark")));
+        if (r.Arr("mb_tracks").Any()) detail.Children.Add(new TextBlock { Text = L("review.match_tip"), FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush, Margin = new Thickness(2, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
+        List<JsonElement> mbTracks = r.Arr("mb_tracks").ToList();
         foreach (JsonElement t in r.Arr("tracks"))
         {
             string path = t.Str("path") ?? "";
@@ -517,8 +714,73 @@ public sealed class DesktopReview : Grid
                 Grid.SetColumn(box, column++);
                 row.Children.Add(box);
             }
-            detail.Children.Add(row);
-            detail.Children.Add(new TextBlock { Text = t.Str("file") ?? "", FontSize = 11, FontFamily = look.Font, Foreground = look.DimBrush, Margin = new Thickness(8, -2, 0, 6), TextTrimming = TextTrimming.CharacterEllipsis });
+            // the file's name, and which track of the chosen release it is matched to: drag a song onto another to swap their
+            // tracks, or click the match to pick any track of the release for it
+            StackPanel one = new() { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 0) };
+            one.Children.Add(row);
+            DockPanel under = new() { Margin = new Thickness(8, -2, 0, 6) };
+            int matched = (int)t.Num("match");
+            if (mbTracks.Count > 0)
+            {
+                TextBlock match = new()
+                {
+                    Text = "⇄ " + (matched >= 0 && matched < mbTracks.Count ? mbTracks[matched].Str("number") + "  " + mbTracks[matched].Str("title") : L("review.no_match")),
+                    FontSize = 11.5, FontFamily = look.Font, Foreground = matched >= 0 ? look.AccentBrush : look.DimBrush, Cursor = Cursors.Hand,
+                    Margin = new Thickness(14, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = L("review.match_tip"),
+                };
+                DockPanel.SetDock(match, Dock.Right);
+                match.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    List<DeskMenu.Item> pick = new() { new(L("review.match_pick"), null), DeskMenu.Item.Line };
+                    foreach (JsonElement mt in mbTracks)
+                    {
+                        int index = (int)mt.Num("i");
+                        pick.Add(new((index == matched ? "✓  " : "") + mt.Str("number") + "  " + mt.Str("title"), () => host.Send(new { cmd = "review_assign", id, path, index }), "queue"));
+                    }
+                    pick.Add(DeskMenu.Item.Line);
+                    pick.Add(new(L("review.no_match"), () => host.Send(new { cmd = "review_assign", id, path, index = -1 }), "clear"));
+                    DeskMenu.Show(match, look, pick);
+                };
+                under.Children.Add(match);
+            }
+            if (mbTracks.Count > 0)
+                under.Children.Add(new TextBlock { Text = "⠿", FontSize = 14, FontFamily = look.Font, Foreground = look.SecondaryBrush, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+            under.Children.Add(new TextBlock { Text = t.Str("file") ?? "", FontSize = 11, FontFamily = look.Font, Foreground = look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+            one.Children.Add(under);
+            if (mbTracks.Count > 0)
+            {
+                Point? pressedAt = null;
+                // (grabbed by the line with the file's name, so the text boxes above still select text)
+                under.Background = Brushes.Transparent;
+                under.Cursor = Cursors.SizeAll;
+                under.PreviewMouseLeftButtonDown += (_, e) => pressedAt = e.GetPosition(under);
+                under.MouseMove += (_, e) =>
+                {
+                    if (e.LeftButton != MouseButtonState.Pressed || pressedAt is not Point p0) return;
+                    Point now = e.GetPosition(under);
+                    if (Math.Abs(now.X - p0.X) < 6 && Math.Abs(now.Y - p0.Y) < 6) return;
+                    pressedAt = null;
+                    DragDrop.DoDragDrop(one, new DataObject("lyra-review-song", path), DragDropEffects.Move);
+                };
+                one.AllowDrop = true;
+                one.DragOver += (_, e) =>
+                {
+                    e.Effects = e.Data.GetDataPresent("lyra-review-song") && (string)e.Data.GetData("lyra-review-song")! != path ? DragDropEffects.Move : DragDropEffects.None;
+                    e.Handled = true;
+                };
+                one.DragEnter += (_, e) => { if (e.Data.GetDataPresent("lyra-review-song")) one.Background = look.HoverBrush; };
+                one.DragLeave += (_, _) => one.Background = Brushes.Transparent;
+                one.Drop += (_, e) =>
+                {
+                    e.Handled = true;
+                    one.Background = Brushes.Transparent;
+                    if (!e.Data.GetDataPresent("lyra-review-song")) return;
+                    string from = (string)e.Data.GetData("lyra-review-song")!;
+                    if (from != path) host.Send(new { cmd = "review_swap", id, a = from, b = path });
+                };
+            }
+            detail.Children.Add(one);
         }
     }
 
@@ -580,6 +842,13 @@ public sealed class DesktopReview : Grid
     {
         Text = text.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = look.AccentBrush, Margin = new Thickness(0, 20, 0, 8),
     };
+
+    /// <summary>The last two folders of a path ("Soulseek\\complete\\Kiss (2012)" → "complete\\Kiss (2012)").</summary>
+    private static string ShortFolder(string path)
+    {
+        string[] parts = path.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length <= 2 ? path : string.Join("\\", parts[^2..]);
+    }
 
     private TextBlock Note(string text) => new()
     {

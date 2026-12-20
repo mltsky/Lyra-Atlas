@@ -18,6 +18,10 @@ public sealed class SpectrumView : FrameworkElement
     private bool hooked;
 
     public string Shape { get; set; } = "bars";           // bars | mirror | line | dots | blocks | circle
+    /// <summary>The bands run out from the middle of the width to both sides (each one drawn twice).</summary>
+    public bool Mirrored { get; set; }
+    /// <summary>The bars grow from a middle line, up and down, instead of standing on the floor.</summary>
+    public bool Centred { get; set; }
     public string ColorMode { get; set; } = "accent";     // accent | gradient | white | rainbow
     public Color Accent { get; set; } = Colors.DodgerBlue;
     public Color Secondary { get; set; } = Colors.White;
@@ -125,10 +129,19 @@ public sealed class SpectrumView : FrameworkElement
         if (w <= 4 || h <= 4 || count <= 0) return;
 
         int n = count;
-        double slot = w / n;
+        // mirrored: each band is drawn on both sides of the middle, so every band has half the width
+        double slot = Mirrored ? w / (2.0 * n) : w / n;
         double bar = Math.Max(1.5, slot * (Shape == "dots" ? 0.8 : 0.68));
+        // the left edge of band i — two of them when it is mirrored
+        double[] Xs(int i)
+        {
+            double inset = (slot - bar) / 2;
+            if (!Mirrored) return new[] { i * slot + inset };
+            return new[] { w / 2 + i * slot + inset, w / 2 - (i + 1) * slot + inset };
+        }
 
-        switch (Shape)
+        // standing bars kept in the middle are the mirrored shape
+        switch (Shape == "bars" && Centred ? "mirror" : Shape)
         {
             case "line":
                 DrawLine(dc, w, h, n);
@@ -146,13 +159,15 @@ public sealed class SpectrumView : FrameworkElement
                 for (int i = 0; i < n; i++)
                 {
                     double bh = Math.Max(2, shown[i] * h * 0.5);
-                    double x = i * slot + (slot - bar) / 2;
-                    dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h / 2 - bh, bar, bh * 2), bar / 2, bar / 2);
-                    if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
+                    foreach (double x in Xs(i))
                     {
-                        double ph = peaks[i] * h * 0.5;
-                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 - ph - 2, bar, 2));
-                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 + ph, bar, 2));
+                        dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h / 2 - bh, bar, bh * 2), bar / 2, bar / 2);
+                        if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
+                        {
+                            double ph = peaks[i] * h * 0.5;
+                            dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 - ph - 2, bar, 2));
+                            dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h / 2 + ph, bar, 2));
+                        }
                     }
                 }
                 return;
@@ -165,14 +180,19 @@ public sealed class SpectrumView : FrameworkElement
                     for (int i = 0; i < n; i++)
                     {
                         int rows = (int)(shown[i] * (h / step));
-                        double x = i * slot + (slot - bar) / 2;
                         Brush brush = BrushFor(i, n, shown[i]);
-                        for (int r = 0; r < rows; r++)
-                        {
-                            double y = h - (r + 1) * step;
-                            if (Shape == "dots") dc.DrawEllipse(brush, null, new Point(x + bar / 2, y + cell / 2), cell / 2, cell / 2);
-                            else dc.DrawRectangle(brush, null, new Rect(x, y + 1, bar, step - 2));
-                        }
+                        foreach (double x in Xs(i))
+                            for (int r = 0; r < rows; r++)
+                            {
+                                // in the middle: half the rows above the line, half below
+                                double y = Centred ? h / 2 - (r + 1) * step / 2 : h - (r + 1) * step;
+                                if (Shape == "dots") dc.DrawEllipse(brush, null, new Point(x + bar / 2, y + cell / 2), cell / 2, cell / 2);
+                                else dc.DrawRectangle(brush, null, new Rect(x, y + 1, bar, step - 2));
+                                if (!Centred) continue;
+                                double low = h / 2 + r * step / 2;
+                                if (Shape == "dots") dc.DrawEllipse(brush, null, new Point(x + bar / 2, low + cell / 2), cell / 2, cell / 2);
+                                else dc.DrawRectangle(brush, null, new Rect(x, low + 1, bar, step - 2));
+                            }
                     }
                     return;
                 }
@@ -181,10 +201,12 @@ public sealed class SpectrumView : FrameworkElement
                 for (int i = 0; i < n; i++)
                 {
                     double bh = Math.Max(2, shown[i] * h);
-                    double x = i * slot + (slot - bar) / 2;
-                    dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h - bh, bar, bh), bar / 2, bar / 2);
-                    if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
-                        dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h - peaks[i] * h - 3, bar, 2.5));
+                    foreach (double x in Xs(i))
+                    {
+                        dc.DrawRoundedRectangle(BrushFor(i, n, shown[i]), null, new Rect(x, h - bh, bar, bh), bar / 2, bar / 2);
+                        if (ShowPeaks && peaks[i] > shown[i] + 0.01f)
+                            dc.DrawRectangle(BrushFor(i, n, peaks[i]), null, new Rect(x, h - peaks[i] * h - 3, bar, 2.5));
+                    }
                 }
                 return;
         }

@@ -78,6 +78,43 @@ public sealed class MediaServerLink : IDisposable
     /// <summary>Its own folder for what it keeps (converted songs, pictures, the files' details).</summary>
     public string DataDir => Path.Combine(AppConfig.DataDir, "plugin-data", Plugin.Manifest.Id);
 
+    /// <summary>Where the videos converted for phones are kept (the server's own cache).</summary>
+    public string ConvertedDir => Path.Combine(DataDir, "cache", "transcoded");
+
+    /// <summary>How much space they take, in bytes.</summary>
+    public long ConvertedSize()
+    {
+        try
+        {
+            return Directory.Exists(ConvertedDir)
+                ? new DirectoryInfo(ConvertedDir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Deletes them (the ones in use are kept: the server has them open). How many went.</summary>
+    public int DeleteConverted()
+    {
+        int gone = 0;
+        try
+        {
+            if (!Directory.Exists(ConvertedDir)) return 0;
+            foreach (FileInfo f in new DirectoryInfo(ConvertedDir).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                try { f.Delete(); gone++; }
+                catch { /* in use: it stays */ }
+            }
+        }
+        catch
+        {
+            // (nothing to delete)
+        }
+        return gone;
+    }
+
     private void Raise()
     {
         if (!changedLater.IsEnabled) changedLater.Start();

@@ -95,9 +95,27 @@ public sealed class SourceDownload
     public string Message { get; set; } = "";
     public string CurrentFile { get; set; } = "";
     public string MovedTo { get; set; } = "";
+    public List<SourceFile> Items { get; init; } = new();   // the files asked for (kept so it can go on after the app was closed)
 
     public bool Active => State is "queued" or "waiting" or "downloading";
     public double Fraction => Total > 0 ? Math.Clamp((double)Bytes / Total, 0, 1) : 0;
+}
+
+/// <summary>One upload (a file somebody asked for from what is shared).</summary>
+public sealed class SourceUpload
+{
+    public string Id { get; init; } = "";
+    public string User { get; init; } = "";
+    public string File { get; init; } = "";       // the name they asked for (with its folders)
+    public long Size { get; init; }
+    public string State { get; set; } = "queued";  // queued | sending | done | failed | cancelled
+    public long Sent { get; set; }
+    public double Speed { get; set; }
+    public string Message { get; set; } = "";
+    public DateTime When { get; set; } = DateTime.Now;
+
+    public bool Active => State is "queued" or "sending";
+    public double Fraction => Size > 0 ? Math.Clamp((double)Sent / Size, 0, 1) : 0;
 }
 
 /// <summary>
@@ -155,6 +173,8 @@ public sealed class MusicSource : IDisposable
     public int SharedFiles { get; private set; }
     public int SharedFolders { get; private set; }
     public int Uploading { get; private set; }
+    public List<SourceUpload> Uploads { get; } = new();          // the ones going on, then the history (newest first)
+    public HashSet<string> Banned { get; } = new(StringComparer.OrdinalIgnoreCase);   // people who may not download from here
     public int UploadsDone { get; private set; }
 
     /// <summary>The last time it was used (a window open, a search, a download...): an unused program is stopped.</summary>
@@ -221,6 +241,8 @@ public sealed class MusicSource : IDisposable
                 settings = PluginSettings.All(Plugin),
                 download_dir = DownloadRoot,
             });
+            LoadUploadFiles();
+            program.Send(new { cmd = "bans", users = Banned.ToList() });
             State = "connecting";
         }
         catch (Exception ex)
@@ -270,7 +292,8 @@ public sealed class MusicSource : IDisposable
     }
 
     /// <summary>Downloads an album: its songs, covers, booklets and logs (not other files).</summary>
-    public SourceDownload Download(SourceFolder folder)
+    /// <param name="only">Which files to take (their full names); null: everything worth having in the folder.</param>
+    public SourceDownload Download(SourceFolder folder, IReadOnlyCollection<string>? only = null)
     {
         Touch();
         SourceDownload? already = Downloads.FirstOrDefault(d => d.Folder.Key == folder.Key && (d.Active || d.State is "done" or "moved"));
@@ -278,13 +301,15 @@ public sealed class MusicSource : IDisposable
         string id = "d" + Interlocked.Increment(ref nextId) + "-" + DateTime.UtcNow.ToString("HHmmss");
         string safe = string.Concat(folder.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
         if (safe.Length == 0) safe = "album";
-        List<SourceFile> files = folder.Files.Where(f => f.Wanted).ToList();
+        List<SourceFile> files = folder.Files.Where(f => f.Wanted && (only == null || only.Contains(f.Name))).ToList();
+        if (files.Count == 0) files = folder.Files.Where(f => f.Wanted).ToList();
         SourceDownload download = new()
         {
             Id = id, Folder = folder, LocalFolder = Path.Combine(DownloadRoot, id, safe),
-            Files = files.Count, Total = files.Sum(f => f.Size),
+            Files = files.Count, Total = files.Sum(f => f.Size), Items = files,
         };
         Downloads.Insert(0, download);
+        SavePending();
         if (!program.Running) Start(AppVersion);
         program.Send(new
         {
@@ -295,14 +320,159 @@ public sealed class MusicSource : IDisposable
         return download;
     }
 
+    // ---- downloads that go on after the app was closed: what is still being downloaded is kept in a file, and asked for again
+    //      when the app opens (the part of each file already there is kept: the program goes on from where it stopped)
+    private string PendingFile => Path.Combine(DownloadRoot, "pending.json");
+
+    private void SavePending()
+    {
+        try
+        {
+            var jobs = Downloads.Where(d => d.Active).Select(d => new
+            {
+                id = d.Id, user = d.Folder.User, folder = d.Folder.Folder, local = d.LocalFolder, total = d.Total,
+                files = d.Items.Select(f => new { name = f.Name, size = f.Size }).ToList(),
+            }).ToList();
+            Directory.CreateDirectory(DownloadRoot);
+            if (jobs.Count == 0) { if (File.Exists(PendingFile)) File.Delete(PendingFile); return; }
+            File.WriteAllText(PendingFile, System.Text.Json.JsonSerializer.Serialize(jobs));
+        }
+        catch { /* not saved: the downloads still run now */ }
+    }
+
+    /// <summary>There are downloads left from the last time.</summary>
+    public bool HasPending => File.Exists(PendingFile);
+
+    /// <summary>Asks again for the downloads that were not finished when the app was closed.</summary>
+    public void ResumePending()
+    {
+        try
+        {
+            if (!File.Exists(PendingFile)) return;
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(PendingFile));
+            bool any = false;
+            foreach (System.Text.Json.JsonElement job in doc.RootElement.EnumerateArray())
+            {
+                string id = Str(job, "id");
+                if (id.Length == 0 || Downloads.Any(d => d.Id == id)) continue;
+                SourceFolder folder = new() { User = Str(job, "user"), Folder = Str(job, "folder") };
+                List<SourceFile> items = new();
+                if (job.TryGetProperty("files", out System.Text.Json.JsonElement list) && list.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    foreach (System.Text.Json.JsonElement f in list.EnumerateArray())
+                    {
+                        SourceFile file = new() { Name = Str(f, "name"), Size = Long(f, "size") };
+                        items.Add(file);
+                        folder.Files.Add(file);
+                    }
+                if (items.Count == 0) continue;
+                SourceDownload download = new()
+                {
+                    Id = id, Folder = folder, LocalFolder = Str(job, "local"), Files = items.Count, Total = items.Sum(f => f.Size), Items = items,
+                };
+                Downloads.Add(download);
+                if (!program.Running) Start(AppVersion);
+                program.Send(new
+                {
+                    cmd = "download", id, user = folder.User, folder = folder.Folder, dest = download.LocalFolder,
+                    files = items.Select(f => new { name = f.Name, size = f.Size }).ToList(),
+                });
+                any = true;
+            }
+            if (any) Raise();
+        }
+        catch { /* unreadable: left alone */ }
+    }
+
     /// <summary>The app's version (for the program's start message).</summary>
     public static string AppVersion { get; set; } = "";
+
+    // ---- uploads: the list of what is being sent and what was, and who may not download
+
+    private string UploadHistoryFile => Path.Combine(DownloadRoot, "uploads.json");
+    private string BannedFile => Path.Combine(DownloadRoot, "banned.json");
+
+    /// <summary>Reads the history and the banned list (once, when the program starts).</summary>
+    private void LoadUploadFiles()
+    {
+        try
+        {
+            if (Uploads.Count == 0 && File.Exists(UploadHistoryFile))
+                foreach (System.Text.Json.JsonElement e in System.Text.Json.JsonDocument.Parse(File.ReadAllText(UploadHistoryFile)).RootElement.EnumerateArray())
+                    Uploads.Add(new SourceUpload
+                    {
+                        Id = Str(e, "id"), User = Str(e, "user"), File = Str(e, "file"), Size = Long(e, "size"), State = Str(e, "state"),
+                        Sent = Long(e, "sent"), Message = Str(e, "message"), When = DateTime.TryParse(Str(e, "when"), out DateTime w) ? w : DateTime.Now,
+                    });
+            if (Banned.Count == 0 && File.Exists(BannedFile))
+                foreach (System.Text.Json.JsonElement e in System.Text.Json.JsonDocument.Parse(File.ReadAllText(BannedFile)).RootElement.EnumerateArray())
+                    if (e.GetString() is { Length: > 0 } name) Banned.Add(name);
+        }
+        catch { /* unreadable: starts empty */ }
+    }
+
+    private void SaveUploadHistory()
+    {
+        try
+        {
+            // (the finished ones only, the last 300)
+            List<SourceUpload> done = Uploads.Where(u => !u.Active).Take(300).ToList();
+            while (Uploads.Count(u => !u.Active) > 300) Uploads.RemoveAt(Uploads.FindLastIndex(u => !u.Active));
+            Directory.CreateDirectory(DownloadRoot);
+            File.WriteAllText(UploadHistoryFile, System.Text.Json.JsonSerializer.Serialize(done.Select(u => new
+            {
+                id = u.Id, user = u.User, file = u.File, size = u.Size, state = u.State, sent = u.Sent, message = u.Message, when = u.When.ToString("o"),
+            })));
+        }
+        catch { /* not saved */ }
+    }
+
+    public void CancelUpload(SourceUpload upload)
+    {
+        Touch();
+        if (upload.Active) program.Send(new { cmd = "upload_cancel", id = upload.Id });
+    }
+
+    /// <summary>The person may not download from here any more (what is being sent to them stops).</summary>
+    public void Ban(string user)
+    {
+        if (user.Length == 0) return;
+        Banned.Add(user);
+        SaveBanned();
+    }
+
+    public void Unban(string user)
+    {
+        Banned.Remove(user);
+        SaveBanned();
+    }
+
+    private void SaveBanned()
+    {
+        try
+        {
+            Directory.CreateDirectory(DownloadRoot);
+            File.WriteAllText(BannedFile, System.Text.Json.JsonSerializer.Serialize(Banned.ToList()));
+        }
+        catch { /* not saved */ }
+        if (program.Running) program.Send(new { cmd = "bans", users = Banned.ToList() });
+        Raise();
+    }
+
+    /// <summary>Forgets the uploads that are over (the ones being sent stay).</summary>
+    public void ClearUploadHistory()
+    {
+        Uploads.RemoveAll(u => !u.Active);
+        SaveUploadHistory();
+        try { if (File.Exists(UploadHistoryFile)) File.Delete(UploadHistoryFile); } catch { /* left */ }
+        Raise();
+    }
 
     public void Cancel(SourceDownload download)
     {
         Touch();
         if (download.Active) program.Send(new { cmd = "download_cancel", id = download.Id });
         download.State = "cancelled";
+        SavePending();
         Raise();
     }
 
@@ -388,6 +558,7 @@ public sealed class MusicSource : IDisposable
                 if (m.TryGetProperty("place", out _)) d.Place = Int(m, "place");
                 d.CurrentFile = Str(m, "file");
                 d.Message = Str(m, "message");
+                if (state is "done" or "failed" or "cancelled") SavePending();
                 if (state == "done") Finished?.Invoke(d);
                 else if (state == "failed") Notice?.Invoke(d.Folder.Name + ": " + d.Message);
                 break;
@@ -396,6 +567,21 @@ public sealed class MusicSource : IDisposable
                 SharedFiles = Int(m, "files");
                 SharedFolders = Int(m, "folders");
                 break;
+            case "upload":
+            {
+                SourceUpload? u = Uploads.FirstOrDefault(x => x.Id == Str(m, "id"));
+                if (u == null)
+                {
+                    u = new SourceUpload { Id = Str(m, "id"), User = Str(m, "user"), File = Str(m, "file"), Size = Long(m, "size") };
+                    Uploads.Insert(0, u);
+                }
+                u.State = Str(m, "state");
+                u.Sent = Long(m, "sent");
+                u.Speed = Long(m, "speed");
+                u.Message = Str(m, "message");
+                if (!u.Active) { u.When = DateTime.Now; SaveUploadHistory(); }
+                break;
+            }
             case "uploads":
                 Uploading = Int(m, "active");
                 UploadsDone = Int(m, "done");
@@ -417,6 +603,7 @@ public sealed class MusicSource : IDisposable
         }
         Searching = false;
         Uploading = 0;
+        foreach (SourceUpload u in Uploads.Where(u => u.Active)) { u.State = "cancelled"; u.Message = "stopped"; }
         foreach (SourceDownload d in Downloads.Where(d => d.Active))
         {
             d.State = "failed";

@@ -14,7 +14,7 @@ namespace HtpcPlayer.Controls;
 /// </summary>
 public sealed class MiniLibraryPage : MiniPage
 {
-    private enum Kind { Artists, Albums, Tracks, ArtistAlbums, AlbumTracks, Periods, PeriodComposers }
+    private enum Kind { Artists, Albums, Tracks, ArtistAlbums, AlbumTracks, Periods, PeriodComposers, Titles }
     private enum CellType { None, Artist, Album, Track }
     /// <summary>Source: which albums an Albums list shows ("main"; classical's Albums tab: "second", the real albums, its works being the third tab).</summary>
     private sealed record ViewState(Kind Kind, ArtistEntry? Artist = null, AlbumInfo? Album = null, string Source = "main");
@@ -45,6 +45,195 @@ public sealed class MiniLibraryPage : MiniPage
     private CellType cellType;
 
     private bool Searching => query.Length > 0;
+
+    // classical: the periods as buttons over the composers (they were a tab of their own before). Empty: every period.
+    private readonly StackPanel periodRow = new() { Orientation = Orientation.Horizontal };
+    private readonly ScrollViewer periodScroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Margin = new Thickness(6, 0, 6, 6), Focusable = false,
+    };
+    private string periodPicked = "";
+    private int periodOn;          // the button the keys are on
+    private bool onPeriods;        // the keys are up in the buttons, not down in the list
+
+    // a work played on more than one release: a button for each, over its tracks (the desktop panel has the same)
+    private readonly StackPanel releaseRow = new() { Orientation = Orientation.Horizontal };
+    private readonly ScrollViewer releaseScroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Margin = new Thickness(6, 0, 6, 6), Focusable = false,
+    };
+    private List<int> releaseSections = new();
+    private int? shownSection;     // null: every recording of the work
+    private int releaseOn;
+    private bool onReleases;
+
+    /// <summary>
+    /// A work's releases as buttons over its tracks: the year and who plays it. The chosen one shows only its own tracks;
+    /// choosing it again shows them all. The strip is dragged sideways, and the keys walk it like the period buttons.
+    /// </summary>
+    private void BuildReleases()
+    {
+        AlbumInfo? work = view.Kind == Kind.AlbumTracks ? view.Album : null;
+        releaseSections = work is { IsWork: true }
+            ? work.Tracks.Select(work.SectionOf).Distinct().OrderBy(s => s).ToList()
+            : new List<int>();
+        bool show = releaseSections.Count > 1;
+        releaseScroll.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        releaseRow.Children.Clear();
+        if (!show || work == null)
+        {
+            onReleases = false;
+            shownSection = null;
+            return;
+        }
+        if (shownSection is int had && !releaseSections.Contains(had)) shownSection = null;   // (another work: all of it again)
+        ScreenTheme style = Host.Style;
+        releaseOn = Math.Clamp(releaseOn, 0, releaseSections.Count - 1);
+        for (int i = 0; i < releaseSections.Count; i++)
+        {
+            int section = releaseSections[i];
+            LibTrack? first = work.Tracks.FirstOrDefault(t => work.SectionOf(t) == section);
+            if (first == null) continue;
+            bool on = shownSection == section;
+            bool under = onReleases && i == releaseOn;
+            string who = first.Orchestra.Length > 0 ? first.Orchestra : first.Conductor.Length > 0 ? first.Conductor : first.Artist;
+            string label = first.Year.Length >= 4 ? first.Year[..4] + (who.Length > 0 ? " · " + who : "") : who.Length > 0 ? who : first.Album;
+            TextBlock text = new()
+            {
+                Text = label, FontSize = 12.5, FontFamily = style.TitleFont, MaxWidth = 190,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = on ? OnAccent(style) : style.DimBrush,
+            };
+            Border chip = new()
+            {
+                Child = text, Padding = new Thickness(9, 4, 9, 5), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand,
+                CornerRadius = new CornerRadius(10),
+                Background = on ? style.AccentBrush : under ? new SolidColorBrush(Color.FromArgb(0x2E, 255, 255, 255)) : Brushes.Transparent,
+                BorderThickness = new Thickness(under ? 2 : 1),
+                BorderBrush = under ? style.FrameBrush : on ? style.AccentBrush : style.DimBrush,
+            };
+            if (under && !on) text.Foreground = style.TextBrush;
+            int which = i;
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                releaseOn = which;
+                shownSection = shownSection == section ? null : section;
+                ShowView(0);
+            };
+            releaseRow.Children.Add(chip);
+            if (under) chip.Loaded += (_, _) => chip.BringIntoView();
+        }
+    }
+
+    private string backdropKey = "";
+
+    /// <summary>
+    /// The page's own background: an opened album's artwork (a work: the recording being shown), or an artist's,
+    /// composer's, franchise's or title's picture. Anywhere else the playing song's background comes back.
+    /// </summary>
+    private void PageBackdrop()
+    {
+        string who = "";
+        string coverKey = "";
+        switch (view.Kind)
+        {
+            case Kind.AlbumTracks when view.Album != null:
+                // (from the album itself, not from the song list: that is made after this, and is still the last page's)
+                if (view.Album.IsWork)
+                {
+                    LibTrack? first = shownSection is int one ? view.Album.Tracks.FirstOrDefault(t => view.Album.SectionOf(t) == one) : view.Album.Tracks.FirstOrDefault();
+                    coverKey = first == null ? view.Album.CoverUrl : first.CoverUrl.Length > 0 ? first.CoverUrl : first.Url;
+                }
+                else coverKey = view.Album.CoverUrl.Length > 0 ? view.Album.CoverUrl : view.Album.Tracks.FirstOrDefault()?.Url ?? "";
+                break;
+            case Kind.ArtistAlbums when view.Artist != null:
+                // a game, film or show has no artist page of its own: its albums' artwork instead
+                if (view.Artist.Kind != "title") who = view.Artist.Name;
+                coverKey = view.Artist.Albums.FirstOrDefault()?.CoverUrl ?? "";   // (what to show if they have no picture)
+                break;
+        }
+        string key = (who.Length > 0 ? "a:" + who : "") + (coverKey.Length > 0 ? "c:" + coverKey : "");
+        if (key == backdropKey) return;
+        backdropKey = key;
+        if (key.Length == 0)
+        {
+            Shell.SetPageBackdrop(null, null);
+            return;
+        }
+        string asked = key;
+        string whose = who;
+        if (coverKey.Length == 0)
+        {
+            Shell.SetPageBackdrop(null, whose);
+            return;
+        }
+        if (Host.Covers.TryGet(coverKey) is { } ready)
+        {
+            Shell.SetPageBackdrop(ready, whose);
+            return;
+        }
+        Shell.SetPageBackdrop(null, whose);   // (the picture meanwhile; the artwork follows when it is read)
+        Host.Covers.Request(coverKey, bitmap =>
+        {
+            if (backdropKey != asked || bitmap == null) return;   // (another page in the meantime)
+            Shell.SetPageBackdrop(bitmap, whose);
+        });
+    }
+
+    /// <summary>Black or white over the accent, whichever reads on it (a chosen button is filled with the accent).</summary>
+    private static Brush OnAccent(ScreenTheme style)
+    {
+        Color a = style.Accent;
+        return a.R * 0.299 + a.G * 0.587 + a.B * 0.114 < 150 ? Brushes.White : Brushes.Black;
+    }
+
+    /// <summary>The period buttons over the composers: one each, the chosen one marked. Only on classical's first tab.</summary>
+    private void BuildPeriods()
+    {
+        bool show = Host.Library.Category == "classical" && view.Kind == Kind.Artists && trail.Count == 0;
+        periodScroll.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        periodRow.Children.Clear();
+        if (!show)
+        {
+            onPeriods = false;
+            return;
+        }
+        ScreenTheme style = Host.Style;
+        periodOn = Math.Clamp(periodOn, 0, PeriodKeys.Length - 1);
+        for (int i = 0; i < PeriodKeys.Length; i++)
+        {
+            string key = PeriodKeys[i];
+            string period = key;
+            bool on = periodPicked == key;
+            bool under = onPeriods && i == periodOn;
+            TextBlock text = new()
+            {
+                Text = Host.Loc["period." + key], FontSize = 12.5, FontFamily = style.TitleFont,
+                Foreground = on ? style.TextBrush : style.DimBrush,
+            };
+            Border chip = new()
+            {
+                Child = text, Padding = new Thickness(9, 4, 9, 5), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand,
+                CornerRadius = new CornerRadius(10),
+                Background = on ? style.AccentBrush : under ? new SolidColorBrush(Color.FromArgb(0x2E, 255, 255, 255)) : Brushes.Transparent,
+                BorderThickness = new Thickness(under ? 2 : 1),
+                BorderBrush = under ? style.FrameBrush : on ? style.AccentBrush : style.DimBrush,
+            };
+            if (on) text.Foreground = OnAccent(style);
+            else if (under) text.Foreground = style.TextBrush;
+            int which = i;
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                periodOn = which;
+                periodPicked = periodPicked == period ? "" : period;
+                ShowView(0);
+            };
+            periodRow.Children.Add(chip);
+            if (under) chip.Loaded += (_, _) => chip.BringIntoView();
+        }
+    }
     public override string TitleKey => "menu.library";
 
     public MiniLibraryPage(IScreenHost host, MiniPanel shell) : base(host, shell)
@@ -70,6 +259,14 @@ public sealed class MiniLibraryPage : MiniPage
         StackPanel top = new();
         top.Children.Add(categoryRow);
         top.Children.Add(header);
+        periodScroll.Content = periodRow;
+        top.Children.Add(periodScroll);
+        DragScroll.Attach(periodScroll);   // dragged sideways with the mouse
+        EdgeFade.AttachSideways(periodScroll);
+        releaseScroll.Content = releaseRow;
+        top.Children.Add(releaseScroll);
+        DragScroll.Attach(releaseScroll);
+        EdgeFade.AttachSideways(releaseScroll);
         SetRow(top, 0);
         Children.Add(top);
 
@@ -104,6 +301,13 @@ public sealed class MiniLibraryPage : MiniPage
         }));
         IsVisibleChanged += (_, _) =>
         {
+            // the library's own background goes with the page: away when it is left, back when it is opened again
+            if (!IsVisible)
+            {
+                backdropKey = "";
+                Shell.SetPageBackdrop(null, null);
+            }
+            else PageBackdrop();
             if (!IsVisible || !staleWhileHidden) return;
             staleWhileHidden = false;
             Dispatcher.BeginInvoke(new Action(() => ShowView(Math.Min(grid.CursorIndex, Math.Max(0, grid.Count - 1)))), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -247,7 +451,9 @@ public sealed class MiniLibraryPage : MiniPage
         {
             0 => new ViewState(Kind.Artists),
             1 => new ViewState(Kind.Albums, Source: classical ? "second" : "main"),
-            _ => classical ? (Host.Config.ClassicalPeriodsTab ? new ViewState(Kind.Periods) : new ViewState(Kind.Albums)) : new ViewState(Kind.Tracks),
+            _ => classical ? new ViewState(Kind.Albums)
+                : Host.Library.Category == "soundtracks" ? new ViewState(Kind.Titles)
+                : new ViewState(Kind.Tracks),
         };
     }
 
@@ -255,7 +461,8 @@ public sealed class MiniLibraryPage : MiniPage
     private string TabKey(int i) => (Host.Library.Category, i) switch
     {
         ("classical", 0) => "library.composers",
-        ("classical", 2) => Host.Config.ClassicalPeriodsTab ? "library.periods" : "library.works",
+        ("classical", 2) => "library.works",
+        ("soundtracks", 2) => "library.titles",
         ("soundtracks", 0) => "library.franchises",
         _ => TabKeys[i],
     };
@@ -277,6 +484,9 @@ public sealed class MiniLibraryPage : MiniPage
     {
         bool drilled = trail.Count > 0;
         tabRow.Visibility = drilled ? Visibility.Collapsed : Visibility.Visible;
+        BuildPeriods();
+        BuildReleases();
+        PageBackdrop();
         RefreshCategories();
         subTitle.Visibility = drilled ? Visibility.Visible : Visibility.Collapsed;
         subTitle.Text = view.Kind switch
@@ -303,8 +513,25 @@ public sealed class MiniLibraryPage : MiniPage
         AppConfig c = Host.Config;
         switch (view.Kind)
         {
+            case Kind.Titles:
+            {
+                // soundtracks: the games, films and shows, each opening its own albums
+                IReadOnlyList<AlbumInfo> all = library.GetAlbums(c.SortAlbums, c.SortAlbumsDesc, c.SortAlbums2, c.SortAlbums2Desc);
+                artists = FilterArtists(all.GroupBy(CategoryText.ShelfTitleOf, StringComparer.OrdinalIgnoreCase).Select(g =>
+                {
+                    ArtistEntry title = new() { Name = g.Key, Kind = "title" };
+                    title.Albums.AddRange(g);
+                    title.TrackCount = title.Albums.Sum(a => a.Tracks.Count);
+                    return title;
+                }).OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList());
+                ConfigureArtists(cursor, center);
+                break;
+            }
             case Kind.Artists:
                 artists = FilterArtists(library.GetArtists(c.SortArtists, c.SortArtistsDesc, c.SortArtists2, c.SortArtists2Desc));
+                // classical: only the composers of the period chosen with the buttons above
+                if (library.Category == "classical" && periodPicked.Length > 0)
+                    artists = artists.Where(a => a.Period == periodPicked).ToList();
                 // Franchises: a title marked "Not part of a franchise" isn't listed (as in the library)
                 if (library.Category == "soundtracks")
                     artists = artists.Where(a => a.Albums.Count == 0 || !a.Albums.All(al => library.TitleInfoOf(al.Title)?.NoFranchise == true)).ToList();
@@ -343,7 +570,9 @@ public sealed class MiniLibraryPage : MiniPage
                 break;
             }
             case Kind.AlbumTracks:
-                tracks = view.Album!.Tracks;
+                tracks = shownSection is int onlyOne && view.Album!.IsWork
+                    ? view.Album!.Tracks.Where(t => view.Album!.SectionOf(t) == onlyOne).ToList()
+                    : view.Album!.Tracks;
                 ConfigureTracks(cursor, center, albumPage: true);
                 break;
         }
@@ -535,6 +764,7 @@ public sealed class MiniLibraryPage : MiniPage
         {
             case Kind.Artists:
             case Kind.PeriodComposers:
+            case Kind.Titles:   // a game, film, show or anime: its own albums
                 if (index < artists.Count) Push(new ViewState(Kind.ArtistAlbums, Artist: artists[index]));
                 break;
             case Kind.Periods:
@@ -563,7 +793,7 @@ public sealed class MiniLibraryPage : MiniPage
         int i = grid.CursorIndex;
         switch (view.Kind)
         {
-            case Kind.Artists or Kind.Periods or Kind.PeriodComposers when i < artists.Count:
+            case Kind.Artists or Kind.Periods or Kind.PeriodComposers or Kind.Titles when i < artists.Count:
                 return artists[i].Albums.SelectMany(a => a.Tracks).Select(t => t.Url).ToList();
             case Kind.Albums or Kind.ArtistAlbums when i < albums.Count:
                 return albums[i].Tracks.Select(t => t.Url).ToList();
@@ -892,8 +1122,38 @@ public sealed class MiniLibraryPage : MiniPage
     {
         switch (action)
         {
-            case InputAction.Up: grid.Move(0, -1); return true;
-            case InputAction.Down: grid.Move(0, 1); return true;
+            case InputAction.Up:
+                // from the top of the list up into the buttons above it (the periods, a work's releases), and back down
+                if (onPeriods || onReleases) return true;
+                if (grid.CursorIndex < grid.Columns && periodScroll.Visibility == Visibility.Visible)
+                {
+                    onPeriods = true;
+                    BuildPeriods();
+                    return true;
+                }
+                if (grid.CursorIndex < grid.Columns && releaseScroll.Visibility == Visibility.Visible)
+                {
+                    onReleases = true;
+                    BuildReleases();
+                    return true;
+                }
+                grid.Move(0, -1);
+                return true;
+            case InputAction.Down:
+                if (onPeriods)
+                {
+                    onPeriods = false;
+                    BuildPeriods();
+                    return true;
+                }
+                if (onReleases)
+                {
+                    onReleases = false;
+                    BuildReleases();
+                    return true;
+                }
+                grid.Move(0, 1);
+                return true;
             // LT/RT: the categories, as in the main library (unless the triggers are set to jump through the list)
             case InputAction.SeekBack:
                 if (trail.Count == 0 && Host.Library.Categories.Count > 1 && Host.Config.LibraryTriggers != "letters") StepCategory(-1);
@@ -903,7 +1163,23 @@ public sealed class MiniLibraryPage : MiniPage
                 if (trail.Count == 0 && Host.Library.Categories.Count > 1 && Host.Config.LibraryTriggers != "letters") StepCategory(1);
                 else JumpBy(8);
                 return true;
-            case InputAction.Accept: Activate(); return true;
+            case InputAction.Accept:
+                if (onReleases && releaseSections.Count > 0)
+                {
+                    int section = releaseSections[Math.Clamp(releaseOn, 0, releaseSections.Count - 1)];
+                    shownSection = shownSection == section ? null : section;
+                    ShowView(0);
+                    return true;
+                }
+                if (onPeriods)
+                {
+                    string key = PeriodKeys[Math.Clamp(periodOn, 0, PeriodKeys.Length - 1)];
+                    periodPicked = periodPicked == key ? "" : key;
+                    ShowView(0);
+                    return true;
+                }
+                Activate();
+                return true;
             case InputAction.TrackOptions: OpenOptions(); return true;   // opções do item selecionado (faixa, álbum, artista)
             case InputAction.Options: OpenViewOptions(); return true;    // Select: opções de exibição da lista
             case InputAction.ToggleFavorite: ToggleFavoriteSelected(); return true;
@@ -922,6 +1198,22 @@ public sealed class MiniLibraryPage : MiniPage
                 else SwitchTo((tab + 1) % 3);
                 return true;
             // ← →: the tabs; past the last (or before the first) tab, the next (or previous) category
+            case InputAction.Left when onReleases && releaseSections.Count > 0:
+                releaseOn = (releaseOn - 1 + releaseSections.Count) % releaseSections.Count;
+                BuildReleases();
+                return true;
+            case InputAction.Right when onReleases && releaseSections.Count > 0:
+                releaseOn = (releaseOn + 1) % releaseSections.Count;
+                BuildReleases();
+                return true;
+            case InputAction.Left when onPeriods:
+                periodOn = (periodOn - 1 + PeriodKeys.Length) % PeriodKeys.Length;
+                BuildPeriods();
+                return true;
+            case InputAction.Right when onPeriods:
+                periodOn = (periodOn + 1) % PeriodKeys.Length;
+                BuildPeriods();
+                return true;
             case InputAction.Left when trail.Count == 0:
                 if (tab > 0) SwitchTo(tab - 1);
                 else if (Host.Library.Categories.Count > 1) { StepCategory(-1); SwitchTo(2); }

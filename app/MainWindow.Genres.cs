@@ -8,6 +8,8 @@ namespace HtpcPlayer;
 public partial class MainWindow
 {
     /// <summary>Writes the new genres: each song whose tag changes, its own new tag, in one job. Returns how many songs.</summary>
+    int Screens.IScreenHost.RenameGenre(string from, string to) => ApplyGenreRenames(new Dictionary<string, string> { [from] = to });
+
     private int ApplyGenreRenames(IReadOnlyDictionary<string, string> renames)
     {
         if (renames.Count == 0) return 0;

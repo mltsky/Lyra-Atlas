@@ -361,7 +361,7 @@ public partial class MainWindow
         if (VideoBar.Visibility != Visibility.Visible || VideoBar.Opacity < 1)
         {
             VideoBar.Visibility = Visibility.Visible;
-            VideoBar.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
+            VideoBar.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, Motion.TvMs(180)));
         }
         tvBarTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         tvBarTimer.Tick -= HideTvBar;

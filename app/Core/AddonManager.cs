@@ -149,6 +149,8 @@ public static class AddonManager
         "media-server",   // (Lyra runs it: it serves Atlas' library too)
         "youtube",
         "soulseek",
+        "ytmusic",
+        "spotify",
     };
 
     /// <summary>Plugins that were replaced by something built in: never loaded, never listed, and their folders deleted
@@ -330,7 +332,7 @@ public static class AddonManager
                     }
                     if (!PluginService.IsCompatible(manifest))
                     {
-                        result.Warnings.Add(name + ": " + manifest.MinAppVersion);
+                        result.Warnings.Add(name + ": needs Lyra " + manifest.MinAppVersion + " or newer");
                         continue;
                     }
                 }

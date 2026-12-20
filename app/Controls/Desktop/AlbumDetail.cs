@@ -31,6 +31,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         Action<AlbumInfo, UIElement> albumMenu, Action<LibTrack, int, UIElement> trackMenu, Action<AlbumInfo>? openBooklet = null)
     {
         this.host = host;
+        this.albumMenuAction = albumMenu;
         // the card's text suits its color (known when the cover was seen before): dark on a light card, light on a dark one
         Color[]? known = album.CoverUrl.Length > 0 && Palettes.TryGetValue(album.CoverUrl, out Color[]? p) ? p : null;
         lightCard = known != null ? IsLight(CardColors(known).Item1) : lastCard is { } lc ? IsLight(lc.A) : look.Light;
@@ -61,8 +62,22 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // a very thin outline (light on the dark colors, dark on the light ones)
         BorderThickness = new Thickness(0, 1, 0, 1);
         BorderBrush = OutlineBrush = DesktopLook.Frozen(look.Light ? Color.FromArgb(0x30, 0, 0, 0) : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
-        Grid pattern = new();
+        Grid pattern = new() { ClipToBounds = true };   // (nothing past the panel's edges: the blurred cover is cut off there)
         // (simple, as Eole's: one color, no pattern)
+        // the cover, blurred, filling the panel behind everything (how blurred and how dark: the settings)
+        Border behind = new() { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        Border behindDim = new() { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        if (C.DesktopAlbumCoverBehind)
+        {
+            behind.Effect = new System.Windows.Media.Effects.BlurEffect
+            {
+                Radius = Math.Clamp(C.DesktopAlbumBehindBlur, 6, 90), KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance,
+            };
+            behindDim.Background = DesktopLook.Frozen(Color.FromArgb((byte)(Math.Clamp(C.DesktopAlbumBehindDim, 0, 0.9) * 255), 0, 0, 0));
+            pattern.Children.Add(behind);
+            pattern.Children.Add(behindDim);
+        }
         MouseRightButtonUp += (_, e) =>
         {
             albumMenu(album, this);
@@ -85,9 +100,16 @@ public sealed class AlbumDetail : Border, IPlayingAware
         }
 
         // ---- the cover (its colors become the card's)
-        Border cover = new() { Width = 210, Height = 210, CornerRadius = new CornerRadius(DesktopLook.R(6)), Background = look.HoverBrush, VerticalAlignment = VerticalAlignment.Top };
+        // "to the edges": square corners, bigger, and no room left around it — it touches the panel's top and side
+        bool coverEdge = C.DesktopAlbumCoverEdge;
+        // (the same size either way: at the edges it only loses the room around it, so a short release's panel is exactly
+        // as tall as the art and the art meets its top and bottom edges)
+        double coverSize = 210;
+        Border cover = new() { Width = coverSize, Height = coverSize, CornerRadius = new CornerRadius(coverEdge ? 0 : DesktopLook.R(6)), Background = look.HoverBrush, VerticalAlignment = VerticalAlignment.Top };
+        coverBox = cover;
+        shownCoverKey = album.CoverUrl;
         // under the cover: its reflection, fading out (only as far as the songs leave room: it adds no height)
-        Border reflection = new() { Width = 210, Height = 210, CornerRadius = cover.CornerRadius, IsHitTestVisible = false, Margin = new Thickness(0, 6, 0, 0) };
+        Border reflection = new() { Width = coverSize, Height = coverSize, CornerRadius = cover.CornerRadius, IsHitTestVisible = false, Margin = new Thickness(0, 6, 0, 0) };
         // the fade is over the room there is (it ends before the room does: never a hard edge), at most 95 pixels long
         // (in the room's own pixels: a mask relative to a canvas would follow its content, the whole cover, not the room)
         LinearGradientBrush fadeOut = new() { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(0, 95) };
@@ -127,19 +149,28 @@ public sealed class AlbumDetail : Border, IPlayingAware
         coverStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         coverStack.Children.Add(cover);
         // the files' format, under the cover (when asked there)
-        if (C.DesktopFormatBadge == "cover" && FormatBadge() is { } badgeUnder)
+        if (C.DesktopFormatBadge == "cover")
         {
-            badgeUnder.HorizontalAlignment = HorizontalAlignment.Center;
-            badgeUnder.Margin = new Thickness(0, 10, 0, 0);
-            Grid.SetRow(badgeUnder, 1);
-            coverStack.Children.Add(badgeUnder);
+            badgeUnderHolder.HorizontalAlignment = HorizontalAlignment.Center;
+            badgeUnderHolder.Margin = new Thickness(0, 10, 0, 0);
+            badgeUnderHolder.Content = FormatBadge();
+            Grid.SetRow(badgeUnderHolder, 1);
+            coverStack.Children.Add(badgeUnderHolder);
         }
         // the other pictures in the album's folder (not a booklet's): small, under the cover; a click shows one large
-        if (C.DesktopAltCovers)
+        StackPanel under = new();
+        if (C.DesktopAlbumLanguage && AlbumLanguage.Of(album) is { Length: > 0 } language)
+            under.Children.Add(new TextBlock
+            {
+                Text = language, FontSize = 12, FontFamily = look.Font, Foreground = CardDim, HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 8, 0, 0), Width = 210, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        if (C.DesktopDiscChips && !album.IsWork && album.Tracks.Select(t => album.SectionOf(t)).Distinct().Count() > 1) under.Children.Add(DiscChips(cover, reflection));
+        if (C.DesktopAltCovers) under.Children.Add(OtherCovers(cover));
+        if (under.Children.Count > 0)
         {
-            FrameworkElement others = OtherCovers(cover);
-            Grid.SetRow(others, 2);
-            coverStack.Children.Add(others);
+            Grid.SetRow(under, 2);
+            coverStack.Children.Add(under);
         }
         Grid.SetRow(reflectionRoom, 3);
         if (C.DesktopReflection) coverStack.Children.Add(reflectionRoom);
@@ -154,8 +185,16 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 if (bmp == null) return;
                 // (a cover that isn't square shows whole, the rest see-through)
                 cover.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform };
+                if (C.DesktopAlbumCoverBehind)
+                {
+                    // (filling it: cut off, never squashed — and a little past the edges, so the blur has no pale rim)
+                    behind.Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
+                    behind.Margin = new Thickness(-60);
+                    behind.Visibility = behindDim.Visibility = Visibility.Visible;
+                    behind.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.DeskMs(380)));
+                }
                 reflection.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform, AlignmentY = AlignmentY.Top, RelativeTransform = new ScaleTransform(1, -1, 0.5, 0.5) };
-                cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.3, 1, TimeSpan.FromMilliseconds(320)));
+                cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.3, 1, Motion.DeskMs(320)));
             });
         }
         else BlendTo(solid, solid, solid);
@@ -184,6 +223,10 @@ public sealed class AlbumDetail : Border, IPlayingAware
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         NameText.Set(title, album.Title.Length > 0 ? album.Title : "—", RomanPlace.Albums, host, 0.42);
+        // (the romanization takes the card's own faint color: the TV theme's was white on a light card)
+        foreach (Run extra in title.Inlines.Skip(1).OfType<Run>()) extra.Foreground = CardSecondary;
+        if (album.EditionNote.Length > 0)   // (the edition, smaller, in parentheses; none for the standard one)
+            title.Inlines.Add(new Run("\u00A0\u00A0(" + album.EditionNote + ")") { FontSize = 13, FontWeight = FontWeights.Normal, Foreground = CardSecondary });
         // the genre where the rating was (a setting): the rating then sits after the title (and its romanization)
         bool genreHere = C.DesktopAlbumGenre;
         // (the title goes in one parent only: the row beside the stars, or the names straight away)
@@ -216,10 +259,11 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 else if (FormOfAlbum is var f && f != "other") meta.Add(host.Loc["form." + f]);
             }
         }
+        kind = EditionTags.Title(kind);
         if (C.DesktopShowMediaType && kind.Length > 0) meta.Add(kind);
         // its media (CD, Vinyl, Digital, SACD…: the MEDIATYPE tag), after the type
         string mediaText = C.DesktopShowMedia && album.Tracks.Select(t => t.MediaType).FirstOrDefault(m => m.Length > 0) is { } media
-            && !string.Equals(media, kind, StringComparison.OrdinalIgnoreCase) ? media : "";
+            && !string.Equals(media, kind, StringComparison.OrdinalIgnoreCase) ? EditionTags.Title(media) : "";
         if (mediaText.Length > 0 && !C.DesktopMediaRight) meta.Add(mediaText);
         // (in one of the cover's vivid colors, made light, as MusicBee's)
         // the booklet (a booklet folder's pictures, or PDFs): a small link under the title
@@ -248,12 +292,17 @@ public sealed class AlbumDetail : Border, IPlayingAware
             };
             bookletLink = link;
         }
-        names.Children.Add(new TextBlock
+        metaLine = new TextBlock
         {
             Text = string.Join("  ·  ", meta), FontSize = 13, FontFamily = look.Font, Foreground = metaBrush,
             Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
-        });
+        };
+        names.Children.Add(metaLine);
+        // (the pieces of the line that a chosen recording changes, to be made again then)
+        metaBase = (meta.ToList(), kind, mediaText);
         if (bookletLink != null) names.Children.Add(bookletLink);
+        // the album's other versions (a Japanese release, a deluxe one, a vinyl rip, a FLAC copy): a button each
+        if (album.Versions is { Count: > 1 } versions) names.Children.Add(VersionRow(versions));
         // the album's own rating: shown under the mouse; a click on a star rates it (its left half: half a star)
         albumHalves = AlbumMarks.Current.HalvesOf(album);
         PaintAlbumStars();
@@ -271,7 +320,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // and stays once loved
         Border albumHeart = new() { Padding = new Thickness(7, 0, 4, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         bool loved = AlbumMarks.Current.IsFavorite(album);
-        void PaintHeart() => albumHeart.Child = DesktopIcons.Make(loved ? "heart" : "heart_off", 14, loved ? look.AccentBrush : CardSecondary);
+        void PaintHeart() => albumHeart.Child = DesktopIcons.Make(loved ? "heart" : "heart_off", 14, loved ? Hi : CardSecondary);
         PaintHeart();
         albumHeart.MouseLeftButtonDown += (_, e) => e.Handled = true;
         albumHeart.MouseLeftButtonUp += (_, e) =>
@@ -304,7 +353,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
             if (double.IsNaN(from)) from = open ? 0 : starsWidth;
             albumStars.BeginAnimation(WidthProperty, null);
             albumStars.Width = from;
-            albumStars.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(from, open ? starsWidth : 0, TimeSpan.FromMilliseconds(open ? 180 : 240))
+            albumStars.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(from, open ? starsWidth : 0, Motion.DeskMs(open ? 180 : 240))
             {
                 EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
             });
@@ -321,7 +370,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
             if (double.IsNaN(from)) from = open ? 0 : heartWidth;
             albumHeart.BeginAnimation(WidthProperty, null);
             albumHeart.Width = from;
-            albumHeart.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(from, open ? heartWidth : 0, TimeSpan.FromMilliseconds(open ? 180 : 240))
+            albumHeart.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(from, open ? heartWidth : 0, Motion.DeskMs(open ? 180 : 240))
             {
                 EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
             });
@@ -366,9 +415,26 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 who.Children.Add(new TextBlock { Text = periodText, FontSize = 11.5, FontFamily = look.Font, Foreground = CardSecondary, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Right });
             rightLine.Children.Add(who);
         }
-        if (mediaText.Length > 0 && C.DesktopMediaRight) rightLine.Children.Add(Chip(mediaText, C.DesktopMediaChip));
-        if (C.DesktopFormatBadge == "right" && FormatBadge() is { } badgeRight) { badgeRight.Margin = new Thickness(0, -2, 10, 0); rightLine.Children.Add(badgeRight); }
-        rightLine.Children.Add(new TextBlock { Text = string.Join("  ·  ", right), FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, TextAlignment = TextAlignment.Right, Opacity = 0.62 });
+        // a soundtrack: written for it (score) or gathered from songs (licensed), in big letters as the composer is
+        if (C.DesktopScoreKind && ScoreKindText() is { Length: > 0 } scoreKind)
+            rightLine.Children.Add(new TextBlock
+            {
+                Text = scoreKind, FontSize = 15.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font,
+                Foreground = CardSecondary, Margin = new Thickness(0, -3, 12, 0), VerticalAlignment = VerticalAlignment.Top,
+            });
+        if (C.DesktopMediaRight)
+        {
+            mediaHolder.Content = mediaText.Length > 0 ? Chip(mediaText, C.DesktopMediaChip) : null;
+            rightLine.Children.Add(mediaHolder);
+        }
+        if (C.DesktopFormatBadge == "right")
+        {
+            badgeRightHolder.Margin = new Thickness(0, -2, 10, 0);
+            badgeRightHolder.Content = FormatBadge();
+            rightLine.Children.Add(badgeRightHolder);
+        }
+        rightInfo = new TextBlock { Text = string.Join("  ·  ", right), FontSize = 12.5, FontFamily = look.Font, Foreground = CardSecondary, TextAlignment = TextAlignment.Right, Opacity = 0.62 };
+        rightLine.Children.Add(rightInfo);
         rightText.Children.Add(rightLine);
         // under it, the album's own rating (shown under the mouse; at full strength, though the text beside it is fainter)
         albumStars.HorizontalAlignment = HorizontalAlignment.Left;
@@ -425,13 +491,26 @@ public sealed class AlbumDetail : Border, IPlayingAware
         head.Children.Add(rightSide);
         side.Children.Add(head);
 
+        // ---- a work on more than one release: a small card for each, the chosen one's tracks below (as in the TV mode)
+        if (ReleaseCards(trackMenu) is FrameworkElement releases) side.Children.Add(releases);
+
         // ---- the songs (a double click plays from one): two columns when there are more than a few
         List<string> urls = album.Tracks.Select(t => t.Url).ToList();
-        FrameworkElement songs = MakeSongs(urls, trackMenu);
-        songs.Margin = new Thickness(0, bookletLink != null ? 3 : 8, 0, 0);   // (a little closer under the booklet's link)
-        side.Children.Add(songs);
+        songUrls = urls;
+        songMenu = trackMenu;
+        songsHost.Content = MakeSongs(urls, trackMenu);
+        songsHost.Margin = new Thickness(0, bookletLink != null ? 3 : 8, 0, 0);   // (a little closer under the booklet's link)
+        side.Children.Add(songsHost);
 
-        layout.Margin = new Thickness(26, 16, 26, 26);
+        // to the edges: nothing between the cover and the panel's top and side (the songs keep their room)
+        layout.Margin = coverEdge
+            ? coverRight ? new Thickness(26, 0, 0, 0) : new Thickness(0, 0, 26, 0)
+            : new Thickness(26, 16, 26, 26);
+        if (coverEdge)
+        {
+            cover.Margin = new Thickness(0);
+            side.Margin = coverRight ? new Thickness(0, 16, 24, 26) : new Thickness(24, 16, 0, 26);
+        }
         pattern.Children.Add(layout);
         Child = pattern;
         SetPlaying(playingUrl);
@@ -453,6 +532,10 @@ public sealed class AlbumDetail : Border, IPlayingAware
     private readonly GradientStop cardFrom, cardTo, poolLow, poolHigh;
     private readonly SolidColorBrush notchBrush;
     private readonly SolidColorBrush metaBrush;
+
+    /// <summary>What marks the song playing, the loved heart and the stars: the cover's own vivid color (the one the artist line
+    /// has), not the look's default accent.</summary>
+    private Brush Hi => metaBrush;
     private static Color? lastMeta;
     private static (Color A, Color B, Color C)? lastCard;
     private double notchAt = 0.1;
@@ -480,15 +563,28 @@ public sealed class AlbumDetail : Border, IPlayingAware
     /// <summary>The card's thin outline (the arrow above has it too).</summary>
     public Brush OutlineBrush { get; } = Brushes.Transparent;
 
-    private void BlendCard(BitmapSource bitmap)
+    /// <param name="staying">Another recording's (or disc's) cover while the panel stays open: its colors, but kept on this
+    /// card's side of light and dark (the panel isn't made again, which lost the recording chosen), and not remembered as
+    /// the album's own.</param>
+    private void BlendCard(BitmapSource bitmap, bool staying = false)
     {
         Color[] picked = AlbumPalette.ExtractMany(bitmap);
-        if (album.CoverUrl.Length > 0)
+        if (album.CoverUrl.Length > 0 && !staying)
         {
             if (Palettes.Count > 600) Palettes.Clear();
             Palettes[album.CoverUrl] = picked;
         }
         (Color a, Color b, Color c) = CardColors(picked);
+        if (staying && IsLight(a) != lightCard)
+        {
+            // (pushed to this card's side: lighter or darker until the text on it is still readable)
+            var (h, s, l) = ColorTools.ToHsl(picked[0]);
+            s = Math.Min(s, 0.85);
+            for (int i = 0; i < 40 && IsLight(ColorTools.FromHsl(h, s, l)) != lightCard; i++) l = Math.Clamp(l + (lightCard ? 0.03 : -0.03), 0.05, 0.93);
+            a = ColorTools.FromHsl(h, s, l);
+            b = ColorTools.FromHsl(h, s, Math.Max(0.06, l - 0.06));
+            c = a;
+        }
         if (IsLight(a) != lightCard)
         {
             // (drawn for the other kind of card: made again, now knowing its colors)
@@ -498,12 +594,14 @@ public sealed class AlbumDetail : Border, IPlayingAware
         }
         BlendTo(a, b, c);
         // the artist · year line: the cover's most vivid color, light
-        Color vivid = picked.OrderByDescending(p => ColorTools.ToHsl(p).Item2).First();
+        // (the cover's real accent, however small it is on the cover; a cover with none has a plain, neutral highlight)
+        Color vivid = picked.Length > 3 && picked[3].A > 0 ? picked[3] : Colors.Transparent;
         var (vh, vs, _) = ColorTools.ToHsl(vivid);
-        Color meta = vs < 0.15 ? look.Secondary : lightCard
-            ? ColorTools.FromHsl(vh, Math.Max(vs, 0.6), 0.22) : ColorTools.FromHsl(vh, Math.Max(vs, 0.6), 0.76);   // (clearly darker or lighter than the card)
+        if (C.DesktopHighlightComplement) vh = (vh + 0.5) % 1.0;   // the opposite color of the wheel (Settings › Desktop)
+        Color meta = vivid.A == 0 || vs < 0.15 ? look.Secondary : lightCard
+            ? ColorTools.FromHsl(vh, Math.Max(vs, 0.6), 0.22) : ColorTools.FromHsl(vh, Math.Max(vs, 0.6), vh is < 0.03 or > 0.97 ? 0.64 : 0.76);   // (clearly darker or lighter than the card; a red stays red, not salmon)
         lastMeta = meta;
-        metaBrush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(meta, TimeSpan.FromMilliseconds(650)));
+        metaBrush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(meta, Motion.DeskMs(650)));
     }
 
     private void BlendTo(Color a, Color b, Color c)
@@ -575,7 +673,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         cell.Children.Add(DesktopIcons.Make("star_off", size, CardDim, 1.3));
         if (halves > 0)
         {
-            FrameworkElement on = DesktopIcons.Make("star", size, look.AccentBrush);
+            FrameworkElement on = DesktopIcons.Make("star", size, Hi);
             if (halves == 1) on.Clip = new RectangleGeometry(new Rect(0, 0, size / 2, size));
             cell.Children.Add(on);
         }
@@ -595,13 +693,205 @@ public sealed class AlbumDetail : Border, IPlayingAware
     }
 
     private static void Fade(UIElement e, double to) =>
-        e.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(to > 0 ? 140 : 260)));
+        e.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(to, Motion.DeskMs(to > 0 ? 140 : 260)));
 
     /// <summary>The kind of work (its genre first, else its title): symphony, opera, passion… (Core/WorkStructure).</summary>
     private string FormOfAlbum => WorkStructure.FormOf(album);
 
     /// <summary>A classical song that belongs to a work (not a title that only became its own "work").</summary>
     private static bool InWork(LibTrack t) => t.Work.Length > 0 && !(t.WorkLoose && string.Equals(t.Work, t.DisplayTitle.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    // a work's releases: the sections (its recordings), one card each, and which one is being shown (null: all of them)
+    private readonly ContentControl songsHost = new();
+    private List<string> songUrls = new();
+    private Action<LibTrack, int, UIElement>? songMenu;
+    /// <summary>Another version of the album chosen (its button).</summary>
+    private readonly Action<AlbumInfo, UIElement> albumMenuAction;
+
+    public event Action<AlbumInfo>? VersionChosen;
+
+    /// <summary>
+    /// The version buttons, in levels: the editions; under them the media of the chosen edition; under those the file
+    /// formats of the chosen medium. A level with only one choice is not shown (an album with one edition on CD and
+    /// vinyl shows just CD and vinyl; with one edition and medium it shows just the formats).
+    /// </summary>
+    private FrameworkElement VersionRow(List<AlbumInfo> versions)
+    {
+        StackPanel levels = new();
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        List<string> editions = versions.Select(v => v.VersionEdition).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        List<AlbumInfo> ofEdition = versions.Where(v => Same(v.VersionEdition, album.VersionEdition)).ToList();
+        List<string> medias = ofEdition.Select(v => v.VersionMedia).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        List<AlbumInfo> ofMedia = ofEdition.Where(v => Same(v.VersionMedia, album.VersionMedia)).ToList();
+        List<string> formats = ofMedia.Select(v => v.VersionFormat).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // the closest version to what is shown now among those that have the wanted value (same medium, then same format)
+        AlbumInfo Closest(IEnumerable<AlbumInfo> among) =>
+            among.OrderByDescending(v => Same(v.VersionMedia, album.VersionMedia) ? 2 : 0)
+                 .ThenByDescending(v => Same(v.VersionFormat, album.VersionFormat) ? 1 : 0).First();
+
+        if (editions.Count > 1)
+            levels.Children.Add(VersionLevel(editions, e => e.Length > 0 ? e : host.Loc["version.standard"], album.VersionEdition,
+                e => Closest(versions.Where(v => Same(v.VersionEdition, e)))));
+        if (medias.Count > 1)
+            levels.Children.Add(VersionLevel(medias, m => m.Length > 0 ? m : "—", album.VersionMedia,
+                m => Closest(ofEdition.Where(v => Same(v.VersionMedia, m)))));
+        if (formats.Count > 1)
+            levels.Children.Add(VersionLevel(formats, f => f.Length > 0 ? f : "—", album.VersionFormat,
+                f => ofMedia.First(v => Same(v.VersionFormat, f))));
+        return levels;
+    }
+
+    private FrameworkElement VersionLevel(List<string> values, Func<string, string> label, string current, Func<string, AlbumInfo> pick)
+    {
+        WrapPanel row = new() { Margin = new Thickness(0, 6, 0, 0) };
+        foreach (string value in values)
+        {
+            bool on = string.Equals(value, current, StringComparison.OrdinalIgnoreCase);
+            AlbumInfo target = pick(value);
+            TextBlock text = new()
+            {
+                Text = EditionTags.Title(label(value)), FontSize = 12, FontFamily = look.Font,
+                Foreground = on ? CardSecondary : CardDim, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+            };
+            Border chip = new()
+            {
+                Child = text, Padding = new Thickness(9, 3, 9, 4), Margin = new Thickness(0, 0, 6, 4), Cursor = Cursors.Hand,
+                CornerRadius = new CornerRadius(DesktopLook.R(9)), BorderThickness = new Thickness(2),
+                Background = on ? DesktopLook.Frozen(Color.FromArgb(0x30, metaBrush.Color.R, metaBrush.Color.G, metaBrush.Color.B)) : Brushes.Transparent,
+                BorderBrush = on ? Hi : CardFaint,
+            };
+            // the chosen one has the highlight color outline
+            chip.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (!on) VersionChosen?.Invoke(target);
+            };
+            // right click: this version's own menu (edit its tags alone, play it, remove it...)
+            chip.MouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                albumMenuAction(target, chip);
+            };
+            row.Children.Add(chip);
+        }
+        return row;
+    }
+
+    private int? shownSection;
+
+    // the details that follow the recording chosen in a work (its year, kind, media, songs, time, format)
+    private TextBlock? metaLine, rightInfo;
+    private (List<string> Parts, string Kind, string Media) metaBase = (new List<string>(), "", "");
+    private readonly ContentControl badgeUnderHolder = new(), badgeRightHolder = new(), mediaHolder = new() { VerticalAlignment = VerticalAlignment.Top };
+
+    /// <summary>The info about the album (year, media type, songs, time, format and rate) again, for the recording chosen.</summary>
+    private void RefreshScope()
+    {
+        List<LibTrack> scope = Scope;
+        if (scope.Count == 0) scope = album.Tracks.ToList();
+        if (rightInfo != null)
+        {
+            List<string> right = new() { host.Loc.Format("desktop.songs", scope.Count) };
+            double ms = scope.Sum(t => LengthMs(t.Length));
+            if (ms > 0) right.Add(LongTime(ms));
+            rightInfo.Text = string.Join("  ·  ", right);
+        }
+        if (badgeUnderHolder.Content != null || C.DesktopFormatBadge == "cover") badgeUnderHolder.Content = FormatBadge();
+        if (badgeRightHolder.Content != null || C.DesktopFormatBadge == "right") badgeRightHolder.Content = FormatBadge();
+        if (metaLine != null)
+        {
+            // the year of that recording, its media and its kind
+            List<string> parts = metaBase.Parts.ToList();
+            string yearNow = scope.Select(t => t.Year).FirstOrDefault(y => y.Length >= 4) is { } y2 ? YearOf(y2) : YearOf(album.Year);
+            string yearThen = YearOf(album.Year);
+            int at = yearThen.Length > 0 ? parts.FindIndex(x => x == yearThen) : -1;
+            if (at >= 0 && yearNow.Length > 0) parts[at] = yearNow;
+            string mediaNow = scope.Select(t => t.MediaType).FirstOrDefault(m => m.Length > 0) ?? "";
+            if (C.DesktopShowMedia && !C.DesktopMediaRight)
+            {
+                int m = metaBase.Media.Length > 0 ? parts.FindIndex(x => x == metaBase.Media) : -1;
+                if (m >= 0) { if (mediaNow.Length > 0) parts[m] = mediaNow; else parts.RemoveAt(m); }
+                else if (mediaNow.Length > 0 && !string.Equals(mediaNow, metaBase.Kind, StringComparison.OrdinalIgnoreCase)) parts.Add(mediaNow);
+            }
+            metaLine.Text = string.Join("  ·  ", parts);
+        }
+        if (C.DesktopMediaRight)
+        {
+            string mediaNow = scope.Select(t => t.MediaType).FirstOrDefault(m => m.Length > 0) ?? "";
+            mediaHolder.Content = C.DesktopShowMedia && mediaNow.Length > 0 && !string.Equals(mediaNow, metaBase.Kind, StringComparison.OrdinalIgnoreCase) ? Chip(mediaNow, C.DesktopMediaChip) : null;
+        }
+    }
+    private readonly List<(int Section, Border Card)> releaseCards = new();
+
+    /// <summary>
+    /// A work played on more than one release: a small square for each (its cover, its year and who plays it), like the
+    /// TV mode's. Clicking one shows only that recording's tracks; clicking it again shows them all. Null: only one.
+    /// </summary>
+    private FrameworkElement? ReleaseCards(Action<LibTrack, int, UIElement> trackMenu)
+    {
+        if (!album.IsWork) return null;
+        List<int> sections = album.Tracks.Select(album.SectionOf).Distinct().OrderBy(s => s).ToList();
+        if (sections.Count < 2) return null;
+        releaseCards.Clear();
+        WrapPanel row = new() { Margin = new Thickness(0, 10, 0, 2) };
+        foreach (int section in sections)
+        {
+            LibTrack? first = album.Tracks.FirstOrDefault(t => album.SectionOf(t) == section);
+            if (first == null) continue;
+            int which = section;
+            StackPanel inside = new();
+            Border art = new()
+            {
+                Width = 54, Height = 54, CornerRadius = new CornerRadius(DesktopLook.R(8)), Background = CardFaint,
+                BorderBrush = CardSecondary, BorderThickness = new Thickness(1),
+            };
+            host.Covers.Request(first.Url, image =>
+            {
+                if (image != null) art.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            });
+            inside.Children.Add(art);
+            string who = first.Orchestra.Length > 0 ? first.Orchestra : first.Conductor.Length > 0 ? first.Conductor : first.Artist;
+            inside.Children.Add(new TextBlock
+            {
+                Text = first.Year.Length >= 4 ? first.Year[..4] : who, FontSize = 10.5, FontFamily = look.Font, Foreground = CardDim,
+                MaxWidth = 54, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 3, 0, 0),
+            });
+            Border card = new()
+            {
+                Child = inside, Padding = new Thickness(5), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand,
+                CornerRadius = new CornerRadius(DesktopLook.R(10)), Background = Brushes.Transparent,
+                ToolTip = (first.Album.Length > 0 ? first.Album : who) + (who.Length > 0 && first.Album.Length > 0 ? "  ·  " + who : ""),
+            };
+            card.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                shownSection = shownSection == which ? null : which;
+                PaintReleaseCards();
+                RefreshScope();
+                if (songMenu != null) songsHost.Content = MakeSongs(songUrls, songMenu);
+                // the panel takes that recording's own colours (its cover), as opening another album does
+                string coverOf = shownSection is int only
+                    ? album.Tracks.FirstOrDefault(t => album.SectionOf(t) == only)?.Url ?? album.CoverUrl
+                    : album.CoverUrl;
+                host.Covers.Request(coverOf, image =>
+                {
+                    if (image != null) BlendCard(image);
+                });
+            };
+            releaseCards.Add((which, card));
+            row.Children.Add(card);
+        }
+        PaintReleaseCards();
+        return row;
+    }
+
+    private void PaintReleaseCards()
+    {
+        foreach ((int section, Border card) in releaseCards)
+            card.Background = shownSection == section ? CardFaint : Brushes.Transparent;
+    }
 
     /// <summary>A classical album (not a work's page) with two works or more: the works as headers, their movements under them.</summary>
     private bool WorkHeads => !album.IsWork && album.Tracks.FirstOrDefault()?.Category == "classical"
@@ -618,6 +908,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         {
             LibTrack t = album.Tracks[i];
             int section = album.SectionOf(t);
+            if (shownSection is int only && section != only) continue;   // one release chosen: only its tracks
             // a big work's parts (Part One, Act II…): a smaller header inside the disc or recording
             void PartHeader()
             {
@@ -636,11 +927,15 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 string name = album.DiscNames.TryGetValue(section, out string? n) && n.Length > 0
                     ? host.Loc.Format("desktop.disc_named", section, n)
                     : host.Loc.Format("desktop.disc", section);
-                items.Add(new TextBlock
+                TextBlock discHead = new()
                 {
-                    Text = name, FontSize = 12, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = CardDim,
+                    FontSize = 12, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = CardDim,
                     Margin = new Thickness(6, items.Count == 0 ? 0 : 10, 0, 4),
-                });
+                };
+                // (the disc's title in another script has its romanization after it, as an album's does)
+                NameText.Set(discHead, name, RomanPlace.Albums, host, 0.85, source: album.DiscNames.TryGetValue(section, out string? titleOnly) && titleOnly.Length > 0 ? titleOnly : null);
+                foreach (Run extra in discHead.Inlines.Skip(1).OfType<Run>()) extra.Foreground = CardSecondary;
+                items.Add(discHead);
             }
             // a classical album's works (Sonata No. 1…, Partita No. 2…): a header each, its movements under it
             if (workHeads)
@@ -701,9 +996,18 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // (a work's page, or a classical album under its works' headers: the movement's own name)
         bool movement = album.IsWork || (InWork(t) && (WorkHeads || album.Tracks.FirstOrDefault()?.Category == "classical" && WorkStructure.AlbumIsOneWork(album.Title)));
         string shown = movement && t.MovementName.Length > 0 ? t.MovementName : t.DisplayTitle;
+        // (what the title says after the name — (Remix), (A Cappella), - Live Session — small and faint, also when "Detect editions" is off)
+        string note = t.TitleNote.Length > 0 && LibraryService.AutoEditions ? t.TitleNote : "";
+        if (note.Length == 0)
+        {
+            string plain = EditionTags.SplitSong(shown, out string found, out _);
+            if (found.Length > 0) { shown = plain; note = found; }
+        }
         string? extra = C.DesktopRoman == "off" ? null : host.Romanizer.TryGet(shown);
         block.Inlines.Clear();
         block.Inlines.Add(new Run(shown));
+        if (note.Length > 0)
+            block.Inlines.Add(new Run("  (" + note + ")") { FontSize = block.FontSize * 0.82, FontWeight = FontWeights.Normal, Foreground = CardFaint });
         if (!string.IsNullOrWhiteSpace(extra) && extra != shown)
         {
             if (C.DesktopRoman == "below") block.Inlines.Add(new LineBreak());
@@ -724,6 +1028,118 @@ public sealed class AlbumDetail : Border, IPlayingAware
 
     // ---- the album's other pictures (alternative covers, back covers...): Core/Booklets.OtherPictures (not the booklet's,
     // no thumbnails or players' cache files, each picture once), found off the screen's thread
+
+    /// <summary>A small outlined picture for each DIFFERENT cover among a multi-disc album's discs (the pictures are compared by a
+    /// hash of their pixels: discs sharing one picture add nothing). Hidden until they are read; none when all are the same.
+    /// A click shows that cover and the card takes its colors; the same again goes back to the album's.</summary>
+    private FrameworkElement DiscChips(Border cover, Border reflection)
+    {
+        WrapPanel strip = new() { Width = 210, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        string? shown = null;
+        List<(string Key, Border Chip)> chips = new();
+        void Paint()
+        {
+            foreach ((string key, Border chip) in chips)
+            {
+                bool on = shown == key;
+                chip.BorderBrush = on ? Hi : CardFaint;
+                chip.Opacity = shown == null || on ? 1 : 0.6;
+            }
+        }
+        void Show(string url)
+        {
+            if (url.Length == 0) return;
+            host.Covers.RequestLarge(url, bmp =>
+            {
+                if (bmp == null) return;
+                cover.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform };
+                reflection.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform, AlignmentY = AlignmentY.Top, RelativeTransform = new ScaleTransform(1, -1, 0.5, 0.5) };
+                cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, Motion.DeskMs(220)));
+            });
+            host.Covers.Request(url, small => { if (small != null) BlendCard(small); });
+        }
+        // a picture's look in 16 x 16 gray levels: the same picture saved twice (another size, another compression) is the same
+        static byte[] HashOf(BitmapSource bitmap)
+        {
+            FormatConvertedBitmap flat = new(new TransformedBitmap(bitmap, new ScaleTransform(16.0 / bitmap.PixelWidth, 16.0 / bitmap.PixelHeight)), PixelFormats.Gray8, null, 0);
+            byte[] pixels = new byte[flat.PixelWidth * flat.PixelHeight];
+            flat.CopyPixels(pixels, flat.PixelWidth, 0);
+            return pixels;
+        }
+        static bool Alike(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length || a.Length == 0) return a.Length == b.Length;
+            double sum = 0;
+            for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
+            return sum / a.Length < 9;
+        }
+        List<(int Number, string First)> discs = album.Tracks.GroupBy(t => album.SectionOf(t)).OrderBy(g => g.Key)
+            .Select(g => (g.Key, g.OrderBy(t => t.TrackNo).First().Url)).ToList();
+                int missingDiscs = 0;
+        Dictionary<int, (byte[] Hash, BitmapSource Picture)> read = new();
+        bool built = false;
+        void Done()
+        {
+            if (built || read.Count + missingDiscs < discs.Count) return;
+            built = true;
+            // all the discs' pictures when any one differs from the others; none when they are all the same
+            List<byte[]> kinds = new();
+            foreach (byte[] h in read.Values.Select(v => v.Hash))
+                if (!kinds.Any(k => Alike(k, h))) kinds.Add(h);
+            if (kinds.Count < 2) return;
+            foreach ((int number, string first) in discs)
+            {
+                if (!read.TryGetValue(number, out (byte[] Hash, BitmapSource Picture) got)) continue;
+                Border chip = new()
+                {
+                    Width = 38, Height = 38, Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand, CornerRadius = new CornerRadius(DesktopLook.R(5)),
+                    BorderThickness = new Thickness(1.5), BorderBrush = CardFaint, ClipToBounds = true,
+                    Background = new ImageBrush(got.Picture) { Stretch = Stretch.UniformToFill },
+                    ToolTip = host.Loc.Format("library.disc_header", number),
+                };
+                string key = "disc" + number, url = first;
+                BitmapSource small = got.Picture;
+                chip.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    e.Handled = true;
+                    CrashLog.Mark("album: disc picture " + key + " chosen");
+                    shown = shown == key ? null : key;
+                    Paint();
+                    if (shown == null) { Show(album.CoverUrl); return; }
+                    // (the disc's own small picture at once, the sharp one when it arrives)
+                    cover.Background = new ImageBrush(small) { Stretch = Stretch.Uniform };
+                    reflection.Background = new ImageBrush(small) { Stretch = Stretch.Uniform, AlignmentY = AlignmentY.Top, RelativeTransform = new ScaleTransform(1, -1, 0.5, 0.5) };
+                    cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, Motion.DeskMs(220)));
+                    BlendCard(small, true);   // (staying: a card of the other lightness is pushed to this side, not rebuilt, which would forget the choice)
+                    host.Covers.RequestLarge(url, bmp =>
+                    {
+                        if (bmp == null || shown != key) return;
+                        cover.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform };
+                        reflection.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform, AlignmentY = AlignmentY.Top, RelativeTransform = new ScaleTransform(1, -1, 0.5, 0.5) };
+                    });
+                };
+                chips.Add((key, chip));
+                strip.Children.Add(chip);
+            }
+            CrashLog.Mark("album: " + chips.Count + " disc chips for " + album.Title);
+            if (chips.Count > 0) { Paint(); strip.Visibility = Visibility.Visible; }
+        }
+        // the album's own picture first (a disc with the same picture adds nothing), then each disc's
+        host.Covers.Request(album.CoverUrl, own =>
+        {
+            foreach ((int number, string first) in discs)
+            {
+                int n = number;
+                host.Covers.Request(first, small =>
+                {
+                    if (small != null) read[n] = (HashOf(small), small);
+                    else missingDiscs++;
+                    if (small == null) { if (read.Count + missingDiscs >= discs.Count) Done(); } else Done();
+                });
+            }
+        });
+        return strip;
+    }
 
     private FrameworkElement OtherCovers(Border cover)
     {
@@ -782,7 +1198,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
                 }
                 if (shown != null) shown.BorderBrush = Brushes.Transparent;
                 shown = thumb;
-                thumb.BorderBrush = look.AccentBrush;
+                thumb.BorderBrush = Hi;
                 System.Threading.Tasks.Task.Run(() =>
                 {
                     try
@@ -793,7 +1209,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
                         {
                             if (!ReferenceEquals(shown, thumb)) return;
                             cover.Background = new ImageBrush(big) { Stretch = Stretch.Uniform };
-                            cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(220)));
+                            cover.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.4, 1, Motion.DeskMs(220)));
                         }));
                     }
                     catch
@@ -889,6 +1305,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
             selected.Add(index);
             anchor = index;
         }
+        if (index >= 0 && index < album.Tracks.Count) ShowDiscCover(album.Tracks[index]);
         foreach ((int i, Border row) in songRows)
             row.Background = selected.Contains(i) ? SelectedOnCard : row.IsMouseOver ? HoverOnCard : Brushes.Transparent;
     }
@@ -968,39 +1385,61 @@ public sealed class AlbumDetail : Border, IPlayingAware
     /// The files' format (FLAC · 24/96, MP3 · 320 kbps): lossless or hi-res in gold, its outline shimmering slowly;
     /// lossy in the cover's colors. Null when nothing's known.
     /// </summary>
+    /// <summary>"Original score" or "Licensed soundtrack", when the album's songs say which it is.</summary>
+    private string ScoreKindText()
+    {
+        string kind = album.Tracks.Select(t => t.ScoreKind.Trim()).FirstOrDefault(k => k.Length > 0) ?? "";
+        if (kind.Length == 0) return "";
+        return kind.StartsWith("lic", StringComparison.OrdinalIgnoreCase) ? host.Loc["album.licensed"]
+            : kind.StartsWith("sco", StringComparison.OrdinalIgnoreCase) ? host.Loc["album.score"]
+            : kind;
+    }
+
+    /// <summary>The songs the panel's details are about: a work's chosen recording, else the whole album.</summary>
+    private List<LibTrack> Scope => shownSection is int only ? album.Tracks.Where(t => album.SectionOf(t) == only).ToList() : album.Tracks.ToList();
+
     private FrameworkElement? FormatBadge()
     {
-        LibTrack? first = album.Tracks.FirstOrDefault();
+        List<LibTrack> scope = Scope;
+        if (scope.Count == 0) scope = album.Tracks.ToList();
+        LibTrack? first = scope.FirstOrDefault();
         if (first == null) return null;
         string ext = System.IO.Path.GetExtension(first.Url).TrimStart('.').ToUpperInvariant();
         if (ext.Length == 0) return null;
         bool lossless = ext is "FLAC" or "ALAC" or "WAV" or "AIFF" or "AIF" or "APE" or "WV" or "DSF" or "DFF" or "TTA";
         if (ext == "M4A" && first.Bitrate > 600) { ext = "ALAC"; lossless = true; }
-        int rate = album.Tracks.Select(t => t.SampleRate).DefaultIfEmpty(0).Max();
-        int kbps = (int)album.Tracks.Where(t => t.Bitrate > 0).Select(t => t.Bitrate).DefaultIfEmpty(0).Average();
+        int rate = scope.Select(t => t.SampleRate).DefaultIfEmpty(0).Max();
+        int kbps = (int)scope.Where(t => t.Bitrate > 0).Select(t => t.Bitrate).DefaultIfEmpty(0).Average();
         bool hiRes = rate > 48000;
         string detail = lossless ? (rate > 0 ? (rate % 1000 == 0 ? (rate / 1000) + " kHz" : (rate / 1000.0).ToString("0.#") + " kHz") : "")
                                  : kbps > 0 ? kbps + " kbps" : "";
+        // a lossless file says its sample rate and nothing else (its bitrate only when the rate is unknown)
+        if (lossless && C.DesktopFormatBitrate && kbps > 0 && detail.Length == 0) detail = kbps + " kbps";
         string text = detail.Length > 0 ? ext + " · " + detail : ext;
         bool gold = lossless || hiRes;
         TextBlock label = new() { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, VerticalAlignment = VerticalAlignment.Center };
         Border badge = new() { Child = label, CornerRadius = new CornerRadius(DesktopLook.R(7)), Padding = new Thickness(8, 2, 8, 3), BorderThickness = new Thickness(1.4), VerticalAlignment = VerticalAlignment.Top };
         if (gold)
         {
-            label.Foreground = DesktopLook.Frozen(Color.FromRgb(0xF3, 0xD3, 0x7A));
-            badge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xD4, 0xA2, 0x3A));
+            // on a pale or yellow cover a light gold disappears: the badge goes dark gold on a cream wash instead
+            bool darkGold = lightCard;
+            label.Foreground = DesktopLook.Frozen(darkGold ? Color.FromRgb(0x6B, 0x4C, 0x08) : Color.FromRgb(0xF3, 0xD3, 0x7A));
+            badge.Background = new SolidColorBrush(darkGold
+                ? Color.FromArgb(0x3C, 0xFF, 0xF2, 0xC8)
+                : Color.FromArgb(0x26, 0xD4, 0xA2, 0x3A));
+            Color shineLow = darkGold ? Color.FromRgb(0x6B, 0x4C, 0x08) : Color.FromRgb(0xB8, 0x86, 0x2B);
             // (a light that travels along the gold outline)
             LinearGradientBrush shine = new() { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1), MappingMode = BrushMappingMode.RelativeToBoundingBox };
-            GradientStop glow = new(Color.FromRgb(0xFF, 0xF1, 0xC2), 0);
-            shine.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0x86, 0x2B), -0.4));
+            GradientStop glow = new(darkGold ? Color.FromRgb(0xC6, 0x93, 0x16) : Color.FromRgb(0xFF, 0xF1, 0xC2), 0);
+            shine.GradientStops.Add(new GradientStop(shineLow, -0.4));
             shine.GradientStops.Add(glow);
-            shine.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0x86, 0x2B), 0.4));
+            shine.GradientStops.Add(new GradientStop(shineLow, 0.4));
             badge.BorderBrush = shine;
             System.Windows.Media.Animation.DoubleAnimation along = new(-0.4, 1.4, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
             System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(along, 24);
             glow.BeginAnimation(GradientStop.OffsetProperty, along);
-            shine.GradientStops[0].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(-0.8, 1.0, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
-            shine.GradientStops[2].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.8, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+            shine.GradientStops[0].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(-0.8, 1.0, Motion.DeskSec(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+            shine.GradientStops[2].BeginAnimation(GradientStop.OffsetProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, 1.8, Motion.DeskSec(2.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
         }
         else
         {
@@ -1033,7 +1472,20 @@ public sealed class AlbumDetail : Border, IPlayingAware
         }
         lyricLine.Text = text;
         lyricLine.Visibility = Visibility.Visible;
-        lyricLine.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 0.85, TimeSpan.FromMilliseconds(260)));
+        lyricLine.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 0.85, Motion.DeskMs(260)));
+    }
+
+    /// <summary>A song with other versions (remix, live...): a small chip with its kind, beside the title's cell (not inside the title, where a long
+    /// title would trim it away).</summary>
+    private FrameworkElement? VersionChip(LibTrack t)
+    {
+        if (!(C.SongVersionBadge && host.Library.Tracks is IReadOnlyList<LibTrack> everything && (t.VersionKind.Length > 0 || SongVersions.HasOthers(t, everything)) && !SongVersions.IsOriginal(t))) return null;
+        return new Border
+        {
+            BorderBrush = Hi, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(DesktopLook.R(8)),
+            Padding = new Thickness(6, 0, 6, 1), Margin = new Thickness(10, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+            Child = new TextBlock { Text = SongVersions.KindLabel(t, k => host.Loc[k]), FontSize = 10.5, FontWeight = FontWeights.Normal, Foreground = Hi },
+        };
     }
 
     private Border SongRow(LibTrack t, int index, List<string> urls, Action<LibTrack, int, UIElement> trackMenu)
@@ -1069,12 +1521,12 @@ public sealed class AlbumDetail : Border, IPlayingAware
         // love and rate: shown under the mouse only
         // (a loved song's heart stays shown, when asked: Settings › An opened album)
         StackPanel marks = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 4, 0), Background = Brushes.Transparent };
-        Border heart = new() { Child = DesktopIcons.Make(t.Favorite ? "heart" : "heart_off", 13, t.Favorite ? look.AccentBrush : CardSecondary), Padding = new Thickness(3), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        Border heart = new() { Child = DesktopIcons.Make(t.Favorite ? "heart" : "heart_off", 13, t.Favorite ? Hi : CardSecondary), Padding = new Thickness(3), Background = Brushes.Transparent, Cursor = Cursors.Hand };
         heart.MouseLeftButtonUp += (_, e) =>
         {
             t.Favorite = !t.Favorite;
             host.SetFavorite(t.Url, t.Favorite);
-            heart.Child = DesktopIcons.Make(t.Favorite ? "heart" : "heart_off", 13, t.Favorite ? look.AccentBrush : CardSecondary);
+            heart.Child = DesktopIcons.Make(t.Favorite ? "heart" : "heart_off", 13, t.Favorite ? Hi : CardSecondary);
             e.Handled = true;
         };
         bool LovedShown() => t.Favorite && C.DesktopShowLoved;
@@ -1123,7 +1575,7 @@ public sealed class AlbumDetail : Border, IPlayingAware
         Grid.SetColumn(dot, 1);
         TextBlock sung = new()
         {
-            FontSize = 12, FontStyle = FontStyles.Italic, FontFamily = look.Font, Foreground = look.AccentBrush,
+            FontSize = 12, FontStyle = FontStyles.Italic, FontFamily = look.Font, Foreground = Hi,
             TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, -2, 0, 5), Visibility = Visibility.Collapsed,
         };
         // the lyrics search: the line found in this song's lyrics (also under the song playing, beside the line sung)
@@ -1136,12 +1588,22 @@ public sealed class AlbumDetail : Border, IPlayingAware
         titleCell.Children.Add(title);
         titleCell.Children.Add(found);
         titleCell.Children.Add(sung);
-        Grid.SetColumn(titleCell, 2);
+        // (the title's cell takes what is left; the version chip keeps its own place at its right edge)
+        Grid titleRow = new();
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.Children.Add(titleCell);
+        if (VersionChip(t) is { } versionChip)
+        {
+            Grid.SetColumn(versionChip, 1);
+            titleRow.Children.Add(versionChip);
+        }
+        Grid.SetColumn(titleRow, 2);
         Grid.SetColumn(marks, 3);
         Grid.SetColumn(length, 4);
         line.Children.Add(number);
         line.Children.Add(dot);
-        line.Children.Add(titleCell);
+        line.Children.Add(titleRow);
         line.Children.Add(marks);
         line.Children.Add(length);
 
@@ -1197,6 +1659,31 @@ public sealed class AlbumDetail : Border, IPlayingAware
         line.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // ---- a disc's own cover (its own files' artwork): the panel's picture changes to it when its songs are chosen or played
+    private Border? coverBox;
+    private string shownCoverKey = "";
+
+    /// <summary>The cover of a song's disc, when it differs from the one shown: the picture changes with a fade, the
+    /// card's colors follow it.</summary>
+    private void ShowDiscCover(LibTrack t)
+    {
+        if (coverBox == null || !C.DesktopDiscCovers || album.DiscCount <= 1 && album.Sections == null) return;
+        string key = t.CoverUrl.Length > 0 ? t.CoverUrl : t.Url;
+        if (key.Length == 0 || string.Equals(key, shownCoverKey, StringComparison.OrdinalIgnoreCase)) return;
+        shownCoverKey = key;
+        Border box = coverBox;
+        host.Covers.RequestLarge(key, bmp =>
+        {
+            if (bmp == null || !string.Equals(shownCoverKey, key, StringComparison.OrdinalIgnoreCase)) return;
+            box.Background = new ImageBrush(bmp) { Stretch = Stretch.Uniform };
+            box.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.25, 1, Motion.DeskMs(360)));
+        });
+        host.Covers.Request(key, small =>
+        {
+            if (small != null && string.Equals(shownCoverKey, key, StringComparison.OrdinalIgnoreCase)) BlendCard(small, staying: true);
+        });
+    }
+
     public void SetPlaying(string? url)
     {
         if (lyricLine != null) lyricLine.Visibility = Visibility.Collapsed;
@@ -1205,11 +1692,15 @@ public sealed class AlbumDetail : Border, IPlayingAware
         foreach (var (track, number, title) in rows)
         {
             bool on = url != null && string.Equals(track.Url, url, StringComparison.OrdinalIgnoreCase);
-            title.Foreground = on ? look.AccentBrush : look.TextBrush;
+            title.Foreground = on ? Hi : look.TextBrush;
             title.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
             title.Effect = on && !lightCard ? look.Glow : null;   // (a glow on a light card looks like a dark smudge)
-            number.Foreground = on ? look.AccentBrush : NumberBrush;
-            if (on) lyricLine = lyricLines[track];
+            number.Foreground = on ? Hi : NumberBrush;
+            if (on)
+            {
+                lyricLine = lyricLines[track];
+                ShowDiscCover(track);
+            }
         }
     }
 
@@ -1253,7 +1744,7 @@ public static class AlbumPalette
     public static Color[] ExtractMany(BitmapSource bitmap)
     {
         if (Cache.TryGetValue(bitmap, out Color[]? hit)) return hit;
-        Color[] result = { Color.FromRgb(0x30, 0x30, 0x38), Color.FromRgb(0x20, 0x20, 0x26), Color.FromRgb(0x28, 0x28, 0x30) };
+        Color[] result = { Color.FromRgb(0x30, 0x30, 0x38), Color.FromRgb(0x20, 0x20, 0x26), Color.FromRgb(0x28, 0x28, 0x30), Color.FromArgb(0, 0, 0, 0) };
         try
         {
             FormatConvertedBitmap bgra = new(bitmap, PixelFormats.Bgra32, null, 0);
@@ -1279,6 +1770,33 @@ public static class AlbumPalette
                 }
             if (bins.Count == 0) return Remember(bitmap, result);
 
+            // the cover's real accent: the most vivid hue it has, even when it covers only a small part (a red detail on a
+            // black cover); transparent when the cover has no real color (black and white, even a slightly tinted one)
+            Color accentPick = Color.FromArgb(0, 0, 0, 0);
+            {
+                double total = bins.Values.Sum(v => v.Weight);
+                double[] hueW = new double[24];
+                (double Score, Color Color)[] strongest = new (double, Color)[24];
+                foreach (var bin in bins.Values)
+                {
+                    Color c = Color.FromRgb((byte)(bin.R / bin.N), (byte)(bin.G / bin.N), (byte)(bin.B / bin.N));
+                    var (hh, ss, ll) = ColorTools.ToHsl(c);
+                    double chroma = Math.Max(c.R, Math.Max(c.G, c.B)) - Math.Min(c.R, Math.Min(c.G, c.B));
+                    if (ss < 0.35 || chroma < 45 || ll < 0.14 || ll > 0.88) continue;
+                    int bucket = Math.Clamp((int)(hh * 24), 0, 23);
+                    hueW[bucket] += bin.Weight;
+                    double score = bin.Weight * (0.5 + ss);
+                    if (score > strongest[bucket].Score) strongest[bucket] = (score, c);
+                }
+                double best = 0;
+                for (int i = 0; i < 24; i++)
+                {
+                    double near = hueW[i] + hueW[(i + 1) % 24] + hueW[(i + 23) % 24];
+                    if (near < total * 0.002) continue;   // (under a fifth of a percent of the cover: a speck, not a color)
+                    if (near > best && strongest[i].Score > 0) { best = near; accentPick = strongest[i].Color; }
+                }
+            }
+
             // grouped: each bin joins the first group close enough to it (the group keeps its strongest bin's color)
             List<(Color Color, double Weight)> groups = new();
             foreach (var bin in bins.Values.OrderByDescending(b => b.Weight))
@@ -1302,12 +1820,12 @@ public static class AlbumPalette
                 var (hh, ss, ll) = ColorTools.ToHsl(last);
                 picked.Add(ColorTools.FromHsl(hh, ss, ll > 0.5 ? ll - 0.25 : ll + 0.18));
             }
-            // a little bolder
+            // a little bolder (a grey stays grey: the faint tint of a black and white picture isn't a color)
             result = picked.Select(c =>
             {
                 var (hh, ss, ll) = ColorTools.ToHsl(c);
-                return ss < 0.12 ? c : ColorTools.FromHsl(hh, Math.Min(1, ss * 1.2 + 0.05), ll);
-            }).ToArray();
+                return ss < 0.14 ? ColorTools.FromHsl(hh, 0, ll) : ss < 0.2 ? c : ColorTools.FromHsl(hh, Math.Min(1, ss * 1.2 + 0.05), ll);
+            }).Append(accentPick).ToArray();
         }
         catch
         {

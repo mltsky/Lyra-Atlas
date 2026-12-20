@@ -26,12 +26,13 @@ public sealed class DesktopFindMusic : Grid
     private DeskGlass? glass;
     private readonly Grid content = new() { Margin = new Thickness(26, 20, 24, 18) };
     private readonly StackPanel top = new();
+    private DeskFloat floating = null!;   // dragged by its heading, left where it was put
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     private readonly StackPanel list = new();
     private readonly StackPanel bottom = new() { Margin = new Thickness(0, 10, 0, 0) };
 
     private MusicSource? source;
-    private string view = "results";            // results | downloads | settings | allow
+    private string view = "results";            // results | downloads | uploads | settings | allow
     private bool losslessOnly, freeOnly;
     private int shown = 60;                     // results drawn (more on request)
     private readonly HashSet<string> opened = new();   // the folders whose files are shown
@@ -58,6 +59,8 @@ public sealed class DesktopFindMusic : Grid
         SetRow(scroll, 1);
         SetRow(bottom, 2);
         content.Children.Add(top);
+        floating = DeskFloat.Make(this, card, host.Config, "find");
+        floating.DragBy(top);
         content.Children.Add(scroll);
         content.Children.Add(bottom);
         cardBody.Children.Add(content);
@@ -94,7 +97,7 @@ public sealed class DesktopFindMusic : Grid
         }
         s.Touch();
         view = !host.SourceAllowed(s.Plugin) ? "allow" : !PluginSettings.Ready(s.Plugin) ? "settings" : view is "allow" or "settings" ? "results" : view;
-        if (view is "results" or "downloads")
+        if (view is "results" or "downloads" or "uploads")
         {
             if (!s.Running) host.ConnectSource(s);
             if (query.Trim().Length > 0)
@@ -112,8 +115,8 @@ public sealed class DesktopFindMusic : Grid
             CubicEase ease = new() { EasingMode = EasingMode.EaseOut };
             TranslateTransform rise = new(0, 18);
             card.RenderTransform = rise;
-            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
-            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+            card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(200)) { EasingFunction = ease });
+            rise.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, Motion.DeskMs(260)) { EasingFunction = ease });
         }
         Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -146,7 +149,7 @@ public sealed class DesktopFindMusic : Grid
         // (only the list and the status move: the search box keeps what's being typed)
         double offset = scroll.VerticalOffset;
         PaintStatus();
-        if (view is "results" or "downloads")
+        if (view is "results" or "downloads" or "uploads")
         {
             PaintTabs();
             PaintList();
@@ -407,6 +410,12 @@ public sealed class DesktopFindMusic : Grid
         int active = source.Downloads.Count(d => d.Active);
         tabs.Children.Add(Chip(active > 0 ? host.Loc.Format("source.tab_downloads_active", active) : host.Loc.Format("source.tab_downloads", source.Downloads.Count),
             view == "downloads", () => { view = "downloads"; PaintTabs(); PaintList(); scroll.ScrollToTop(); }));
+        if (source.Plugin.CanShare)
+        {
+            int sending = source.Uploads.Count(u => u.Active);
+            tabs.Children.Add(Chip(sending > 0 ? host.Loc.Format("source.tab_uploads_active", sending) : host.Loc.Format("source.tab_uploads", source.Uploads.Count),
+                view == "uploads", () => { view = "uploads"; PaintTabs(); PaintList(); scroll.ScrollToTop(); }));
+        }
         if (view == "results")
         {
             tabs.Children.Add(new Border { Width = 14 });
@@ -423,6 +432,11 @@ public sealed class DesktopFindMusic : Grid
         {
             if (source.Downloads.Count == 0) list.Children.Add(Dim(L("source.no_downloads")));
             foreach (SourceDownload d in source.Downloads) list.Children.Add(DownloadRow(d));
+            return;
+        }
+        if (view == "uploads")
+        {
+            PaintUploads();
             return;
         }
         List<SourceFolder> all = source.Results
@@ -464,7 +478,10 @@ public sealed class DesktopFindMusic : Grid
             ? new TextBlock { Text = host.DownloadState(taken), FontSize = 12.5, FontFamily = look.Font, Foreground = look.AccentBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }
             : Button(L("source.download"), () =>
             {
-                source.Download(f);
+                // the songs unticked in the open folder are left out
+                HashSet<string>? only = unticked.Count == 0 ? null
+                    : f.Files.Where(x => x.Wanted && !unticked.Contains(x.Name)).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+                source.Download(f, only);
                 host.ShowToast(host.Loc.Format("source.download_started", f.Name));
                 PaintTabs();
                 PaintList();
@@ -510,6 +527,26 @@ public sealed class DesktopFindMusic : Grid
                 TextBlock right = new() { Text = quality, FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush, Margin = new Thickness(12, 0, 0, 0) };
                 DockPanel.SetDock(right, Dock.Right);
                 fileRow.Children.Add(right);
+                // each file ticked: a click unticks it, and it isn't downloaded
+                SourceFile which = file;
+                bool on = !unticked.Contains(which.Name);
+                TextBlock tick = new()
+                {
+                    Text = on ? "✓" : "○", FontSize = 12.5, FontFamily = look.Font, Width = 18,
+                    Foreground = on ? look.AccentBrush : look.DimBrush, VerticalAlignment = VerticalAlignment.Center,
+                };
+                DockPanel.SetDock(tick, Dock.Left);
+                fileRow.Children.Add(tick);
+                fileRow.Background = Brushes.Transparent;
+                fileRow.Cursor = Cursors.Hand;
+                fileRow.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (!unticked.Remove(which.Name)) unticked.Add(which.Name);
+                    double where = scroll.VerticalOffset;
+                    PaintList();
+                    scroll.ScrollToVerticalOffset(where);
+                };
                 fileRow.Children.Add(new TextBlock { Text = file.FileName, FontSize = 12.5, FontFamily = look.Font, Foreground = file.IsAudio ? look.SecondaryBrush : look.DimBrush, TextTrimming = TextTrimming.CharacterEllipsis });
                 files.Children.Add(fileRow);
             }
@@ -524,6 +561,86 @@ public sealed class DesktopFindMusic : Grid
             PaintList();
             scroll.ScrollToVerticalOffset(offset);
         };
+        return box;
+    }
+
+    /// <summary>The files unticked in the open folders (by their full name): left out of the download.</summary>
+    private readonly HashSet<string> unticked = new(StringComparer.Ordinal);
+
+    // ---- uploads: what is being sent to others, the history, and who may not download
+
+    private void PaintUploads()
+    {
+        if (source == null) return;
+        List<SourceUpload> going = source.Uploads.Where(u => u.Active).ToList(), past = source.Uploads.Where(u => !u.Active).ToList();
+        if (going.Count == 0 && past.Count == 0 && source.Banned.Count == 0) list.Children.Add(Dim(L("source.no_uploads")));
+        foreach (SourceUpload u in going) list.Children.Add(UploadRow(u));
+        if (source.Banned.Count > 0)
+        {
+            list.Children.Add(Heading(L("source.banned_title")));
+            WrapPanel people = new() { Margin = new Thickness(0, 2, 0, 10) };
+            foreach (string name in source.Banned.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                people.Children.Add(Chip(name + "  ✕", false, () => { source.Unban(name); host.ShowToast(host.Loc.Format("source.unbanned_toast", name)); PaintList(); }));
+            list.Children.Add(people);
+        }
+        if (past.Count > 0)
+        {
+            DockPanel head = new() { Margin = new Thickness(0, 6, 0, 4) };
+            Border clear = Button(L("source.clear_history"), () => { source.ClearUploadHistory(); PaintList(); });
+            DockPanel.SetDock(clear, Dock.Right);
+            head.Children.Add(clear);
+            head.Children.Add(Heading(L("source.upload_history")));
+            list.Children.Add(head);
+            foreach (SourceUpload u in past) list.Children.Add(UploadRow(u));
+        }
+    }
+
+    private string UploadState(SourceUpload u) => u.State switch
+    {
+        "queued" => L("source.upload_queued"),
+        "sending" => host.Loc.Format("source.upload_sending", (int)(u.Fraction * 100)),
+        "done" => L("source.upload_done"),
+        "cancelled" => L("source.upload_cancelled"),
+        _ => L("source.upload_failed"),
+    };
+
+    private FrameworkElement UploadRow(SourceUpload u)
+    {
+        Border box = new() { CornerRadius = new CornerRadius(DesktopLook.R(8)), Padding = new Thickness(12, 8, 10, 8), Margin = new Thickness(0, 0, 0, 5), Background = look.HoverBrush };
+        StackPanel all = new();
+        DockPanel row = new();
+        StackPanel buttons = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (u.Active) buttons.Children.Add(Button(L("source.cancel"), () => source!.CancelUpload(u)));
+        bool banned = source!.Banned.Contains(u.User);
+        buttons.Children.Add(Button(banned ? L("source.unban") : L("source.ban"), () =>
+        {
+            if (banned) source.Unban(u.User);
+            else { source.Ban(u.User); host.ShowToast(host.Loc.Format("source.banned_toast", u.User)); }
+            PaintList();
+        }));
+        DockPanel.SetDock(buttons, Dock.Right);
+        row.Children.Add(buttons);
+        StackPanel words = new();
+        words.Children.Add(new TextBlock { Text = MusicSource.LastPart(u.File), FontSize = 13.5, FontWeight = FontWeights.SemiBold, FontFamily = look.Font, Foreground = look.TextBrush, TextTrimming = TextTrimming.CharacterEllipsis });
+        words.Children.Add(new TextBlock
+        {
+            Text = string.Join("  ·  ", new[] { u.User, UploadState(u), u.Active && u.Speed > 0 ? (u.Speed / 1024).ToString("0") + " KB/s" : "", u.Active ? "" : u.When.ToString("g"), u.State == "failed" ? u.Message : "" }.Where(x => x.Length > 0)),
+            FontSize = 12, FontFamily = look.Font, Foreground = look.DimBrush, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        row.Children.Add(words);
+        all.Children.Add(row);
+        if (u.State == "sending")
+        {
+            Grid bar = new() { Height = 4, Margin = new Thickness(0, 7, 0, 0) };
+            bar.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = look.DividerBrush });
+            Grid fill = new();
+            fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, u.Fraction), GridUnitType.Star) });
+            fill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1 - u.Fraction), GridUnitType.Star) });
+            fill.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = look.AccentBrush });
+            bar.Children.Add(fill);
+            all.Children.Add(bar);
+        }
+        box.Child = all;
         return box;
     }
 

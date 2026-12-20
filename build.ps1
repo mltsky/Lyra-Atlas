@@ -6,12 +6,14 @@
    powershell -ExecutionPolicy Bypass -File build.ps1 -Version 2.0.1
 
  Needs: .NET 8 SDK (and internet for NuGet + the MusicBee interface file), Inno Setup 6.3+ for the installer.
+ Logs (next to this script; send them when something fails): build-app.log, build-movies.log, build-plugins.log (all the
+         plugins; the Soulseek and media server ones also have their own), build-android.log (Lyra Remote).
  Output: artifacts\app, artifacts\plugin\mb_HtpcBridge.dll, artifacts\Lyra-Atlas-Setup-<version>.exe,
-         artifacts\Soulseek-<version>.lyraplugin, artifacts\MediaServer-<version>.lyraplugin (released on their own;
-         -SkipPlugins leaves them out), artifacts\YouTube-Music-Videos-<version>.lyraplugin
+         artifacts\Soulseek-<version>.lyraplugin, artifacts\MediaServer-<version>.lyraplugin, YouTubeMusic-*.lyraplugin,
+         Spotify-*.lyraplugin (released on their own; -SkipPlugins leaves them out), artifacts\YouTube-Music-Videos-<version>.lyraplugin
 #>
 param(
-    [string]$Version = "2.38.0",
+    [string]$Version = "",   # empty: the app's own (Version in app\HtpcPlayer.csproj), so a plain build is the current one
     [switch]$SkipInstaller,
     [switch]$SkipPlugins,
     [switch]$SkipAndroid,
@@ -35,6 +37,11 @@ function Sign-Files([string[]]$files) {
     if ($LASTEXITCODE -ne 0) { throw "Signing failed" }
 }
 $root = $PSScriptRoot
+if (-not $Version) {
+    $Version = ([xml](Get-Content "$root\app\HtpcPlayer.csproj" -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+    if (-not $Version) { throw "No version: pass -Version, or set <Version> in app\HtpcPlayer.csproj" }
+}
+Write-Host "== Version $Version" -ForegroundColor Cyan
 $art = Join-Path $root "artifacts"
 if (Test-Path $art) { Remove-Item $art -Recurse -Force }
 New-Item -ItemType Directory -Path "$art\app", "$art\plugin" | Out-Null
@@ -72,9 +79,27 @@ Compress-Archive -Path "$root\app\Plugins\youtube" -DestinationPath "$art\youtub
 Move-Item "$art\youtube.zip" $ytPackage -Force
 
 # ---- Lyra's own plugins, released on their own (.lyraplugin packages): Soulseek, the media server
+#      (and the streaming ones: YouTube Music, Spotify). Everything they print goes to build-plugins.log
 if (-not $SkipPlugins) {
-    & "$root\plugins\soulseek\pack.ps1" -Out $art -SignThumbprint $SignThumbprint -TimestampUrl $TimestampUrl
-    & "$root\plugins\server\pack.ps1" -Out $art -SignThumbprint $SignThumbprint -TimestampUrl $TimestampUrl
+    $pluginsLog = Join-Path $root "build-plugins.log"
+    Remove-Item $pluginsLog -Force -ErrorAction SilentlyContinue
+    Write-Host "== Packing the plugins (log: $pluginsLog)" -ForegroundColor Cyan
+    try {
+        foreach ($plugin in @("soulseek", "server", "ytmusic", "spotify")) {
+            "== plugin $plugin" | Tee-Object -FilePath $pluginsLog -Append
+            if ($plugin -in @("soulseek", "server")) {
+                & "$root\plugins\$plugin\pack.ps1" -Out $art -SignThumbprint $SignThumbprint -TimestampUrl $TimestampUrl *>&1 | Tee-Object -FilePath $pluginsLog -Append
+            }
+            else {
+                & "$root\plugins\$plugin\pack.ps1" -Out $art *>&1 | Tee-Object -FilePath $pluginsLog -Append
+            }
+        }
+    }
+    catch {
+        Write-Host "== Plugin packing failed (full log: $pluginsLog): $($_.Exception.Message)" -ForegroundColor Red
+        $_.Exception.Message | Add-Content $pluginsLog
+        throw
+    }
 }
 
 # ---- The control API's guide: inside the apps' folder (Docs\Control API.md, from the project) and beside the artifacts
@@ -100,14 +125,33 @@ Copy-Item "$root\plugin\bin\mb_HtpcBridge.dll" "$art\plugin\" -Force
 #      offers it at http://<this PC>:8977/remote.apk. Needs Java 17 and the Android SDK (ANDROID_HOME); skipped without.
 if (-not $SkipAndroid) {
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $null }
+    # Android Studio's own pieces are used when nothing is set: its SDK (%LOCALAPPDATA%\Android\Sdk) and its bundled JDK (jbr, Java 17 or newer)
+    if (-not $sdk -and (Test-Path "$env:LOCALAPPDATA\Android\Sdk")) { $sdk = "$env:LOCALAPPDATA\Android\Sdk"; $env:ANDROID_HOME = $sdk }
+    # Gradle needs Java 17+: an older java on the PATH (Java 8 is common) is passed over for Android Studio's bundled JDK (jbr)
+    $javaOk = $false
+    $javaExe = if ($env:JAVA_HOME -and (Test-Path "$env:JAVA_HOME\bin\java.exe")) { "$env:JAVA_HOME\bin\java.exe" } else { (Get-Command java -ErrorAction SilentlyContinue).Source }
+    if ($javaExe) {
+        $ver = (& $javaExe -version 2>&1 | Select-Object -First 1).ToString()
+        if ($ver -match '"(\d+)(\.(\d+))?') { $major = [int]$Matches[1]; if ($major -eq 1) { $major = [int]$Matches[3] }; $javaOk = $major -ge 17 }
+    }
+    if (-not $javaOk) {
+        $jbr = @("$env:ProgramFiles\Android\Android Studio\jbr", "$env:LOCALAPPDATA\Programs\Android Studio\jbr") | Where-Object { Test-Path "$_\bin\java.exe" } | Select-Object -First 1
+        if ($jbr) { $env:JAVA_HOME = $jbr; $env:Path = "$jbr\bin;$env:Path"; $javaOk = $true; Write-Host "Using Android Studio's JDK: $jbr" }
+    }
     $hasLocal = Test-Path "$root\android\local.properties"
-    $hasJava = $env:JAVA_HOME -or (Get-Command java -ErrorAction SilentlyContinue)
+    $hasJava = $javaOk
     if (($sdk -or $hasLocal) -and $hasJava) {
         Write-Host "== Building Lyra Remote (Android)" -ForegroundColor Cyan
         Push-Location "$root\android"
         try {
-            & .\gradlew.bat assembleRelease --no-daemon
-            if ($LASTEXITCODE -ne 0) { throw "Lyra Remote build failed" }
+            # the whole Gradle output goes to build-android.log (send it when the phone app does not build)
+            $androidLog = Join-Path $root "build-android.log"
+            & .\gradlew.bat assembleRelease --no-daemon 2>&1 | Tee-Object -FilePath $androidLog
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "== Lyra Remote build errors (full log: $androidLog)" -ForegroundColor Red
+                Select-String -Path $androidLog -Pattern '^e: |error:|FAILED|What went wrong' -Context 0,2 | ForEach-Object { $_.Line.Trim(); $_.Context.PostContext } | Where-Object { $_ } | Select-Object -First 40 | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+                throw "Lyra Remote build failed (see $androidLog)"
+            }
         }
         finally { Pop-Location }
         $apk = Get-ChildItem "$root\android\app\build\outputs\apk\release\*.apk" | Select-Object -First 1
@@ -119,7 +163,8 @@ if (-not $SkipAndroid) {
         }
     }
     else {
-        Write-Host "== Lyra Remote skipped (needs Java 17 and the Android SDK; -SkipAndroid hides this)" -ForegroundColor Yellow
+        Write-Host "== Lyra Remote skipped (needs Java 17+ (or Android Studio's) and the Android SDK; -SkipAndroid hides this)" -ForegroundColor Yellow
+        "Skipped: needs Java 17 and the Android SDK (ANDROID_HOME, or android\local.properties)." | Set-Content (Join-Path $root "build-android.log")
     }
 }
 

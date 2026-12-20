@@ -188,6 +188,12 @@ public sealed record MatchCandidate(string Source, string Id, string Title, int?
 public sealed class VideoSettings
 {
     public List<VideoFolder> Folders { get; set; } = new();
+
+    /// <summary>A DVD or Blu-ray opens its own menu (off: its film starts straight away).</summary>
+    public bool DvdMenu { get; set; } = true;
+
+    /// <summary>Videos hidden from the library by hand (their file paths): a rescan leaves them out.</summary>
+    public List<string> Hidden { get; set; } = new();
     public string AudioDbKey { get; set; } = "123";            // TheAudioDB (music videos): "123" is the free public key
     public bool UseAniList { get; set; } = true;
     public bool OriginalTitles { get; set; }                   // (old setting: kept to read older files; TitleMode replaces it)

@@ -994,6 +994,8 @@ public partial class MainWindow : IMoviesHomeHost
 
         public bool IsMusicApp => !AppMode.Movies;
 
+        public string? ArtistPictureFile(string artist, bool wide) => AppMode.Movies ? null : ArtistService.PictureFile(artist, wide);
+
         public async Task<string?> ArtistThumbAsync(string artist)
         {
             ArtistData? data = await w.FindArtistDataAsync(artist, d => d.Thumb != null);

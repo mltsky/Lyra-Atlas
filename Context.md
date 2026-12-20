@@ -4,7 +4,7 @@ Updated with every delivery. The rules are in `CLAUDE.md`.
 
 ## Versions
 
-- PC (Lyra & Atlas): **2.38.0**; Android **2.7.0** (versionCode 25). Android mockups: Design canvas https://claude.ai/artifact/RUTJbuowCWLZodZYwRNEyp (A cover first, B shelf + bottom tabs, C light cards). UI rules in CLAUDE.md. Batch 10 done (Open with: MainWindow.OpenWith.cs + installer registry; quick search: Core/QuickSearch.cs, Controls/QuickSearchWindow.cs, MainWindow.QuickSearch.cs, GlobalHotkey ids; ColorScape.cs; phone lyrics-save; Android Pal light/dark, prefs.layout "mini", LyricsEditor.kt). Waiting: the user's direction for the Android redesign (#69).
+- PC (Lyra & Atlas): **2.70.0**; Android **2.7.0** (versionCode 25). Android mockups: Design canvas https://claude.ai/artifact/RUTJbuowCWLZodZYwRNEyp (A cover first, B shelf + bottom tabs, C light cards). UI rules in CLAUDE.md. Batch 10 done (Open with: MainWindow.OpenWith.cs + installer registry; quick search: Core/QuickSearch.cs, Controls/QuickSearchWindow.cs, MainWindow.QuickSearch.cs, GlobalHotkey ids; ColorScape.cs; phone lyrics-save; Android Pal light/dark, prefs.layout "mini", LyricsEditor.kt). Waiting: the user's direction for the Android redesign (#69).
 - Romanized lyrics (batch 9, 2.33): Core/LyricsRoman.cs (On/Only/Scale/Version, song.romanized.lrc sidecar, Romanized(), SaveSidecar); Romanizer.TryGetLine allows Latin words; TV LyricsView marks roman runs (RomanMark) so karaoke counts only word runs.
 - Android (Lyra Remote): **2.5.4** (versionCode 22).
 

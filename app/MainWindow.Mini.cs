@@ -165,7 +165,12 @@ public partial class MainWindow
                     else ApplyMiniScale();
                 }
             }, null, "look"),
-            new("settings.mini_animations", () => OnOff(config.MiniAnimations), d => config.MiniAnimations = !config.MiniAnimations, null, "look"),
+            new("settings.mini_animations", () => OnOff(config.MiniAnimations), d => { config.MiniAnimations = !config.MiniAnimations; Motion.Mini = config.MiniAnimations; }, null, "look"),
+            new("settings.mini_sparkle_style", () => config.MiniSparkleStyle == null ? loc["value.same_as_main"] : loc["value.sparkle_style_" + config.MiniSparkleStyle], d =>
+            {
+                config.MiniSparkleStyle = CycleChoice(new string?[] { null, "sparkle", "bokeh", "hexagons", "stars", "dust" }, config.MiniSparkleStyle, d);
+                ApplyMiniSparkles();
+            }, null, "look"),
             new("settings.mini_anim_speed", () => config.MiniAnimSpeed.ToString("0.##", CultureInfo.CurrentCulture) + "×", d =>
                 config.MiniAnimSpeed = Math.Round(Math.Clamp(config.MiniAnimSpeed + d * 0.25, 0.5, 2.5), 2), null, "look"),
             new("settings.mini_album_kind", () => OnOff(config.MiniAlbumKind), d => config.MiniAlbumKind = !config.MiniAlbumKind, null, "look"),
@@ -219,7 +224,6 @@ public partial class MainWindow
                 config.RomanizeLyricsSize = Math.Round(Math.Clamp(config.RomanizeLyricsSize + d * 0.05, 0.4, 1.0), 2);
                 ApplyLyricsRoman();
             }, null, "lyrics"),
-            new("settings.classical_periods_tab", () => OnOff(config.ClassicalPeriodsTab), d => config.ClassicalPeriodsTab = !config.ClassicalPeriodsTab, null, "behavior"),
             new("settings.mini_video_to_tv", () => OnOff(config.MiniVideoToTv), d => config.MiniVideoToTv = !config.MiniVideoToTv, null, "playing"),
             new("settings.mini_lyrics_overlay", () => OnOff(config.MiniLyricsOverlay), d => config.MiniLyricsOverlay = !config.MiniLyricsOverlay, null, "playing"),
             new("settings.mini_lyrics_italic", () => OnOff(config.MiniLyricsItalic), d => config.MiniLyricsItalic = !config.MiniLyricsItalic, null, "playing"),
@@ -312,7 +316,7 @@ public partial class MainWindow
     {
         new[] { "look", "settings.mini_scale", "settings.mini_video_scale", "settings.mini_background", "settings.mini_dim", "settings.mini_blur",
             "settings.heart_color", "settings.category_text_colors", "settings.mini_show_name", "settings.mini_show_pin",
-            "settings.mini_menu_track", "settings.m.mini_episodes_wide", "settings.mini_particles", "settings.mini_animations", "settings.mini_anim_speed" },
+            "settings.mini_menu_track", "settings.m.mini_episodes_wide", "settings.mini_particles", "settings.mini_sparkle_style", "settings.mini_animations", "settings.mini_anim_speed" },
         new[] { "menus", "settings.menu_opacity", "settings.menu_blur", "settings.menu_flatten", "settings.menu_header", "settings.menu_header_options_word",
             "settings.menu_header_uppercase", "settings.menu_group_ratings", "settings.ui_capitalize", "settings.keyboard_blur",
             "settings.keyboard_capitalize", "settings.keyboard_top_fade", "settings.mini_keyboard_flush" },
@@ -324,7 +328,7 @@ public partial class MainWindow
             "settings.mini_pivot", "settings.mini_relative", "settings.mini_x", "settings.mini_y", "settings.mini_reset", "settings.mini_all_desktops" },
         new[] { "behavior", "settings.mini_hotkey", "settings.mini_hides_main", "settings.mini_returns_to_main", "settings.mini_open_nofocus",
             "settings.mini_hold_back_main", "settings.mini_show_main_entry", "settings.mini_show_desktop", "settings.m.mini_start_video",
-            "settings.classical_periods_tab", "settings.mini_debug" },
+            "settings.mini_debug" },
     };
 
     private static List<MiniSetting> Tidy(List<MiniSetting> all)
@@ -360,6 +364,7 @@ public partial class MainWindow
         }));
         ApplyMiniHotkey();
         InitQuickSearch();
+        InitFloatingLyrics();
         UpdateDesktopWatch();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(new Action(OnDisplaysChanged));
 
@@ -970,7 +975,7 @@ public partial class MainWindow
         double from = FadeCover.Opacity;
         FadeCover.BeginAnimation(OpacityProperty, null);
         FadeCover.Opacity = 0;
-        if (ms > 0) FadeCover.BeginAnimation(OpacityProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(ms)));
+        if (ms > 0) FadeCover.BeginAnimation(OpacityProperty, new DoubleAnimation(from, 0, Motion.MiniMs(ms)));
     }
 
     /// <summary>O player principal esmaece (uma cobertura da cor do fundo) e só então é escondido.</summary>

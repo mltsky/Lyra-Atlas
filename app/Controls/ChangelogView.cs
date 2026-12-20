@@ -40,6 +40,12 @@ public sealed class ChangelogView : Grid
         Background = new SolidColorBrush(Color.FromArgb(0xB8, 0, 0, 0));
         Focusable = true;
         FocusVisualStyle = null;
+        // the wheel scrolls the notes (the window's own wheel handling, the volume, never gets it while this is open)
+        PreviewMouseWheel += (_, e) =>
+        {
+            ScrollBy(-e.Delta * 0.8);
+            e.Handled = true;
+        };
 
         Grid inside = new();
         inside.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -176,6 +182,9 @@ public sealed class ChangelogView : Grid
         }
         return true;   // (modal: nothing else reacts while it's open)
     }
+
+    /// <summary>The wheel, from the window that holds the card (whatever is over it, the wheel scrolls the notes).</summary>
+    public void Wheel(int delta) => ScrollBy(-delta * 0.8);
 
     private void ScrollBy(double dy) => scroll.ScrollToVerticalOffset(Math.Max(0, scroll.VerticalOffset + dy));
 

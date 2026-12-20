@@ -505,6 +505,19 @@ public static class TagTools
         FormsDone?.Invoke();
     }
 
+    /// <summary>An album of another release version (Japanese, Deluxe…) goes to a folder of its own: the name and
+    /// " - Version" (Settings › Library › Version folders). The plain versions (Normal, Standard…) keep the name.</summary>
+    public static bool VersionFolders { get; set; } = true;
+
+    private static string AlbumWithVersion(StoredTrack t)
+    {
+        string album = t.Tag("album");
+        string version = t.Tag("release_version").Trim();
+        if (!VersionFolders || version.Length == 0 || album.Length == 0) return album;
+        if (version.ToLowerInvariant() is "normal" or "standard" or "original" or "regular") return album;
+        return album + " - " + version;
+    }
+
     private static string BaseField(StoredTrack t, string name)
     {
         string n = Normal(name);
@@ -512,7 +525,7 @@ public static class TagTools
         {
             "title" => t.Tag("title"),
             "artist" => t.Tag("artist"),
-            "album" => t.Tag("album"),
+            "album" => AlbumWithVersion(t),
             "albumartist" or "band" => t.Tag("album_artist").Length > 0 ? t.Tag("album_artist") : t.Tag("artist"),
             "year" or "date" => t.Tag("year"),
             "genre" => FirstOf(t.Tag("genre")),
@@ -520,6 +533,7 @@ public static class TagTools
             "tracktotal" or "totaltracks" => t.Tag("track_count"),
             "discnumber" or "disc" => t.Tag("disc_no"),
             "disctotal" or "totaldiscs" => t.Tag("disc_count"),
+            "releaseversion" or "version" => t.Tag("release_version"),
             "releasetype" => NiceReleaseType(t.Tag("release_type")),
             "label" => t.Tag("label"),
             "publisher" => t.Tag("publisher"),

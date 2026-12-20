@@ -321,6 +321,7 @@ public sealed class BookletView : Grid
         b.MouseEnter += (_, _) => b.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
         b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
         b.MouseLeftButtonUp += (_, e) => { e.Handled = true; run(); };
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(b, true);   // (the top of the window is the title bar: without this its clicks drag the window)
         return b;
     }
 }

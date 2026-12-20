@@ -19,6 +19,10 @@ public enum InputAction
     ScanLibrary,        // the desktop mode: look for new music in the library's folders
     // the desktop mode's own (its Keys tab; not in the TV mode's Controls)
     DeskVolumeUp, DeskVolumeDown, DeskNext, DeskPrev, DeskStop, DeskShuffle, DeskRepeat, DeskUndo, DeskRedo,
+    DeskSettings,       // the desktop mode: the settings panel
+    // the Tools menu's items (blank until a shortcut is given in the settings' Keys tab)
+    ToolMusicVideo, ToolYoutube, ToolEditPlaying, ToolGenres, ToolStats, ToolInbox, ToolConvert, ToolReviewPage,
+    ToolOrganize, ToolMoveBack, ToolRemovedList, ToolChangelog,
 }
 
 /// <summary>
@@ -32,7 +36,9 @@ public sealed class InputMap
     public static readonly HashSet<InputAction> DesktopOnly = new()
     {
         InputAction.DeskVolumeUp, InputAction.DeskVolumeDown, InputAction.DeskNext, InputAction.DeskPrev, InputAction.DeskStop,
-        InputAction.DeskShuffle, InputAction.DeskRepeat, InputAction.DeskUndo, InputAction.DeskRedo,
+        InputAction.DeskShuffle, InputAction.DeskRepeat, InputAction.DeskUndo, InputAction.DeskRedo, InputAction.DeskSettings,
+        InputAction.ToolMusicVideo, InputAction.ToolYoutube, InputAction.ToolEditPlaying, InputAction.ToolGenres, InputAction.ToolStats, InputAction.ToolInbox,
+        InputAction.ToolConvert, InputAction.ToolReviewPage, InputAction.ToolOrganize, InputAction.ToolMoveBack, InputAction.ToolRemovedList, InputAction.ToolChangelog,
     };
 
     private static readonly Dictionary<InputAction, string[]> DefaultKeys = new()
@@ -88,6 +94,7 @@ public sealed class InputMap
         [InputAction.DeskRepeat] = new[] { "Ctrl+T" },
         [InputAction.DeskUndo] = new[] { "Ctrl+Z" },
         [InputAction.DeskRedo] = new[] { "Ctrl+Alt+Z" },
+        [InputAction.DeskSettings] = new[] { "Ctrl+OemComma" },
     };
 
     private static readonly Dictionary<InputAction, string[]> DefaultPads = new()

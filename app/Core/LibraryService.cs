@@ -52,6 +52,50 @@ public sealed partial class LibraryService
         Changed?.Invoke();
     }
 
+    // ---- bundles: the versions of one album (a Japanese release, a deluxe one, a vinyl rip, a FLAC copy) listed once, the
+    //      versions chosen by buttons in the open album (each reason can be switched on or off)
+    private bool bundleVersion, bundleMedia, bundleFormat;
+
+    public void SetBundles(bool version, bool media, bool format)
+    {
+        if (version == bundleVersion && media == bundleMedia && format == bundleFormat) return;
+        bundleVersion = version;
+        bundleMedia = media;
+        bundleFormat = format;
+        if (tracks.Count == 0) return;
+        Build();
+        Changed?.Invoke();
+    }
+
+    private bool BundlesOn => bundleVersion || bundleMedia || bundleFormat;
+
+    private static string FormatOf(LibTrack t) => Path.GetExtension(t.Url).TrimStart('.').ToUpperInvariant();
+
+    /// <summary>What makes a song's version: the tag, the medium and the format, as far as each is switched on.</summary>
+    private string BundleKey(LibTrack t) =>
+        (bundleVersion ? t.ReleaseVersion.Trim() : "") + "\u0003" + (bundleMedia ? t.MediaType.Trim() : "") + "\u0003" + (bundleFormat ? FormatOf(t) : "");
+
+    private bool editionOnly;
+
+    /// <summary>The version buttons say only the edition ("Deluxe"), not its medium or format too ("Deluxe · Digital").</summary>
+    public void SetEditionOnly(bool on)
+    {
+        if (on == editionOnly) return;
+        editionOnly = on;
+        if (tracks.Count == 0) return;
+        Build();
+        Changed?.Invoke();
+    }
+
+    /// <summary>The words on a version's button. With "edition only", a bundle that differs by edition says just the edition
+    /// ("Deluxe", and "Standard" for the plain one); a bundle that differs only by medium or format says that.</summary>
+    private string BundleLabel(string key, bool differByEdition)
+    {
+        string[] parts = key.Split('\u0003');
+        if (editionOnly && bundleVersion && differByEdition && parts.Length > 0) return parts[0];
+        return string.Join(" · ", parts.Where(x => x.Length > 0));
+    }
+
     /// <summary>What a song says about which of the same-named albums it belongs to (with the setting above).</summary>
     private string SplitKey(LibTrack t) => AlbumSplit switch
     {
@@ -108,13 +152,17 @@ public sealed partial class LibraryService
     /// <summary>The parents chosen by hand (the config's), set by the screen before the tab is shown.</summary>
     public IReadOnlyDictionary<string, string> ChosenGenreParents { get; set; } = new Dictionary<string, string>();
 
+    /// <summary>A song tagged with a sub-genre also counts under its parent genre (Genre manager › Hierarchy).</summary>
+    public bool GenreRollUp { get; set; } = true;
+
     private Dictionary<string, ArtistEntry>? genreEntries;
     private Dictionary<string, string> genreParents = new(StringComparer.OrdinalIgnoreCase);
     private string genreSig = "";
 
     private void BuildGenres()
     {
-        string sig = albums.Count + "|" + tracks.Count + "|" + string.Join(";", ChosenGenreParents.Select(kv => kv.Key + ">" + kv.Value));
+        string sig = albums.Count + "|" + tracks.Count + "|" + (GenreRollUp ? "r" : "-")
+            + "|" + string.Join(";", ChosenGenreParents.Select(kv => kv.Key + ">" + kv.Value));
         if (genreEntries != null && sig == genreSig) return;
         genreSig = sig;
         List<(AlbumInfo Album, List<string> Genres)> each = albums
@@ -125,7 +173,10 @@ public sealed partial class LibraryService
         genreEntries = new(StringComparer.OrdinalIgnoreCase);
         foreach (string g in names)
         {
-            HashSet<string> under = GenreTree.WithDescendants(g, genreParents);
+            // with the rule off, a genre holds only the songs tagged with it, not those of the genres under it
+            HashSet<string> under = GenreRollUp
+                ? GenreTree.WithDescendants(g, genreParents)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { g };
             ArtistEntry e = new() { Name = g, Kind = "genre" };
             foreach ((AlbumInfo a, List<string> gs) in each)
                 if (gs.Any(under.Contains)) e.Albums.Add(a);
@@ -353,7 +404,7 @@ public sealed partial class LibraryService
     {
         Dictionary<string, Dictionary<string, string>> result = new(StringComparer.OrdinalIgnoreCase);
         foreach (LibTrack t in songs.Where(t => t.StGuessed))
-            result[t.Url] = new Dictionary<string, string> { ["st_title"] = t.SoundtrackFor, ["st_type"] = t.SoundtrackType, ["franchise"] = t.Franchise }
+            result[t.Url] = new Dictionary<string, string> { ["st_title"] = t.SoundtrackFor, ["st_type"] = t.SoundtrackType, ["franchise"] = t.Franchise, ["score_kind"] = t.ScoreKind }
                 .Where(kv => kv.Value.Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value);
         return result;
     }
@@ -458,9 +509,28 @@ public sealed partial class LibraryService
     public AlbumInfo? AlbumOf(string url)
     {
         foreach (AlbumInfo album in albums)
-            foreach (LibTrack track in album.Tracks)
-                if (string.Equals(track.Url, url, StringComparison.OrdinalIgnoreCase)) return album;
+            foreach (AlbumInfo version in album.Versions ?? new List<AlbumInfo> { album })
+                foreach (LibTrack track in version.Tracks)
+                    if (string.Equals(track.Url, url, StringComparison.OrdinalIgnoreCase)) return version;
         return null;
+    }
+
+    /// <summary>The songs' urls plus every song of the albums (and bundled versions) they are in: a cover picked from
+    /// another version of a bundle is shown too, so all of them are forgotten when one changes.</summary>
+    public List<string> WithBundleMates(IEnumerable<string> urls)
+    {
+        HashSet<string> all = new(urls, StringComparer.OrdinalIgnoreCase);
+        foreach (string url in all.ToList())
+        {
+            foreach (AlbumInfo album in albums)
+            {
+                List<AlbumInfo> versions = album.Versions ?? new List<AlbumInfo> { album };
+                if (!versions.Any(v => v.Tracks.Any(t => string.Equals(t.Url, url, StringComparison.OrdinalIgnoreCase)))) continue;
+                foreach (AlbumInfo v in versions) foreach (LibTrack t in v.Tracks) all.Add(t.Url);
+                break;
+            }
+        }
+        return all.ToList();
     }
 
     public bool Loading { get; private set; }
@@ -636,6 +706,14 @@ public sealed partial class LibraryService
             case "movement": track.Movement = LeadingNumber(text); break;
             case "franchise": track.Franchise = text; break;
             case "st_type": track.SoundtrackType = text; break;
+            case "score_kind": track.ScoreKind = text; break;
+            case "category":
+                // the song moves to that category now (the lists are rebuilt right after); an empty value leaves it where it is
+                if (HtpcPlayer.Core.Local.LocalBridge.NormalizeCategory(text) is string moved) track.Category = moved;
+                break;
+            case "release_version": track.ReleaseVersion = text; break;
+            case "version_of": track.VersionOf = text; break;
+            case "version_kind": track.VersionKind = text; break;
             case "st_title": track.SoundtrackFor = text; break;
             case "opus": track.Opus = text; break;
             case "work_key": track.WorkKey = text; break;
@@ -643,6 +721,14 @@ public sealed partial class LibraryService
             case "orchestra": track.Orchestra = text; break;
             case "soloists": track.Soloists = text; break;
             case "choir": track.Choir = text; break;
+            default:
+                // a custom tag (x_language, x_mood...): kept with the song, so a change shows without a restart
+                if (field.StartsWith("x_", StringComparison.Ordinal))
+                {
+                    track.Custom ??= new Dictionary<string, string>();
+                    if (text.Length == 0) track.Custom.Remove(field); else track.Custom[field] = text;
+                }
+                break;
         }
     }
 
@@ -685,7 +771,17 @@ public sealed partial class LibraryService
         return "";
     }
 
+    /// <summary>Auto edition detection (Settings › Library): an edition named in the album title becomes the Edition tag.</summary>
+    public static bool AutoEditions { get; set; }
+
     public static LibTrack ParseTrack(JsonElement t)
+    {
+        LibTrack made = ParseRaw(t);
+        if (AutoEditions) EditionTags.Apply(made);
+        return made;
+    }
+
+    private static LibTrack ParseRaw(JsonElement t)
     {
         (int disc, int discTotal) = ParseDisc(t.Str("disc_no"));
         return new LibTrack
@@ -718,6 +814,10 @@ public sealed partial class LibraryService
             Movement = ParseNumber(t.Str("movement")),
             Franchise = (t.Str("franchise") ?? "").Trim(),
             SoundtrackType = (t.Str("st_type") ?? "").Trim(),
+            ScoreKind = (t.Str("score_kind") ?? "").Trim(),
+            ReleaseVersion = (t.Str("release_version") ?? "").Trim(),
+            VersionOf = (t.Str("version_of") ?? "").Trim(),
+            VersionKind = (t.Str("version_kind") ?? "").Trim().ToLowerInvariant(),
             SoundtrackFor = (t.Str("st_title") ?? "").Trim(),
             Opus = (t.Str("opus") ?? "").Trim(),
             WorkKey = (t.Str("work_key") ?? "").Trim(),
@@ -725,7 +825,23 @@ public sealed partial class LibraryService
             Orchestra = (t.Str("orchestra") ?? "").Trim(),
             Soloists = (t.Str("soloists") ?? "").Trim(),
             Choir = (t.Str("choir") ?? "").Trim(),
+            Custom = CustomOf(t),
         };
+    }
+
+    /// <summary>The song's custom tags (the keys that start with x_), or null when it has none.</summary>
+    private static Dictionary<string, string>? CustomOf(JsonElement t)
+    {
+        if (t.ValueKind != JsonValueKind.Object) return null;
+        Dictionary<string, string>? found = null;
+        foreach (JsonProperty p in t.EnumerateObject())
+        {
+            if (!p.Name.StartsWith("x_", StringComparison.Ordinal) || p.Value.ValueKind != JsonValueKind.String) continue;
+            string value = (p.Value.GetString() ?? "").Trim();
+            if (value.Length == 0) continue;
+            (found ??= new(StringComparer.OrdinalIgnoreCase))[p.Name] = value;
+        }
+        return found;
     }
 
     /// <summary>"3", "3/12" ou vazio.</summary>
@@ -813,6 +929,25 @@ public sealed partial class LibraryService
             if (IsWork(list[0]))
             {
                 built.Add(MakeWork(key, list, comparer, artistName));
+            }
+            else if (BundlesOn && list.Select(BundleKey).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2)
+            {
+                // the versions of one album: one entry in the lists, the others behind its version buttons
+                List<AlbumInfo> versions = new();
+                bool differByEdition = list.Select(t => t.ReleaseVersion.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2;
+                foreach (IGrouping<string, LibTrack> group in list.GroupBy(BundleKey, StringComparer.OrdinalIgnoreCase)
+                             .OrderBy(g => g.Key.Trim('\u0003').Length == 0 ? 0 : 1).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    AlbumInfo version = MakeAlbum(key + "\u0001v" + group.Key, group.ToList(), comparer, artistName);
+                    version.VersionLabel = BundleLabel(group.Key, differByEdition);
+                    string[] levels = group.Key.Split('\u0003');
+                    version.VersionEdition = levels.Length > 0 ? levels[0] : "";
+                    version.VersionMedia = levels.Length > 1 ? levels[1] : "";
+                    version.VersionFormat = levels.Length > 2 ? levels[2] : "";
+                    versions.Add(version);
+                }
+                foreach (AlbumInfo version in versions) version.Versions = versions;
+                built.Add(versions[0]);
             }
             else if (distinctTypes >= 2)
             {

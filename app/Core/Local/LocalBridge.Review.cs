@@ -15,6 +15,8 @@ public sealed partial class LocalBridge
         public Dictionary<string, string> Tags { get; set; } = new();     // as the file has them
         public Dictionary<string, string> Mb { get; set; } = new();       // what the chosen MusicBrainz release changes
         public Dictionary<string, string> Edits { get; set; } = new();    // the user's own changes to this song
+        [System.Text.Json.Serialization.JsonIgnore]
+        public MusicBrainzLookup.MbTrack? Match { get; set; }             // the track of the chosen release it was matched to (kept while the app runs)
     }
 
     public sealed class PendingRelease
@@ -35,6 +37,8 @@ public sealed partial class LocalBridge
         public string Category { get; set; } = "modern";                 // from its new-music folder; the user can change it
         public bool CategoryChosen { get; set; }                          // the user chose it (else its folder's, as it is now)
         public bool FromLibrary { get; set; }                             // songs already in the library, their tags looked up again
+        [System.Text.Json.Serialization.JsonIgnore]
+        public MusicBrainzLookup.Release? MbRel { get; set; }             // the chosen release's tracks (to move a song to another by hand)
     }
 
     /// <summary>The category shown, and the one it goes into: the one chosen, else the one the import would decide by
@@ -48,7 +52,7 @@ public sealed partial class LocalBridge
 
     public const string RefusedFolderName = "_Refused";
 
-    private static readonly string[] AlbumFields = { "album", "album_artist", "year", "genre", "release_type", "label", "composer", "conductor", "work", "franchise", "st_type", "st_title" };
+    private static readonly string[] AlbumFields = { "album", "album_artist", "year", "genre", "release_type", "label", "composer", "conductor", "work", "franchise", "st_type", "st_title", "score_kind" };
     private static readonly string[] TrackFields = { "title", "artist", "track_no", "disc_no" };
 
     private List<PendingRelease>? pending;
@@ -114,7 +118,7 @@ public sealed partial class LocalBridge
     }
 
     private static readonly string[] KeptTags = { "title", "artist", "album", "album_artist", "year", "genre", "track_no", "disc_no", "release_type", "label", "media_type", "disc_name",
-                                                  "composer", "conductor", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title" };
+                                                  "composer", "conductor", "work", "section", "movement_name", "movement", "franchise", "st_type", "st_title", "score_kind" };
 
     /// <summary>New songs join the review, one release per album (by folder, album artist and album).</summary>
     private void ReviewAdd(List<StoredTrack> fresh, bool fromLibrary = false)
@@ -218,7 +222,9 @@ public sealed partial class LocalBridge
         {
             StoredTrack song = new() { Path = t.Path, DurationMs = t.DurationMs, Tags = new Dictionary<string, string>(t.Tags) };
             t.Mb = matches.TryGetValue(t.Path, out MusicBrainzLookup.MbTrack? track) ? MusicBrainzLookup.Changes(rel, track, song, options) : new();
+            t.Match = track;
         }
+        release.MbRel = rel;
         release.MbId = rel.Id;
         release.MbSuggested = suggested;
         release.MbHasFront = rel.HasFront;
@@ -232,6 +238,15 @@ public sealed partial class LocalBridge
         }
         SavePending();
         EmitRelease(release);
+    }
+
+    /// <summary>One song's match changed by hand: its tags from the release's track (or none).</summary>
+    private void ReviewMatchTo(PendingRelease release, MusicBrainzLookup.Release rel, PendingTrack t, MusicBrainzLookup.MbTrack? track)
+    {
+        StoredTrack song = new() { Path = t.Path, DurationMs = t.DurationMs, Tags = new Dictionary<string, string>(t.Tags) };
+        t.Match = track;
+        t.Mb = track != null ? MusicBrainzLookup.Changes(rel, track, song, MusicBrainzLookup.OptionsFrom(config)) : new();
+        t.Edits.Remove("title"); t.Edits.Remove("track_no"); t.Edits.Remove("disc_no"); t.Edits.Remove("artist");   // (the old by-hand values were for the old match)
     }
 
     // ================================================================ what the app sees
@@ -274,7 +289,7 @@ public sealed partial class LocalBridge
             ["id"] = r.Id, ["artist"] = first.GetValueOrDefault("album_artist", "") is { Length: > 0 } aa ? aa : first.GetValueOrDefault("artist", ""),
             ["album"] = first.GetValueOrDefault("album", "") is { Length: > 0 } al ? al : Path.GetFileName(r.Folder),
             ["year"] = first.GetValueOrDefault("year", ""), ["count"] = r.Tracks.Count, ["state"] = r.State, ["folder"] = r.Folder,
-            ["mb"] = r.MbSummary, ["mb_suggested"] = r.MbSuggested, ["changing"] = changing, ["category"] = ReleaseCategory(r), ["from_library"] = r.FromLibrary,
+            ["mb"] = r.MbSummary, ["mb_suggested"] = r.MbSuggested, ["changing"] = changing, ["category"] = ReleaseCategory(r), ["from_library"] = r.FromLibrary, ["dest"] = RootFor(ReleaseCategory(r)),
         };
     }
 
@@ -301,10 +316,16 @@ public sealed partial class LocalBridge
         m["has_cover"] = r.HasCover;
         m["mb_has_front"] = r.MbHasFront;
         m["album_fields"] = AlbumFields.ToDictionary(k => k, k => Effective(r, r.Tracks[0]).GetValueOrDefault(k, ""));
+        // the chosen release's tracks, and which one each song is matched to (to move a song by hand)
+        List<MusicBrainzLookup.MbTrack> mbTracks = r.MbRel?.Tracks ?? new();
+        m["mb_tracks"] = mbTracks.Select((t, i) => new Dictionary<string, object?>
+        {
+            ["i"] = i, ["disc"] = t.Disc, ["number"] = t.Number.Length > 0 ? t.Number : t.Position.ToString(), ["title"] = t.Title,
+        }).ToList();
         m["tracks"] = r.Tracks.Select(t => new Dictionary<string, object?>
         {
             ["path"] = t.Path, ["file"] = Path.GetFileName(t.Path), ["tags"] = Effective(r, t), ["old"] = t.Tags, ["changed"] = FinalChanges(r, t).Keys.ToList(),
-            ["seconds"] = t.DurationMs / 1000,
+            ["seconds"] = t.DurationMs / 1000, ["match"] = t.Match == null ? -1 : mbTracks.IndexOf(t.Match),
         }).ToList();
         Emit(m);
     }
@@ -333,6 +354,69 @@ public sealed partial class LocalBridge
         ok = true;
         if (!cmd.StartsWith("review_", StringComparison.Ordinal)) return false;
         if (cmd == "review_list") { EmitList(); return true; }
+        // the whole list refused at once (each one as "refuse" does it: left alone, and not offered again)
+        if (cmd == "review_refuse_all")
+        {
+            foreach (PendingRelease waiting in Pending().ToList()) ReviewRefuse(waiting);
+            EmitList();
+            return true;
+        }
+        // two releases the tagger split from one album: the songs of "from" join "into" (its MusicBrainz match is made again)
+        if (cmd == "review_join")
+        {
+            PendingRelease? into = Pending().FirstOrDefault(r => r.Id == m.Str("into"));
+            PendingRelease? from = Pending().FirstOrDefault(r => r.Id == m.Str("from"));
+            if (into != null && from != null && !ReferenceEquals(into, from))
+            {
+                into.Tracks.AddRange(from.Tracks);
+                foreach (PendingTrack t in into.Tracks) t.Mb.Clear();
+                Pending().Remove(from);
+                SavePending();
+                EmitList();
+                Emit(new Dictionary<string, object?> { ["type"] = "review_count", ["count"] = Pending().Count });
+            }
+            return true;
+        }
+        // the whole list cleared (not refused: the files stay where they are, and the next look finds them again)
+        if (cmd == "review_clear_all")
+        {
+            Pending().Clear();
+            SavePending();
+            EmitList();
+            Emit(new Dictionary<string, object?> { ["type"] = "review_count", ["count"] = 0 });
+            return true;
+        }
+        // what was refused ("_Refused" of the new-music folders) goes back to where it was, and is looked at again
+        if (cmd == "review_unrefuse")
+        {
+            int back = 0;
+            foreach ((string inbox, _) in InboxFolders())
+            {
+                string refused = Path.Combine(inbox, RefusedFolderName);
+                if (!Directory.Exists(refused)) continue;
+                foreach (string file in Directory.EnumerateFiles(refused, "*", SearchOption.AllDirectories).ToList())
+                {
+                    try
+                    {
+                        string relative = Path.GetRelativePath(refused, file);
+                        string to = TagTools.FreePath(Path.Combine(inbox, relative));
+                        TagTools.MoveFile(file, to, copy: false);
+                        if (TagIO.IsAudio(file)) back++;
+                        FileInfo moved = new(to);
+                        EnsureSeen().Remove(SeenKey(moved));
+                    }
+                    catch (Exception ex) { CrashLog.Mark("revisão (trazer de volta " + file + "): " + ex.Message); }
+                }
+                try { TagTools.CarryPicturesAndClean(refused, inbox, copy: false, deleteEmpty: true, new[] { inbox }); }
+                catch { /* the folder stays */ }
+                try { if (Directory.Exists(refused) && !Directory.EnumerateFileSystemEntries(refused).Any()) Directory.Delete(refused); }
+                catch { /* ignore */ }
+            }
+            try { File.WriteAllLines(InboxSeenFile, EnsureSeen()); } catch { /* ignore */ }
+            Notice("local.review_unrefused", back);
+            if (back > 0 && !inboxRunning) InboxRun(announce: false);
+            return true;
+        }
         if (cmd == "review_retag")
         {
             // albums already in the library, their tags looked up again: they join the review (the same screen as new music —
@@ -359,6 +443,31 @@ public sealed partial class LocalBridge
         {
             case "review_get":
                 EmitRelease(release);
+                // a release chosen before the app was last opened: its tracks are fetched again (for moving songs by hand)
+                if (release.MbRel == null && release.MbId.Length > 0 && !release.MbId.StartsWith("vgmdb:", StringComparison.Ordinal) && !release.MbId.StartsWith("discogs:", StringComparison.Ordinal))
+                {
+                    PendingRelease wanted = release;
+                    string mbid = release.MbId;
+                    List<StoredTrack> songs = ReviewSongs(release);
+                    CancellationToken token = mbCancel.Token;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            MusicBrainzLookup.Release? rel = await MusicBrainzLookup.Get(MbIdFrom(mbid), token).ConfigureAwait(false);
+                            if (rel == null) return;
+                            (Dictionary<string, MusicBrainzLookup.MbTrack> matches, _) = MusicBrainzLookup.MatchSongs(rel, songs);
+                            Post(() =>
+                            {
+                                if (!Pending().Contains(wanted) || wanted.MbRel != null) return;
+                                wanted.MbRel = rel;
+                                foreach (PendingTrack t in wanted.Tracks) t.Match = matches.TryGetValue(t.Path, out MusicBrainzLookup.MbTrack? found) ? found : null;
+                                EmitRelease(wanted);
+                            });
+                        }
+                        catch { /* offline: the songs can't be moved by hand until it is */ }
+                    });
+                }
                 return true;
             case "review_search":
                 {
@@ -367,6 +476,8 @@ public sealed partial class LocalBridge
                     album = m.Str("album") ?? album;
                     int count = release.Tracks.Count;
                     string source = m.Str("source") ?? "musicbrainz";   // musicbrainz | vgmdb | discogs
+                    string method = m.Str("method") == "fingerprint" ? "fingerprint" : "tags";
+                    List<StoredTrack> songs = ReviewSongs(release);
                     string discogsToken = config.DiscogsToken ?? "";
                     CancellationToken token = mbCancel.Token;
                     _ = Task.Run(async () =>
@@ -375,14 +486,19 @@ public sealed partial class LocalBridge
                         string? failure = null;
                         try
                         {
-                            found = source == "musicbrainz" ? await MusicBrainzLookup.Search(artist, album, count, token).ConfigureAwait(false)
+                            if (method == "fingerprint")
+                            {
+                                (found, failure) = await FingerprintCandidates(songs, token).ConfigureAwait(false);
+                                source = "musicbrainz";
+                            }
+                            else found = source == "musicbrainz" ? await MusicBrainzLookup.Search(artist, album, count, token).ConfigureAwait(false)
                                   : await SoundtrackLookup.Search(source, artist, album, discogsToken, token).ConfigureAwait(false);
                         }
                         catch (OperationCanceledException) { return; }
                         catch (Exception ex) { failure = ex.Message; }
                         Emit(new Dictionary<string, object?>
                         {
-                            ["type"] = "review_candidates", ["id"] = release.Id, ["artist"] = artist, ["album"] = album, ["count"] = count, ["error"] = failure, ["source"] = source,
+                            ["type"] = "review_candidates", ["id"] = release.Id, ["artist"] = artist, ["album"] = album, ["count"] = count, ["error"] = failure, ["source"] = source, ["method"] = method,
                             ["candidates"] = found.Take(12).Select(c => new Dictionary<string, object?>
                             {
                                 ["id"] = c.Id, ["title"] = c.Title, ["artist"] = c.Artist, ["date"] = c.Date, ["country"] = c.Country, ["format"] = c.Format,
@@ -444,6 +560,40 @@ public sealed partial class LocalBridge
                 SavePending();
                 EmitRelease(release);
                 return true;
+            // a song moved by hand to another track of the chosen release (-1: none), or two songs swapped
+            case "review_assign":
+            case "review_swap":
+                {
+                    if (release.MbRel == null) { Notice("local.review_rematch"); return true; }
+                    MusicBrainzLookup.Release rel = release.MbRel;
+                    PendingTrack? Find(string? path) => release.Tracks.FirstOrDefault(t => string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase));
+                    PendingTrack? one = Find(m.Str(cmd == "review_swap" ? "a" : "path"));
+                    if (one == null) { ok = false; error = "bad_song"; return true; }
+                    MusicBrainzLookup.MbTrack? target;
+                    PendingTrack? other = null;
+                    if (cmd == "review_swap")
+                    {
+                        other = Find(m.Str("b"));
+                        if (other == null) { ok = false; error = "bad_song"; return true; }
+                        target = other.Match;
+                        MusicBrainzLookup.MbTrack? mine = one.Match;
+                        ReviewMatchTo(release, rel, other, mine);
+                        ReviewMatchTo(release, rel, one, target);
+                    }
+                    else
+                    {
+                        int index = (int)m.Num("index");
+                        target = index >= 0 && index < rel.Tracks.Count ? rel.Tracks[index] : null;
+                        // (a track of the release belongs to one song: whoever had it has none now)
+                        if (target != null && release.Tracks.FirstOrDefault(t => ReferenceEquals(t.Match, target) && !ReferenceEquals(t, one)) is PendingTrack had)
+                            ReviewMatchTo(release, rel, had, null);
+                        ReviewMatchTo(release, rel, one, target);
+                    }
+                    release.MbSummary = System.Text.RegularExpressions.Regex.Replace(release.MbSummary, @"\d+/\d+$", release.Tracks.Count(t => t.Match != null) + "/" + release.Tracks.Count);
+                    SavePending();
+                    EmitRelease(release);
+                    return true;
+                }
             case "review_edit":
                 {
                     string key = m.Str("key") ?? "";

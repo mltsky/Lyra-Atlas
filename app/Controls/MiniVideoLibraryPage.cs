@@ -270,12 +270,17 @@ public sealed class MiniVideoLibraryPage : MiniPage
             if (outer != null)
             {
                 List<VideoItem> mine = list.Where(i => string.Equals(byArtist ? "a:" + i.Artist : "c:" + i.Collection, outer, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (mine.Count > 1)
+                // an artist with a single video gets a card of their own too: it opens their page, as the others do
+                if (mine.Count >= 1)
                 {
                     if (!done.Add(outer)) continue;
                     string name = outer[2..];
-                    string? picture = byArtist ? Lib?.ArtistInfo(name)?.Thumb ?? mine.Select(i => i.Poster).FirstOrDefault(p => p != null) : mine.Select(i => i.Poster).FirstOrDefault(p => p != null);
-                    result.Add(new Entry(null, null, name, VideoText.F("vid.n_videos", "{0} videos", mine.Count), picture, mine.Count(i => !i.Watched), Group: outer));
+                    // the artist's own photo, from what the other modes already saved, before a video's cover
+                    string? picture = byArtist
+                        ? Lib?.ArtistInfo(name)?.Thumb ?? ArtistService.PictureFile(name) ?? mine.Select(i => i.Poster).FirstOrDefault(p => p != null)
+                        : mine.Select(i => i.Poster).FirstOrDefault(p => p != null);
+                    string count = mine.Count == 1 ? VideoText.T("vid.one_video", "1 video") : VideoText.F("vid.n_videos", "{0} videos", mine.Count);
+                    result.Add(new Entry(null, null, name, count, picture, mine.Count(i => !i.Watched), Group: outer));
                     continue;
                 }
             }
@@ -291,7 +296,8 @@ public sealed class MiniVideoLibraryPage : MiniPage
                     continue;
                 }
             }
-            result.Add(new Entry(v, null, level == "a" ? Host.VideoTitle(v) : NameOf(v), Details(v), v.Poster ?? Lib?.ArtistInfo(v.Artist ?? "")?.Thumb, v.Watched ? 0 : 1));
+            result.Add(new Entry(v, null, level == "a" ? Host.VideoTitle(v) : NameOf(v), Details(v),
+                v.Poster ?? Lib?.ArtistInfo(v.Artist ?? "")?.Thumb ?? ArtistService.PictureFile(v.Artist ?? ""), v.Watched ? 0 : 1));
         }
         return result;
     }
@@ -436,6 +442,14 @@ public sealed class MiniVideoLibraryPage : MiniPage
                 Text = e.Title, FontSize = 12.5, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, FontFamily = Host.Style.Font,
                 Foreground = on ? Host.Style.TextBrush : Host.Style.SecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
             });
+            // the name's romanization under it, smaller and fainter (as the library's own lists have)
+            if (Romanizer.NeedsRomanization(e.Title) && Host.RomanizationOn(RomanPlace.Artists) && Host.Romanizer.TryGet(e.Title) is { Length: > 0 } roman
+                && !string.Equals(roman, e.Title, StringComparison.OrdinalIgnoreCase))
+                info.Children.Add(new TextBlock
+                {
+                    Text = roman, FontSize = 10.5, FontFamily = Host.Style.Font, Foreground = Host.Style.DimBrush, Opacity = 0.85,
+                    TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
+                });
             if (e.Sub.Length > 0)
                 info.Children.Add(new TextBlock
                 {

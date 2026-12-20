@@ -13,7 +13,8 @@ namespace HtpcPlayer.Controls;
 // cards and covers: a ring in the selection color).
 
 /// <summary>A heading inside a list (a work's form, a composer's name): drawn like a disc heading on an album's page.</summary>
-public sealed record SectionHeader(string Text);
+/// <param name="Folded">null: it doesn't fold. Otherwise whether its rows are folded away (▸) or shown (▾).</param>
+public sealed record SectionHeader(string Text, bool? Folded = null);
 
 /// <summary>A franchise's game, movie or show with its albums (a shelf on the franchise's page).</summary>
 public sealed record Shelf(string Title, string Medium, string Meta, List<AlbumInfo> Albums, string Cover = "", string About = "", string Kicker = "");   // Kicker: the line above the name, as written (a franchise's kinds)
@@ -289,9 +290,12 @@ public sealed class WorkRow : Border
         {
             body.Visibility = Visibility.Collapsed;
             header.Visibility = Visibility.Visible;
-            header.Text = host.Config.UppercaseTabs ? section.Text.ToUpperInvariant() : section.Text;
+            string text = host.Config.UppercaseTabs ? section.Text.ToUpperInvariant() : section.Text;
+            // a group that folds: an arrow before it, and the cursor can rest on it
+            header.Text = section.Folded is bool folded ? (folded ? "▸  " : "▾  ") + text : text;
             header.Foreground = style.AccentBrush;
-            Background = Brushes.Transparent;
+            Background = section.Folded != null && cursor ? CellHelper.Brush(Color.FromArgb(0x24, 255, 255, 255)) : Brushes.Transparent;
+            CornerRadius = new CornerRadius(style.Def.RowRadius);
             return;
         }
         header.Visibility = Visibility.Collapsed;

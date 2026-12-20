@@ -46,7 +46,7 @@ public partial class MainWindow
             client.Send(new { cmd = "set_equaliser", value = config.EqEnabled });   // (MusicBee's own)
             return;
         }
-        client.Send(new { cmd = "set_eq", enabled = config.EqEnabled, preamp = config.EqPreamp, bands = config.EqBands });
+        client.Send(new { cmd = "set_eq", enabled = config.EqEnabled, preamp = config.EqPreamp, bands = config.EqBands, balance = config.AudioBalance });
     }
 
     /// <summary>A song started: its album's preset (or the default one), when switching by album is on.</summary>
@@ -160,6 +160,7 @@ public partial class MainWindow
     }
 
     void Screens.IScreenHost.SaveEqualizer() => config.Save();
+    void Screens.IScreenHost.SaveConfig() => config.Save();
 
     // (the sliders moved by ←→ are kept a moment after the last press, not on each)
     private System.Windows.Threading.DispatcherTimer? eqSaveTimer;

@@ -146,7 +146,7 @@ public partial class MainWindow
         {
             MouseNavButton.Visibility = Visibility.Visible;
             MouseNavButton.IsHitTestVisible = true;
-            MouseNavButton.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(160)));
+            MouseNavButton.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.TvMs(160)));
         }
         else
         {
@@ -257,6 +257,12 @@ public partial class MainWindow
         {
             if (grid.CursorIndex != index) grid.SetCursor(index, scroll: false);
             Dispatch(InputAction.TrackOptions);
+            return;
+        }
+        // the video library: its own options, not a step back (a right click on a poster is the poster's own)
+        if (page == ScreenId.Videos)
+        {
+            videosScreen.Library.ViewOptions();
             return;
         }
         Dispatch(InputAction.Back);

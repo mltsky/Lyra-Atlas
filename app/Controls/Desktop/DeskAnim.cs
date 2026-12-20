@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Controls.Desktop;
 
 /// <summary>
@@ -21,14 +23,14 @@ public static class DeskAnim
         TranslateTransform move = e.RenderTransform as TranslateTransform ?? new TranslateTransform();
         e.RenderTransform = move;
         TimeSpan time = TimeSpan.FromMilliseconds(ms);
-        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms * 0.8)) { EasingFunction = Ease });
+        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(ms * 0.8)) { EasingFunction = Ease });
         move.BeginAnimation(TranslateTransform.XProperty, dx == 0 ? null : new DoubleAnimation(dx, 0, time) { EasingFunction = Ease });
         move.BeginAnimation(TranslateTransform.YProperty, dy == 0 ? null : new DoubleAnimation(dy, 0, time) { EasingFunction = Ease });
     }
 
     /// <summary>A plain fade in (for what shouldn't move: a picture, a background).</summary>
     public static void FadeIn(UIElement e, int ms = 220) =>
-        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)) { EasingFunction = Ease });
+        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Motion.DeskMs(ms)) { EasingFunction = Ease });
 
     private static readonly Dictionary<object, EventHandler> tweens = new();
 
@@ -82,5 +84,5 @@ public static class DeskAnim
 
     /// <summary>A fade out (then, usually, the element collapsed by the caller).</summary>
     public static void FadeOut(UIElement e, int ms = 180) =>
-        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(e.Opacity, 0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = Ease });
+        e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(e.Opacity, 0, Motion.DeskMs(ms)) { EasingFunction = Ease });
 }

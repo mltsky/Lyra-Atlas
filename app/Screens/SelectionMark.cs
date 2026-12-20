@@ -4,6 +4,8 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
+using HtpcPlayer.Core;
+
 namespace HtpcPlayer.Screens;
 
 public enum SelectionKind { None, Bar, BarFill, Fill, Fade, Dark, DarkFade, Dot, Arrow, Underline, Outline, Pill, Glow, BarFade }
@@ -245,7 +247,7 @@ public sealed class SelectionMark
                         {
                             GradientStop stop = new(c, i / 2.0);
                             wave.GradientStops.Add(stop);
-                            stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(c, Dim(0.25), TimeSpan.FromSeconds(0.9))
+                            stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(c, Dim(0.25), Core.Motion.TvSec(0.9))
                             {
                                 AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromSeconds(-0.6 * i),
                                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
@@ -263,7 +265,7 @@ public sealed class SelectionMark
                         sweep.GradientStops.Add(new GradientStop(Dim(0.30), 1));
                         RotateTransform turn = new(0, 0.5, 0.5);
                         sweep.RelativeTransform = turn;
-                        turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
+                        turn.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, Core.Motion.TvSec(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
                         brush = sweep;
                         break;
                     }
@@ -295,7 +297,7 @@ public sealed class SelectionMark
             if (motion == "sweep")
             {
                 glow.ShadowDepth = 4;
-                glow.BeginAnimation(DropShadowEffect.DirectionProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
+                glow.BeginAnimation(DropShadowEffect.DirectionProperty, new DoubleAnimation(0, 360, Core.Motion.TvSec(2.6)) { RepeatBehavior = RepeatBehavior.Forever });
             }
             else
             {

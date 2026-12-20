@@ -110,6 +110,11 @@ public sealed partial class LocalBridge
                     if (changes.Count == 0) { ok = false; error = "missing_urls_or_tags"; return true; }
                     TagJob job = NewJob("set_tags", true);
                     foreach (string url in urls) job.Items.Add((url, changes, null));
+                    // what is being written, and to how many folders (two albums edited together: two)
+                    string[] where = urls.Select(u => Path.GetFileName(Path.GetDirectoryName(u) ?? "") ?? "")
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    CrashLog.Mark($"tags: writing {string.Join(", ", changes.Keys)} to {urls.Length} songs in "
+                        + $"{where.Length} folders: {string.Join(" | ", where.Take(6))}");
                     job.Then = () => AfterEditTools(urls.ToList());
                     ok = StartJob(job, ref error);
                     return true;
@@ -154,6 +159,7 @@ public sealed partial class LocalBridge
                         error = "invalid_image";
                         return true;
                     }
+                    discArtSource.Clear();   // (the disc's artwork may sit in another song now)
                     TagJob job = NewJob("set_cover", true);
                     foreach (string url in urls) job.Items.Add((url, new Dictionary<string, string>(), data));
                     ok = StartJob(job, ref error);
@@ -171,9 +177,38 @@ public sealed partial class LocalBridge
                         catch { /* in use */ }
                     }
                     foreach (string url in urls) CoverFinder.MarkNoCover(url);
+                    discArtSource.Clear();
                     TagJob job = NewJob("set_cover", true);
                     foreach (string url in urls) job.Items.Add((url, new Dictionary<string, string>(), Array.Empty<byte>()));
                     ok = StartJob(job, ref error);
+                    return true;
+                }
+            // the album's artwork saved as a picture file (the editor asks where it goes)
+            case "save_cover":
+                {
+                    string url = m.Str("url") ?? "";
+                    string to = m.Str("to") ?? "";
+                    if (url.Length == 0 || to.Length == 0) { ok = false; error = "missing_urls"; return true; }
+                    byte[]? data = null;
+                    try { data = TagIO.ReadPicture(url); }
+                    catch { /* no picture in the file: the folder's own below */ }
+                    if (data == null || data.Length == 0)
+                        foreach (string picture in CoverFinder.FolderPictures(url))
+                        {
+                            try
+                            {
+                                if (File.Exists(picture)) { data = File.ReadAllBytes(picture); break; }
+                            }
+                            catch { /* in use */ }
+                        }
+                    if (data == null || data.Length == 0) { ok = false; error = "no_cover"; return true; }
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                        File.WriteAllBytes(to, data);
+                    }
+                    catch (Exception e) { ok = false; error = e.Message; return true; }
+                    Emit(new Dictionary<string, object?> { ["type"] = "cover_saved", ["path"] = to });
                     return true;
                 }
             case "list_backups":

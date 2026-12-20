@@ -85,8 +85,12 @@ public sealed class SparkleView : FrameworkElement
     }
 
     /// <summary>Define quantidade, cor, tamanho (multiplicador), velocidade (multiplicador) e intensidade.</summary>
+    /// <summary>How many particles, as a multiple of the theme's count (Settings › Look › How many): 1 to 4.</summary>
+    public static double Amount { get; set; } = 1;
+
     public void Configure(int count, Color sparkleColor, double sizeScale, double speedScale, double intensity, string sparkleStyle = "sparkle")
     {
+        count = (int)Math.Round(count * Math.Clamp(Amount, 0.25, 4));
         style = sparkleStyle?.ToLowerInvariant() switch { "bokeh" => "bokeh", "hexagons" or "hexagon" => "hexagons", "stars" => "stars", "dust" => "dust", _ => "sparkle" };
         speed = Math.Clamp(speedScale, 0.1, 4);
         opacity = Math.Clamp(intensity, 0, 1);
@@ -95,7 +99,9 @@ public sealed class SparkleView : FrameworkElement
         Random random = new(7);   // sempre o mesmo desenho de brilhos (não "pula" ao trocar de tema)
         sparks.Clear();
         // (the octagons come more of them, each fainter)
-        int total = Math.Clamp(style == "hexagons" ? (int)(count * 1.8) : count, 0, style == "stars" ? 400 : 200);
+        // "a lot" raises the ceilings too (the bokeh discs and hexagons are the slow, cheap ones)
+        int most = style == "stars" ? 400 : style is "bokeh" or "hexagons" ? 320 : 200;
+        int total = Math.Clamp(style == "hexagons" ? (int)(count * 1.8) : count, 0, (int)(most * Math.Clamp(Amount, 1, 4)));
         double scale = Math.Clamp(sizeScale, 0.3, 4);
         for (int i = 0; i < total; i++)
         {

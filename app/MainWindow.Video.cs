@@ -200,7 +200,7 @@ window.htpc = {
         VideoTitle.Text = loc["video.searching"];
         VideoLayer.Opacity = 0;
         VideoLayer.Visibility = Visibility.Visible;
-        VideoLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)));
+        VideoLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, Motion.TvMs(220)));
         RefreshVideoHints();
         UpdateNavButton();
         ShowTvBar();   // (it fades away by itself once the video plays)
